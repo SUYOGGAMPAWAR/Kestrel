@@ -1,0 +1,1028 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { PROVIDERS } from './catalog.js';
+import { DEFAULT_BOT_DEFS, PRESET_AGENTS } from './presets.js';
+import { sanitizeHandle } from './factory.js';
+import { appendAuditRecord, normalizeGovernanceConfig, readAuditRecords } from './governance.js';
+
+export function resolveHomeDir(customHome) {
+  if (customHome) return customHome;
+  if (process.env.KESTREL_HOME || process.env.MAUSBOT_HOME) {
+    return process.env.KESTREL_HOME || process.env.MAUSBOT_HOME;
+  }
+  const kestrelDir = path.join(os.homedir(), '.kestrel');
+  const legacyDir = path.join(os.homedir(), '.mausbot');
+  if (!fs.existsSync(kestrelDir) && fs.existsSync(legacyDir)) {
+    return legacyDir;
+  }
+  return kestrelDir;
+}
+
+export function createDefaultState() {
+  const now = new Date().toISOString();
+  const bots = DEFAULT_BOT_DEFS.map((b) => ({ ...b, tools: [...b.tools] }));
+
+  const channels = [
+    ...bots.map((b) => ({
+      id: `thread-${b.id}`,
+      kind: 'dm',
+      name: b.name,
+      botIds: [b.id],
+      createdAt: now,
+    })),
+    {
+      id: 'room-core',
+      kind: 'room',
+      name: 'core-team',
+      botIds: ['architect', 'coder', 'scout'],
+      createdAt: now,
+    },
+    {
+      id: 'channel-plugin-importer',
+      kind: 'importer',
+      name: 'Plugin Importer',
+      botIds: [],
+      createdAt: now,
+    },
+  ];
+
+  const threads = {};
+  for (const ch of channels) {
+    threads[ch.id] = {
+      id: ch.id,
+      summary: '',
+      compactedCount: 0,
+      messages: [],
+      stats: { inputTokens: 0, outputTokens: 0, costUsd: 0 },
+    };
+  }
+
+  const rootDir = path.resolve(process.cwd());
+  return {
+    version: 3,
+    workspaceRoot: rootDir,
+    recentWorkspaces: [rootDir],
+    projects: [
+      {
+        id: 'proj-default',
+        name: path.basename(rootDir) || 'Workspace',
+        path: rootDir,
+        expanded: true,
+        createdAt: now,
+      },
+    ],
+    activeChannelId: 'thread-coder',
+    bots,
+    channels,
+    threads,
+    plugins: [],
+    failoverTimeoutSec: 15,
+    learning: {
+      modelStats: {},
+      botStats: {},
+      lessons: [],
+    },
+    governance: normalizeGovernanceConfig({}),
+    metrics: {
+      piiRedactionsTotal: 0,
+      failoversTotal: 0,
+      escalationsTotal: 0,
+    },
+    evalReport: null,
+    routerLogs: [],
+    discoveredModels: [],
+  };
+}
+
+export class Store {
+  constructor({ homeDir, workspaceRoot } = {}) {
+    this.homeDir = resolveHomeDir(homeDir);
+    this.statePath = path.join(this.homeDir, 'state.json');
+    this.keysPath = path.join(this.homeDir, 'keys.json');
+    this.ragIndexPath = path.join(this.homeDir, 'rag-index.json');
+    this.defaultWorkspaceRoot = workspaceRoot || process.cwd();
+    this.ensureDir();
+    this.state = this.loadState();
+    if (workspaceRoot) {
+      this.recordWorkspace(workspaceRoot);
+    }
+    this.keys = this.loadKeys();
+  }
+
+  ensureDir() {
+    fs.mkdirSync(this.homeDir, { recursive: true, mode: 0o700 });
+  }
+
+  loadState() {
+    if (!fs.existsSync(this.statePath)) {
+      const initial = createDefaultState();
+      const ws = path.resolve(this.defaultWorkspaceRoot);
+      initial.workspaceRoot = ws;
+      initial.recentWorkspaces = [ws];
+      initial.projects = [
+        {
+          id: 'proj-default',
+          name: path.basename(ws) || 'Workspace',
+          path: ws,
+          expanded: true,
+          createdAt: new Date().toISOString(),
+        },
+      ];
+      this.writeJson(this.statePath, initial);
+      return initial;
+    }
+    try {
+      const parsed = JSON.parse(fs.readFileSync(this.statePath, 'utf8'));
+      const fallback = createDefaultState();
+      const loadedBots = Array.isArray(parsed.bots) && parsed.bots.length ? parsed.bots : fallback.bots;
+      // Upgrade existing bots cleanly with read/search/edit tools without overriding user customizations
+      const upgradedBots = loadedBots.map((b) => {
+        const tools = new Set(Array.isArray(b.tools) ? b.tools : ['read_file', 'list_files']);
+        if (tools.has('read_file')) {
+          tools.add('find_files');
+          tools.add('grep_search');
+          tools.add('rag_search');
+          tools.add('fetch_url');
+        }
+        if (tools.has('write_file')) {
+          tools.add('edit_file');
+        }
+        const builtinDef =
+          DEFAULT_BOT_DEFS.find((d) => d.id === b.id) ||
+          PRESET_AGENTS.find((p) => p.id === b.id);
+        const capabilities =
+          Array.isArray(b.capabilities) && b.capabilities.length
+            ? b.capabilities
+            : [...(builtinDef?.capabilities || [])];
+        return { ...b, capabilities, tools: [...tools] };
+      });
+      const channels = Array.isArray(parsed.channels) && parsed.channels.length ? [...parsed.channels] : [...fallback.channels];
+      if (!channels.some((c) => c.id === 'channel-plugin-importer')) {
+        channels.push({
+          id: 'channel-plugin-importer',
+          kind: 'importer',
+          name: 'Plugin Importer',
+          botIds: [],
+          createdAt: new Date().toISOString(),
+        });
+      }
+      const threads = { ...fallback.threads, ...(parsed.threads || {}) };
+      if (!threads['channel-plugin-importer']) {
+        threads['channel-plugin-importer'] = {
+          id: 'channel-plugin-importer',
+          summary: '',
+          compactedCount: 0,
+          messages: [],
+          stats: { inputTokens: 0, outputTokens: 0, costUsd: 0 },
+        };
+      }
+      const activeWs = path.resolve(parsed.workspaceRoot || this.defaultWorkspaceRoot);
+      const loadedProjects =
+        Array.isArray(parsed.projects) && parsed.projects.length
+          ? parsed.projects
+          : [
+              {
+                id: 'proj-default',
+                name: path.basename(activeWs) || 'Workspace',
+                path: activeWs,
+                expanded: true,
+                createdAt: new Date().toISOString(),
+              },
+            ];
+      return {
+        ...fallback,
+        ...parsed,
+        bots: upgradedBots,
+        plugins: Array.isArray(parsed.plugins) ? parsed.plugins : [],
+        projects: loadedProjects,
+        failoverTimeoutSec: Math.max(5, Math.min(120, Number(parsed.failoverTimeoutSec) || 15)),
+        learning: {
+          modelStats: parsed.learning?.modelStats && typeof parsed.learning.modelStats === 'object' ? parsed.learning.modelStats : {},
+          botStats: parsed.learning?.botStats && typeof parsed.learning.botStats === 'object' ? parsed.learning.botStats : {},
+          lessons: Array.isArray(parsed.learning?.lessons) ? parsed.learning.lessons : [],
+        },
+        governance: normalizeGovernanceConfig(parsed.governance || {}),
+        metrics: {
+          piiRedactionsTotal: Number(parsed.metrics?.piiRedactionsTotal) || 0,
+          failoversTotal: Number(parsed.metrics?.failoversTotal) || 0,
+          escalationsTotal: Number(parsed.metrics?.escalationsTotal) || 0,
+        },
+        evalReport: parsed.evalReport || null,
+        channels,
+        threads,
+        routerLogs: Array.isArray(parsed.routerLogs) ? parsed.routerLogs : [],
+        recentWorkspaces: Array.isArray(parsed.recentWorkspaces) && parsed.recentWorkspaces.length
+          ? parsed.recentWorkspaces
+          : [parsed.workspaceRoot || this.defaultWorkspaceRoot],
+        discoveredModels: Array.isArray(parsed.discoveredModels) ? parsed.discoveredModels : [],
+      };
+    } catch {
+      const initial = createDefaultState();
+      initial.workspaceRoot = this.defaultWorkspaceRoot;
+      initial.recentWorkspaces = [this.defaultWorkspaceRoot];
+      return initial;
+    }
+  }
+
+  loadKeys() {
+    if (!fs.existsSync(this.keysPath)) {
+      return {};
+    }
+    try {
+      return JSON.parse(fs.readFileSync(this.keysPath, 'utf8')) || {};
+    } catch {
+      return {};
+    }
+  }
+
+  writeJson(filePath, data, mode = 0o644) {
+    this.ensureDir();
+    const tmpPath = `${filePath}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+    fs.writeFileSync(tmpPath, JSON.stringify(data, null, 2), { mode });
+    fs.renameSync(tmpPath, filePath);
+  }
+
+  saveState() {
+    this.writeJson(this.statePath, this.state, 0o644);
+  }
+
+  saveKeys() {
+    this.writeJson(this.keysPath, this.keys, 0o600);
+  }
+
+  recordWorkspace(dirPath) {
+    const resolved = path.resolve(dirPath);
+    this.state.workspaceRoot = resolved;
+    const list = [resolved, ...(this.state.recentWorkspaces || []).filter((p) => p !== resolved)];
+    this.state.recentWorkspaces = list.slice(0, 8);
+  }
+
+  setWorkspaceRoot(dirPath) {
+    const resolved = path.resolve(String(dirPath || '').trim());
+    if (!resolved || !fs.existsSync(resolved) || !fs.statSync(resolved).isDirectory()) {
+      throw new Error(`Not a valid directory: ${dirPath}`);
+    }
+    this.recordWorkspace(resolved);
+    this.saveState();
+    return resolved;
+  }
+
+  setFailoverTimeoutSec(sec) {
+    const num = Number(sec);
+    if (!Number.isFinite(num)) throw new Error('Timeout must be a number of seconds.');
+    const clamped = Math.max(5, Math.min(120, Math.round(num)));
+    this.state.failoverTimeoutSec = clamped;
+    this.saveState();
+    return clamped;
+  }
+
+  getApiKey(providerId) {
+    const provider = PROVIDERS[providerId];
+    if (!provider) return '';
+    if (providerId === 'ollama') {
+      return this.keys.ollama || process.env.OLLAMA_API_KEY || process.env.OLLAMA_HOST || '';
+    }
+    return this.keys[providerId] || process.env[provider.envKey] || '';
+  }
+
+  getOllamaTarget() {
+    const raw = this.getApiKey('ollama').trim();
+    if (!raw) {
+      return { mode: 'local', baseUrl: PROVIDERS.ollama.baseUrl.replace(/\/$/, ''), apiKey: '' };
+    }
+    if (/^https?:\/\//i.test(raw)) {
+      return { mode: 'local', baseUrl: raw.replace(/\/$/, ''), apiKey: '' };
+    }
+    return { mode: 'cloud', baseUrl: PROVIDERS.ollama.cloudUrl, apiKey: raw };
+  }
+
+  setApiKey(providerId, value) {
+    if (!PROVIDERS[providerId]) {
+      throw new Error(`Unknown provider: ${providerId}`);
+    }
+    const trimmed = String(value || '').trim();
+    if (!trimmed) {
+      delete this.keys[providerId];
+    } else {
+      this.keys[providerId] = trimmed;
+    }
+    this.saveKeys();
+  }
+
+  getConfiguredProviders() {
+    const result = {};
+    for (const id of Object.keys(PROVIDERS)) {
+      const key = this.getApiKey(id);
+      const isOllama = id === 'ollama';
+      const hasDiscoveredOllama = isOllama && (this.state.discoveredModels || []).some((m) => m.provider === 'ollama');
+      const isOllamaUrl = isOllama && /^https?:\/\//i.test(key);
+      result[id] = {
+        configured: isOllama ? Boolean(key || hasDiscoveredOllama) : Boolean(key),
+        source: this.keys[id]
+          ? 'local'
+          : isOllama && process.env.OLLAMA_API_KEY
+            ? 'env'
+            : process.env[PROVIDERS[id].envKey]
+              ? 'env'
+              : hasDiscoveredOllama
+                ? 'auto'
+                : 'none',
+        masked: isOllama
+          ? isOllamaUrl
+            ? key
+            : key
+              ? `${key.slice(0, 4)}...${key.slice(-4)} (cloud)`
+              : PROVIDERS.ollama.baseUrl
+          : key
+            ? `${key.slice(0, 4)}...${key.slice(-4)}`
+            : '',
+      };
+    }
+    return result;
+  }
+
+  setDiscoveredModels(providerId, models) {
+    const others = (this.state.discoveredModels || []).filter((m) => m.provider !== providerId);
+    this.state.discoveredModels = [...others, ...models];
+    this.saveState();
+  }
+
+  getAllModels() {
+    return this.state.discoveredModels || [];
+  }
+
+  getBot(botId) {
+    return this.state.bots.find((b) => b.id === botId || b.handle === botId) || null;
+  }
+
+  uniqueHandle(baseHandle) {
+    const base = sanitizeHandle(baseHandle);
+    if (!this.state.bots.some((b) => b.id === base || b.handle === base)) {
+      return base;
+    }
+    let idx = 2;
+    while (this.state.bots.some((b) => b.id === `${base}-${idx}` || b.handle === `${base}-${idx}`)) {
+      idx += 1;
+    }
+    return `${base}-${idx}`;
+  }
+
+  createBot(botInput) {
+    const handle = this.uniqueHandle(botInput.handle || botInput.name || 'agent');
+    return this.upsertBot({
+      ...botInput,
+      id: handle,
+      handle,
+    });
+  }
+
+  upsertBot(botInput) {
+    const handle = sanitizeHandle(botInput.handle || botInput.name || 'agent');
+    const id = botInput.id || handle;
+    const existingIdx = this.state.bots.findIndex((b) => b.id === id);
+    const bot = {
+      id,
+      name: String(botInput.name || id).trim() || id,
+      handle,
+      role: String(botInput.role || 'Specialist Agent').trim() || 'Specialist Agent',
+      accent: botInput.accent || '#D4A359',
+      routingMode: botInput.routingMode || 'auto',
+      preferredTier: botInput.preferredTier || 'balanced',
+      pinnedModel: botInput.pinnedModel || '',
+      capabilities: Array.isArray(botInput.capabilities)
+        ? [...new Set(botInput.capabilities.map((c) => String(c || '').trim().toLowerCase()).filter(Boolean))]
+        : [],
+      ...(botInput.pluginId ? { pluginId: String(botInput.pluginId) } : {}),
+      ...(botInput.domainOnly ? { domainOnly: true } : {}),
+      tools: Array.isArray(botInput.tools) ? botInput.tools : ['read_file', 'list_files'],
+      systemPrompt: botInput.systemPrompt || 'You are a helpful, accuracy-focused AI assistant.',
+    };
+
+    if (existingIdx >= 0) {
+      this.state.bots[existingIdx] = { ...this.state.bots[existingIdx], ...bot };
+      const dm = this.state.channels.find((c) => c.id === `thread-${id}`);
+      if (dm) dm.name = bot.name;
+    } else {
+      this.state.bots.push(bot);
+      const dmId = `thread-${id}`;
+      this.state.channels.push({
+        id: dmId,
+        kind: 'dm',
+        name: bot.name,
+        botIds: [id],
+        createdAt: new Date().toISOString(),
+      });
+      this.state.threads[dmId] = {
+        id: dmId,
+        summary: '',
+        compactedCount: 0,
+        messages: [],
+        stats: { inputTokens: 0, outputTokens: 0, costUsd: 0 },
+      };
+    }
+    this.saveState();
+    return bot;
+  }
+
+  duplicateBot(botId) {
+    const source = this.getBot(botId);
+    if (!source) throw new Error(`Agent not found: ${botId}`);
+    const handle = this.uniqueHandle(`${source.handle}-copy`);
+    const { pluginId: _dropPlugin, ...rest } = source;
+    return this.upsertBot({
+      ...rest,
+      id: handle,
+      handle,
+      name: `${source.name} Copy`,
+      capabilities: [...(source.capabilities || [])],
+      tools: [...(source.tools || [])],
+    });
+  }
+
+  installPlugin(pluginData, { joinRooms = true } = {}) {
+    if (!Array.isArray(this.state.plugins)) {
+      this.state.plugins = [];
+    }
+    const basePluginId = sanitizeHandle(pluginData.id || pluginData.name || 'plugin');
+    let pluginId = basePluginId;
+    let idx = 2;
+    while (this.state.plugins.some((p) => p.id === pluginId)) {
+      pluginId = `${basePluginId}-${idx}`;
+      idx += 1;
+    }
+
+    const bot = this.createBot({
+      ...(pluginData.agentSpec || {}),
+      name: pluginData.agentSpec?.name || pluginData.name,
+      handle: pluginData.agentSpec?.handle || pluginId,
+      pluginId,
+      domainOnly: true,
+      capabilities: pluginData.capabilities || pluginData.agentSpec?.capabilities || [],
+    });
+
+    if (joinRooms) {
+      for (const ch of this.state.channels) {
+        if ((ch.kind === 'room' || ch.kind === 'chat') && !ch.botIds.includes(bot.id)) {
+          ch.botIds.push(bot.id);
+        }
+      }
+    }
+
+    const plugin = {
+      id: pluginId,
+      name: pluginData.name || bot.name,
+      domain: pluginData.domain || bot.role,
+      summary: pluginData.summary || '',
+      capabilities: [...(bot.capabilities || [])],
+      botId: bot.id,
+      botHandle: bot.handle,
+      sourceLabel: pluginData.sourceLabel || 'Inline plugin',
+      sourcePreview: pluginData.sourcePreview || '',
+      installedAt: new Date().toISOString(),
+    };
+    this.state.plugins.push(plugin);
+    this.saveState();
+    return { plugin, bot };
+  }
+
+  removePlugin(pluginId) {
+    const idx = (this.state.plugins || []).findIndex((p) => p.id === pluginId || p.botId === pluginId);
+    if (idx < 0) throw new Error(`Plugin not found: ${pluginId}`);
+    const [removed] = this.state.plugins.splice(idx, 1);
+    if (removed.botId && this.getBot(removed.botId) && this.state.bots.length > 1) {
+      this.deleteBot(removed.botId);
+    } else {
+      this.saveState();
+    }
+    return removed;
+  }
+
+  deleteBot(botId) {
+    if (this.state.bots.length <= 1) {
+      throw new Error('Cannot delete the last remaining agent.');
+    }
+    const idx = this.state.bots.findIndex((b) => b.id === botId || b.handle === botId);
+    if (idx < 0) throw new Error(`Agent not found: ${botId}`);
+    const targetId = this.state.bots[idx].id;
+
+    this.state.bots.splice(idx, 1);
+    if (Array.isArray(this.state.plugins)) {
+      this.state.plugins = this.state.plugins.filter((p) => p.botId !== targetId);
+    }
+    const dmId = `thread-${targetId}`;
+    this.state.channels = this.state.channels.filter((c) => c.id !== dmId);
+    delete this.state.threads[dmId];
+
+    for (const ch of this.state.channels) {
+      if (ch.kind === 'room' || ch.kind === 'chat') {
+        ch.botIds = (ch.botIds || []).filter((id) => id !== targetId);
+      }
+    }
+
+    if (this.state.activeChannelId === dmId || !this.getChannel(this.state.activeChannelId)) {
+      this.state.activeChannelId = this.state.channels[0]?.id || '';
+    }
+    this.saveState();
+    return targetId;
+  }
+
+  getProject(projectId) {
+    return (this.state.projects || []).find((p) => p.id === projectId) || null;
+  }
+
+  createProject({ name = '', path: dirPath, createIfMissing = false, openInitialChat = true } = {}) {
+    const raw = String(dirPath || '').trim();
+    if (!raw) throw new Error('Project directory path is required.');
+    const expanded = raw.startsWith('~/') ? path.join(os.homedir(), raw.slice(2)) : raw === '~' ? os.homedir() : raw;
+    const resolved = path.resolve(expanded);
+    if (!fs.existsSync(resolved)) {
+      if (createIfMissing) {
+        fs.mkdirSync(resolved, { recursive: true });
+      } else {
+        throw new Error(`Not a valid directory: ${dirPath}`);
+      }
+    } else if (!fs.statSync(resolved).isDirectory()) {
+      throw new Error(`Path exists but is not a directory: ${dirPath}`);
+    }
+
+    if (!Array.isArray(this.state.projects)) this.state.projects = [];
+    const existing = this.state.projects.find((p) => path.resolve(p.path) === resolved);
+    if (existing) {
+      existing.expanded = true;
+      if (name && String(name).trim()) existing.name = String(name).trim();
+      this.recordWorkspace(resolved);
+      this.saveState();
+      return { project: existing, channel: null };
+    }
+
+    const projectName = String(name || '').trim() || path.basename(resolved) || 'Project';
+    const project = {
+      id: `proj-${sanitizeHandle(projectName)}-${crypto.randomBytes(2).toString('hex')}`,
+      name: projectName,
+      path: resolved,
+      expanded: true,
+      createdAt: new Date().toISOString(),
+    };
+    this.state.projects.push(project);
+    this.recordWorkspace(resolved);
+
+    let channel = null;
+    if (openInitialChat) {
+      channel = this.createConversation({ projectId: project.id, name: 'New chat' });
+    } else {
+      this.saveState();
+    }
+    return { project, channel };
+  }
+
+  updateProject(projectId, { name, expanded } = {}) {
+    const project = this.getProject(projectId);
+    if (!project) throw new Error(`Project not found: ${projectId}`);
+    if (typeof expanded === 'boolean') project.expanded = expanded;
+    if (name && String(name).trim()) project.name = String(name).trim();
+    this.saveState();
+    return project;
+  }
+
+  deleteProject(projectId) {
+    const idx = (this.state.projects || []).findIndex((p) => p.id === projectId);
+    if (idx < 0) throw new Error(`Project not found: ${projectId}`);
+    const removedChats = this.state.channels.filter((c) => c.kind === 'chat' && c.projectId === projectId).map((c) => c.id);
+    this.state.channels = this.state.channels.filter((c) => !(c.kind === 'chat' && c.projectId === projectId));
+    for (const cid of removedChats) delete this.state.threads[cid];
+    this.state.projects.splice(idx, 1);
+    if (!this.getChannel(this.state.activeChannelId)) {
+      this.state.activeChannelId = this.state.channels[0]?.id || '';
+    }
+    this.saveState();
+    return projectId;
+  }
+
+  createConversation({ name = 'New chat', projectId = null, botIds = null } = {}) {
+    const project = projectId ? this.getProject(projectId) : null;
+    if (projectId && !project) throw new Error(`Project not found: ${projectId}`);
+    const id = `chat-${crypto.randomBytes(3).toString('hex')}`;
+    const validBots = Array.isArray(botIds) ? botIds.filter((b) => this.getBot(b)) : [];
+    const members = validBots.length ? validBots : this.state.bots.map((b) => b.id);
+    const channel = {
+      id,
+      kind: 'chat',
+      projectId: project ? project.id : null,
+      name: String(name || 'New chat').trim(),
+      botIds: members,
+      createdAt: new Date().toISOString(),
+    };
+    this.state.channels.push(channel);
+    this.state.threads[id] = {
+      id,
+      summary: '',
+      compactedCount: 0,
+      messages: [],
+      stats: { inputTokens: 0, outputTokens: 0, costUsd: 0 },
+    };
+    this.state.activeChannelId = id;
+    if (project?.path && fs.existsSync(project.path)) {
+      project.expanded = true;
+      this.recordWorkspace(project.path);
+    }
+    this.saveState();
+    return channel;
+  }
+
+  deleteConversation(channelId) {
+    const idx = this.state.channels.findIndex((c) => c.id === channelId && c.kind === 'chat');
+    if (idx < 0) throw new Error(`Conversation not found: ${channelId}`);
+    this.state.channels.splice(idx, 1);
+    delete this.state.threads[channelId];
+    if (this.state.activeChannelId === channelId) {
+      this.state.activeChannelId = this.state.channels[0]?.id || '';
+    }
+    this.saveState();
+    return channelId;
+  }
+
+  setActiveChannel(channelId) {
+    const ch = this.state.channels.find((c) => c.id === channelId);
+    if (!ch) return null;
+    this.state.activeChannelId = ch.id;
+    if (ch.projectId) {
+      const proj = this.getProject(ch.projectId);
+      if (proj?.path && fs.existsSync(proj.path)) {
+        this.recordWorkspace(proj.path);
+      }
+    }
+    this.saveState();
+    return ch;
+  }
+
+  getChannelWorkspaceRoot(channelOrId) {
+    const ch = typeof channelOrId === 'string' ? this.getChannel(channelOrId) : channelOrId;
+    if (ch?.projectId) {
+      const proj = this.getProject(ch.projectId);
+      if (proj?.path && fs.existsSync(proj.path)) {
+        return path.resolve(proj.path);
+      }
+    }
+    return this.state.workspaceRoot || this.defaultWorkspaceRoot;
+  }
+
+  createRoom({ name, botIds }) {
+    const slug = sanitizeHandle(name || 'room');
+    const id = `room-${slug}-${crypto.randomBytes(2).toString('hex')}`;
+    const validBots = (botIds || []).filter((idItem) => this.getBot(idItem));
+    const room = {
+      id,
+      kind: 'room',
+      name: String(name || slug || 'team-room').trim(),
+      botIds: validBots.length ? validBots : this.state.bots.map((b) => b.id),
+      createdAt: new Date().toISOString(),
+    };
+    this.state.channels.push(room);
+    this.state.threads[id] = {
+      id,
+      summary: '',
+      compactedCount: 0,
+      messages: [],
+      stats: { inputTokens: 0, outputTokens: 0, costUsd: 0 },
+    };
+    this.state.activeChannelId = id;
+    this.saveState();
+    return room;
+  }
+
+  updateRoom(roomId, { name, botIds }) {
+    const room = this.state.channels.find((c) => c.id === roomId && (c.kind === 'room' || c.kind === 'chat'));
+    if (!room) throw new Error(`Room not found: ${roomId}`);
+    if (name && String(name).trim()) room.name = String(name).trim();
+    if (Array.isArray(botIds)) {
+      const valid = botIds.filter((id) => this.getBot(id));
+      if (valid.length) room.botIds = valid;
+    }
+    this.saveState();
+    return room;
+  }
+
+  deleteRoom(roomId) {
+    const idx = this.state.channels.findIndex((c) => c.id === roomId && c.kind === 'room');
+    if (idx < 0) throw new Error(`Room not found: ${roomId}`);
+    this.state.channels.splice(idx, 1);
+    delete this.state.threads[roomId];
+    if (this.state.activeChannelId === roomId) {
+      this.state.activeChannelId = this.state.channels[0]?.id || '';
+    }
+    this.saveState();
+    return roomId;
+  }
+
+  getChannel(channelId) {
+    return this.state.channels.find((c) => c.id === channelId) || this.state.channels[0];
+  }
+
+  getThread(channelId) {
+    if (!this.state.threads[channelId]) {
+      this.state.threads[channelId] = {
+        id: channelId,
+        summary: '',
+        compactedCount: 0,
+        messages: [],
+        stats: { inputTokens: 0, outputTokens: 0, costUsd: 0 },
+      };
+    }
+    return this.state.threads[channelId];
+  }
+
+  appendMessage(channelId, msg) {
+    const thread = this.getThread(channelId);
+    const full = {
+      id: msg.id || crypto.randomUUID(),
+      createdAt: msg.createdAt || new Date().toISOString(),
+      ...msg,
+    };
+    thread.messages.push(full);
+    if (full.role === 'user' && full.content) {
+      const ch = this.state.channels.find((c) => c.id === channelId);
+      if (ch && ch.kind === 'chat' && /^new (chat|conversation)$/i.test(String(ch.name || '').trim())) {
+        const snippet = String(full.content).replace(/\s+/g, ' ').trim();
+        if (snippet) ch.name = snippet.length > 46 ? `${snippet.slice(0, 45).trimEnd()}…` : snippet;
+      }
+    }
+    if (full.usage) {
+      thread.stats.inputTokens += full.usage.inputTokens || 0;
+      thread.stats.outputTokens += full.usage.outputTokens || 0;
+      thread.stats.costUsd += full.usage.costUsd || 0;
+    }
+    this.saveState();
+    return full;
+  }
+
+  clearThread(channelId) {
+    this.state.threads[channelId] = {
+      id: channelId,
+      summary: '',
+      compactedCount: 0,
+      messages: [],
+      stats: { inputTokens: 0, outputTokens: 0, costUsd: 0 },
+    };
+    this.saveState();
+  }
+
+  logRouterEvent(event) {
+    this.state.routerLogs.unshift({
+      id: crypto.randomBytes(4).toString('hex'),
+      timestamp: new Date().toISOString(),
+      ...event,
+    });
+    if (this.state.routerLogs.length > 80) {
+      this.state.routerLogs.length = 80;
+    }
+    this.saveState();
+  }
+
+  ensureLearning() {
+    if (!this.state.learning || typeof this.state.learning !== 'object') {
+      this.state.learning = { modelStats: {}, botStats: {}, lessons: [] };
+    }
+    if (!this.state.learning.modelStats) this.state.learning.modelStats = {};
+    if (!this.state.learning.botStats) this.state.learning.botStats = {};
+    if (!Array.isArray(this.state.learning.lessons)) this.state.learning.lessons = [];
+    return this.state.learning;
+  }
+
+  updateStatBucket(bucket, key, meta, reward, deltaOnly = false, oldReward = 0.5) {
+    const clamped = Math.max(0, Math.min(1, Number(reward) || 0));
+    const entry = bucket[key] || { ...meta, pulls: 0, rewardSum: 0, avgReward: 0.5, lastUpdated: '' };
+    if (deltaOnly && entry.pulls > 0) {
+      entry.rewardSum = Math.max(0, entry.rewardSum - oldReward + clamped);
+    } else {
+      entry.pulls += 1;
+      entry.rewardSum += clamped;
+    }
+    entry.avgReward = entry.pulls > 0 ? Number((entry.rewardSum / entry.pulls).toFixed(4)) : 0.5;
+    entry.lastUpdated = new Date().toISOString();
+    bucket[key] = entry;
+    return entry;
+  }
+
+  recordLearningOutcome({ taskType = 'general', modelId = '', botId = '', reward = 0.5, save = true } = {}) {
+    const learning = this.ensureLearning();
+    const cat = String(taskType || 'general');
+    if (modelId) {
+      this.updateStatBucket(learning.modelStats, `${cat}::${modelId}`, { taskType: cat, modelId }, reward);
+    }
+    if (botId) {
+      this.updateStatBucket(learning.botStats, `${cat}::${botId}`, { taskType: cat, botId }, reward);
+    }
+    if (save) this.saveState();
+  }
+
+  recordMessageFeedback(messageId, vote) {
+    const cleanVote = vote === 1 || vote === -1 ? vote : 0;
+    let foundMsg = null;
+    let foundChannel = null;
+    for (const [cid, thread] of Object.entries(this.state.threads || {})) {
+      const m = (thread.messages || []).find((item) => item.id === messageId && item.role === 'assistant');
+      if (m) {
+        foundMsg = m;
+        foundChannel = this.getChannel(cid);
+        break;
+      }
+    }
+    if (!foundMsg) throw new Error(`Message not found: ${messageId}`);
+
+    const prevVote = foundMsg.userFeedback || 0;
+    if (prevVote === cleanVote) {
+      return { message: foundMsg, changed: false };
+    }
+
+    const learning = this.ensureLearning();
+    const taskType = foundMsg.route?.taskType || 'general';
+    const modelId = foundMsg.route?.modelId || '';
+    const botId = foundMsg.botId || '';
+    const isSimulated = Boolean(foundMsg.route?.simulated);
+    const toReward = (v) => (v === 1 ? 1.0 : v === -1 ? 0.0 : 0.5);
+    const newReward = toReward(cleanVote);
+    const hadPrevVote = prevVote === 1 || prevVote === -1;
+
+    if (!isSimulated) {
+      if (modelId) {
+        this.updateStatBucket(
+          learning.modelStats,
+          `${taskType}::${modelId}`,
+          { taskType, modelId },
+          newReward,
+          hadPrevVote,
+          toReward(prevVote)
+        );
+      }
+      if (botId) {
+        this.updateStatBucket(
+          learning.botStats,
+          `${taskType}::${botId}`,
+          { taskType, botId },
+          newReward,
+          hadPrevVote,
+          toReward(prevVote)
+        );
+      }
+    }
+
+    foundMsg.userFeedback = cleanVote;
+    if (cleanVote === 1 && foundMsg.content) {
+      const ws = this.getChannelWorkspaceRoot(foundChannel);
+      const snippet = String(foundMsg.content).replace(/\s+/g, ' ').trim().slice(0, 220);
+      if (snippet) {
+        this.recordLesson({
+          workspaceRoot: ws,
+          taskType,
+          botHandle: foundMsg.botName || botId,
+          summary: snippet,
+          score: 0.95,
+          save: false,
+        });
+      }
+    }
+
+    this.saveState();
+    return { message: foundMsg, changed: true };
+  }
+
+  recordLesson({ workspaceRoot = '', taskType = 'general', botHandle = '', summary = '', score = 0.75, save = true } = {}) {
+    const cleanSummary = String(summary || '').replace(/\s+/g, ' ').trim().slice(0, 260);
+    if (!cleanSummary) return null;
+    const learning = this.ensureLearning();
+    const ws = workspaceRoot ? path.resolve(workspaceRoot) : '';
+    const existing = learning.lessons.find(
+      (l) => l.workspaceRoot === ws && l.summary.toLowerCase() === cleanSummary.toLowerCase()
+    );
+    if (existing) {
+      existing.score = Math.max(existing.score || 0.7, score);
+      existing.createdAt = new Date().toISOString();
+      if (save) this.saveState();
+      return existing;
+    }
+    const entry = {
+      id: crypto.randomBytes(4).toString('hex'),
+      workspaceRoot: ws,
+      taskType: String(taskType || 'general'),
+      botHandle: String(botHandle || ''),
+      summary: cleanSummary,
+      score: Number(score) || 0.75,
+      createdAt: new Date().toISOString(),
+    };
+    learning.lessons.unshift(entry);
+    if (learning.lessons.length > 60) {
+      learning.lessons.length = 60;
+    }
+    if (save) this.saveState();
+    return entry;
+  }
+
+  getRelevantLessons(workspaceRoot, taskType = 'general', limit = 4) {
+    const learning = this.ensureLearning();
+    const ws = workspaceRoot ? path.resolve(workspaceRoot) : '';
+    return [...learning.lessons]
+      .filter((l) => (ws && l.workspaceRoot === ws) || l.taskType === taskType)
+      .sort((a, b) => {
+        const aMatch = (ws && a.workspaceRoot === ws ? 2 : 0) + (a.taskType === taskType ? 1 : 0);
+        const bMatch = (ws && b.workspaceRoot === ws ? 2 : 0) + (b.taskType === taskType ? 1 : 0);
+        if (bMatch !== aMatch) return bMatch - aMatch;
+        return (b.score || 0) - (a.score || 0);
+      })
+      .slice(0, limit);
+  }
+
+  getLearningSummary() {
+    const learning = this.ensureLearning();
+    const models = Object.values(learning.modelStats)
+      .sort((a, b) => b.avgReward - a.avgReward || b.pulls - a.pulls)
+      .slice(0, 12);
+    const bots = Object.values(learning.botStats)
+      .sort((a, b) => b.avgReward - a.avgReward || b.pulls - a.pulls)
+      .slice(0, 12);
+    const totalSignals = Object.values(learning.modelStats).reduce((acc, s) => acc + (s.pulls || 0), 0);
+    return {
+      totalSignals,
+      lessonsCount: learning.lessons.length,
+      models,
+      bots,
+      recentLessons: learning.lessons.slice(0, 8),
+    };
+  }
+
+  getGovernance() {
+    this.state.governance = normalizeGovernanceConfig(this.state.governance || {});
+    return this.state.governance;
+  }
+
+  getPublicGovernance() {
+    const g = this.getGovernance();
+    return {
+      privacyMode: g.privacyMode,
+      approvedDataDirs: g.approvedDataDirs,
+      auditEnabled: g.auditEnabled,
+      hasApiAuthToken: Boolean(g.apiAuthToken),
+    };
+  }
+
+  setGovernance(patch = {}) {
+    const current = this.getGovernance();
+    const next = normalizeGovernanceConfig({
+      ...current,
+      ...patch,
+      apiAuthToken: patch.apiAuthToken !== undefined ? patch.apiAuthToken : current.apiAuthToken,
+    });
+    this.state.governance = next;
+    this.saveState();
+    this.recordAudit({ type: 'governance_updated', details: { privacyMode: next.privacyMode, approvedDirs: next.approvedDataDirs.length } });
+    return this.getPublicGovernance();
+  }
+
+  getApprovedDataDirs(workspaceRoot = '') {
+    const primary = path.resolve(workspaceRoot || this.state.workspaceRoot || this.defaultWorkspaceRoot);
+    const extras = this.getGovernance().approvedDataDirs || [];
+    return [...new Set([primary, ...extras])];
+  }
+
+  getRagIndex() {
+    if (!fs.existsSync(this.ragIndexPath)) return null;
+    try {
+      return JSON.parse(fs.readFileSync(this.ragIndexPath, 'utf8'));
+    } catch {
+      return null;
+    }
+  }
+
+  saveRagIndex(index) {
+    this.writeJson(this.ragIndexPath, index);
+    return index;
+  }
+
+  recordAudit(event = {}) {
+    const cfg = this.getGovernance();
+    if (!cfg.auditEnabled) return;
+    appendAuditRecord(this.homeDir, event);
+  }
+
+  getAuditLog(limit = 100) {
+    return readAuditRecords(this.homeDir, limit);
+  }
+
+  incrementMetric(name, delta = 1) {
+    if (!this.state.metrics) {
+      this.state.metrics = { piiRedactionsTotal: 0, failoversTotal: 0, escalationsTotal: 0 };
+    }
+    this.state.metrics[name] = (Number(this.state.metrics[name]) || 0) + delta;
+  }
+
+  setEvalReport(report) {
+    this.state.evalReport = report;
+    this.saveState();
+    this.recordAudit({
+      type: 'eval_run',
+      details: { passed: report?.passed, total: report?.total, passRate: report?.passRate },
+    });
+    return report;
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "name": "kestrel",
+  "version": "1.0.0",
+  "description": "Kestrel — Local-first multi-agent desktop workstation with smart routing, debate rooms, and built-in CLI",
+  "type": "module",
+  "bin": {
+    "kestrel": "./bin/mausbot.js",
+    "mausbot": "./bin/mausbot.js"
+  },
+  "scripts": {
+    "start": "node bin/mausbot.js app",
+    "cli": "node bin/mausbot.js cli",
+    "web": "node bin/mausbot.js serve",
+    "lan": "node bin/mausbot.js serve --lan",
+    "install:app": "bash bin/install-desktop.sh",
+    "test": "node --test tests/*.test.js"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

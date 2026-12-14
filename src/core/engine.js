@@ -1,0 +1,1581 @@
+import crypto from 'node:crypto';
+import { buildContextMessages, deterministicSummary } from './context.js';
+import { installPluginsFromSource } from './plugins.js';
+import { HIGH_CALIBER_PREAMBLE } from './presets.js';
+import { invokeModel } from './providers.js';
+import {
+  classifyTaskCategory,
+  evaluateBotCapabilityLocal,
+  hasExplicitBotMention,
+  resolveRoute,
+  selectRoomBots,
+  selectAvailableModelForTier,
+  selectCandidateModelsForTier,
+} from './router.js';
+import { TOOL_DEFINITIONS, buildApprovalDiff, getToolsForBot, getWorkspaceSnapshot, runToolCall } from './tools.js';
+
+const MAX_TOOL_ROUNDS = 20;
+const MAX_HANDOFF_DEPTH = 3;
+
+function shrinkMessagesForLowTpm(messages, maxChars = 14000) {
+  const cloned = (messages || []).map((m) => {
+    if (m.role === 'tool' && Array.isArray(m.toolResults)) {
+      return {
+        ...m,
+        toolResults: m.toolResults.map((tr) => {
+          const str = JSON.stringify(tr.result || {});
+          if (str.length <= 2800) return tr;
+          return {
+            ...tr,
+            result: {
+              ok: tr.result?.ok !== false,
+              summary: `${str.slice(0, 2200)}...[trimmed for low-TPM model]`,
+            },
+          };
+        }),
+      };
+    }
+    return { ...m };
+  });
+  let total = cloned.reduce((acc, m) => acc + (m.content ? m.content.length : JSON.stringify(m.toolResults || []).length), 0);
+  while (cloned.length > 2 && total > maxChars) {
+    const removed = cloned.shift();
+    total -= removed.content ? removed.content.length : JSON.stringify(removed.toolResults || []).length;
+  }
+  return cloned;
+}
+
+function buildPlanTool() {
+  return {
+    name: 'update_plan',
+    description: 'Create or update a visible multi-step task checklist for the user as you execute complex work.',
+    requiresApproval: false,
+    parameters: {
+      type: 'object',
+      properties: {
+        goal: { type: 'string', description: 'Short summary of the overall task goal' },
+        steps: {
+          type: 'array',
+          description: 'Ordered checklist steps',
+          items: {
+            type: 'object',
+            properties: {
+              label: { type: 'string', description: 'Concrete step description' },
+              status: { type: 'string', enum: ['pending', 'in_progress', 'done'] },
+            },
+            required: ['label', 'status'],
+          },
+        },
+      },
+      required: ['goal', 'steps'],
+    },
+  };
+}
+
+function buildDelegationTool(roomBots, currentBot) {
+  const peers = roomBots.filter((b) => b.id !== currentBot.id).map((b) => `@${b.handle} (${b.role})`);
+  if (!peers.length) return null;
+  return {
+    name: 'delegate_to_agent',
+    description: `Hand off a focused subtask to another agent in this room. Available peers: ${peers.join(', ')}.`,
+    requiresApproval: false,
+    parameters: {
+      type: 'object',
+      properties: {
+        botHandle: { type: 'string', description: 'Target agent handle (without @), e.g. coder, reviewer, tester' },
+        task: { type: 'string', description: 'Exact, self-contained task brief with file paths and success criteria' },
+      },
+      required: ['botHandle', 'task'],
+    },
+  };
+}
+
+/**
+ * Ensure strict user/assistant alternation across all providers (Gemini/Anthropic/OpenAI).
+ * Peer bot replies in group rooms become labeled user-side transcript turns for the active bot.
+ */
+function normalizeTurnsForBot(messages, botName, trailingDirective = '') {
+  const selfPrefix = `[${botName}]:`;
+  const mapped = messages.map((m) => {
+    if (m.role === 'assistant') {
+      const isSelf = String(m.content || '').startsWith(selfPrefix);
+      return {
+        role: isSelf ? 'assistant' : 'user',
+        content: m.content,
+      };
+    }
+    return { role: 'user', content: m.content };
+  });
+
+  if (trailingDirective) {
+    mapped.push({ role: 'user', content: trailingDirective });
+  } else if (!mapped.length || mapped[mapped.length - 1].role !== 'user') {
+    mapped.push({ role: 'user', content: `Respond now as ${botName}.` });
+  }
+
+  const merged = [];
+  for (const msg of mapped) {
+    const prev = merged[merged.length - 1];
+    if (prev && prev.role === msg.role) {
+      prev.content = `${prev.content}\n\n${msg.content}`;
+    } else {
+      merged.push({ ...msg });
+    }
+  }
+  return merged;
+}
+
+function pickDebateModerator(bots, triage = null) {
+  if (triage?.assessments?.length) {
+    const scoreById = new Map(triage.assessments.map((a) => [a.botId, a]));
+    const pluginLead = bots
+      .filter((b) => b.pluginId || b.domainOnly)
+      .sort((a, b) => (scoreById.get(b.id)?.confidence || 0) - (scoreById.get(a.id)?.confidence || 0))[0];
+    const hasArchitect = bots.some((b) => b.id === 'architect' || b.handle === 'architect');
+    const pluginConf = scoreById.get(pluginLead?.id)?.confidence || 0;
+    if (pluginLead && ((!hasArchitect && pluginConf >= 0.8) || pluginConf >= 0.9)) {
+      return pluginLead;
+    }
+  }
+  return (
+    bots.find((b) => b.id === 'architect' || b.handle === 'architect') ||
+    bots.find((b) => b.id === 'reviewer' || b.handle === 'reviewer') ||
+    bots.find((b) => b.preferredTier === 'frontier') ||
+    bots[0]
+  );
+}
+
+export class Engine {
+  constructor(store) {
+    this.store = store;
+    this.sessionAllowedTools = new Set();
+    this.modelCooldowns = new Map();
+    this.providerCooldowns = new Map();
+  }
+
+  allowToolForSession(toolName) {
+    this.sessionAllowedTools.add(toolName);
+  }
+
+  async assessRoomCapabilities({ prompt, bots, channelId, onEvent, signal }) {
+    const cleanPrompt = String(prompt || '').replace(/@all\b/gi, '').trim() || String(prompt || '').trim();
+    const channel = this.store.getChannel(channelId);
+    const channelWs = this.store.getChannelWorkspaceRoot(channel);
+    const workspaceInfo = getWorkspaceSnapshot(channelWs);
+    const taskType = classifyTaskCategory(cleanPrompt, workspaceInfo);
+    const botStats = this.store.state?.learning?.botStats || {};
+
+    const fastProbe = resolveRoute({
+      prompt: 'capability check',
+      bot: { routingMode: 'tier', preferredTier: 'fast' },
+      store: this.store,
+      thread: { messages: [] },
+      cooldownMap: this.modelCooldowns,
+      providerCooldownMap: this.providerCooldowns,
+    });
+
+    const evaluateSingleBot = async (bot) => {
+      const peerBots = bots.filter((p) => p.id !== bot.id);
+      const local = evaluateBotCapabilityLocal(bot, cleanPrompt, peerBots, workspaceInfo);
+      if (fastProbe.simulated) return local;
+      if ((bot.pluginId || bot.domainOnly) && !local.capable) {
+        return local;
+      }
+
+      const currentFast = selectAvailableModelForTier(
+        'fast',
+        this.store,
+        '',
+        this.modelCooldowns,
+        this.providerCooldowns
+      );
+      if (currentFast.simulated) return local;
+
+      const peerRoster = peerBots
+        .map((p) => {
+          const st = botStats[`${taskType}::${p.id}`];
+          const rlNote = st?.pulls ? `; RL win-rate=${Math.round(st.avgReward * 100)}% (${st.pulls})` : '';
+          return `- @${p.handle} (${p.name} · ${p.role}; capabilities: ${(p.capabilities || []).slice(0, 8).join(', ') || 'general'}; tools: ${(p.tools || []).join(', ') || 'none'}${rlNote})`;
+        })
+        .join('\n');
+
+      const selfStat = botStats[`${taskType}::${bot.id}`];
+      const selfRlNote = selfStat?.pulls ? `${Math.round(selfStat.avgReward * 100)}% over ${selfStat.pulls} runs` : 'no prior runs yet';
+
+      const selfCheckRoute = {
+        mode: 'tier',
+        tier: 'fast',
+        model: currentFast.model,
+        simulated: false,
+        fallbackUsed: currentFast.fallbackUsed,
+        reasons: ['capability triage'],
+      };
+      const checkPrompt = [
+        `Evaluate whether YOU (@${bot.handle} — ${bot.name}) have the caliber to solve this task after comparing yourself against the other agents in this chat.`,
+        `Your role: ${bot.role}`,
+        `Your capabilities: ${(bot.capabilities || []).join(', ') || 'general engineering'}`,
+        `Plugin-locked single-purpose domain: ${bot.pluginId || bot.domainOnly ? 'YES (respond if the prompt OR workspace files/specs relate to your domain)' : 'No'}`,
+        `Your workspace tools: ${(bot.tools || []).join(', ') || 'none'}`,
+        `Your historical RL performance on "${taskType}": ${selfRlNote}`,
+        `Project & Workspace Snapshot (inspect this to see what the project actually is!):\n${workspaceInfo || '(no workspace files visible)'}`,
+        `Other agents also seeing this task:\n${peerRoster || '(none)'}`,
+        'Rules:',
+        '- Examine BOTH the user prompt AND the Project & Workspace Snapshot (filenames, game/spec docs, manifests) together. If the user says "this game" / "this project" and your domain covers it (e.g. Game Development for a game folder or game design spec), respond capable=true!',
+        '- Analyzing, planning, reviewing, or completing an existing project/spec inside your specialty IS core domain work—never reject just because the prompt lacks engine buzzwords.',
+        '- Compare your skills and tools against peer agents. If another peer is clearly stronger/better-suited and your voice would only add redundant noise, say capable=false.',
+        '- Say capable=true if you bring top-caliber expertise as the best solo specialist, a distinct complementary partner to WORK TOGETHER, or a strong candidate for ENSEMBLE comparison.',
+        'Return strict JSON only: {"capable": true|false, "confidence": 0.0-1.0, "reason": "concise 1-sentence justification referencing peers/workspace"}.',
+      ].join('\n');
+
+      try {
+        const { result } = await this.invokeWithFailover({
+          route: selfCheckRoute,
+          bot: { ...bot, name: `${bot.name} (Triage)` },
+          systemPrompt: checkPrompt,
+          summary: '',
+          messages: [{ role: 'user', content: `Problem statement:\n${cleanPrompt}` }],
+          tools: [],
+          signal,
+        });
+        const match = String(result.content || '').match(/\{[\s\S]*\}/);
+        if (match) {
+          const parsed = JSON.parse(match[0]);
+          if (typeof parsed.capable === 'boolean') {
+            return {
+              botId: bot.id,
+              botHandle: bot.handle,
+              botName: bot.name,
+              botAccent: bot.accent,
+              capable: parsed.capable,
+              confidence: Math.max(0, Math.min(1, Number(parsed.confidence ?? (parsed.capable ? 0.85 : 0.15)))),
+              reason: String(parsed.reason || local.reason).trim().slice(0, 140),
+            };
+          }
+        }
+      } catch (err) {
+        if (signal?.aborted) throw err;
+      }
+      return local;
+    };
+
+    // Gentle concurrency of 2 during live triage avoids burst 429s on free-tier keys
+    const assessments = [];
+    for (let i = 0; i < bots.length; i += 2) {
+      const batch = bots.slice(i, i + 2);
+      const batchResults = await Promise.all(batch.map((b) => evaluateSingleBot(b)));
+      assessments.push(...batchResults);
+    }
+
+    let capableBots = bots.filter((b) => assessments.find((a) => a.botId === b.id)?.capable);
+    if (!capableBots.length && bots.length) {
+      const bestAssessment =
+        [...assessments].sort((a, b) => (b.confidence || 0) - (a.confidence || 0))[0] || assessments[0];
+      const fallbackBot = bots.find((b) => b.id === bestAssessment?.botId) || bots[0];
+      const entry = assessments.find((a) => a.botId === fallbackBot.id);
+      if (entry) {
+        entry.capable = true;
+        entry.reason = 'Fallback specialist selected (no narrow domain match)';
+      }
+      capableBots = [fallbackBot];
+    }
+
+    const triage = {
+      cleanPrompt,
+      assessments,
+      capableBotIds: capableBots.map((b) => b.id),
+      skippedBotIds: bots.filter((b) => !capableBots.some((c) => c.id === b.id)).map((b) => b.id),
+    };
+    onEvent?.({ type: 'capability_triage', channelId, ...triage });
+    return { triage, capableBots };
+  }
+
+  async invokeWithFailover({ route, bot, systemPrompt, summary, messages, tools, onEvent, signal, stepLabel = '' }) {
+    if (route.simulated) {
+      const res = await invokeModel({
+        store: this.store,
+        bot,
+        route,
+        systemPrompt,
+        summary,
+        messages,
+        tools,
+        onToken: (delta) => onEvent?.({ type: 'token', botId: bot.id, delta }),
+        signal,
+      });
+      return { result: res, activeRoute: route };
+    }
+
+    const rawCandidates =
+      route.mode === 'pinned'
+        ? [{ model: route.model, fallbackUsed: false }]
+        : selectCandidateModelsForTier(
+            route.tier,
+            this.store,
+            route.model.id,
+            this.modelCooldowns,
+            this.providerCooldowns
+          );
+
+    const nowMs = Date.now();
+    const healthyCandidates = rawCandidates.filter(
+      (c) =>
+        (this.providerCooldowns.get(c.model.provider) || 0) <= nowMs &&
+        (this.modelCooldowns.get(c.model.id) || 0) <= nowMs
+    );
+    const candidates = (healthyCandidates.length ? healthyCandidates : rawCandidates).slice(0, 18);
+
+    if (!candidates.length) {
+      candidates.push({ model: route.model, fallbackUsed: false });
+    }
+
+    let lastError;
+    for (let i = 0; i < candidates.length; i += 1) {
+      const cand = candidates[i];
+      if (
+        healthyCandidates.length &&
+        ((this.providerCooldowns.get(cand.model.provider) || 0) > Date.now() ||
+          (this.modelCooldowns.get(cand.model.id) || 0) > Date.now())
+      ) {
+        continue;
+      }
+      const attemptRoute = {
+        ...route,
+        model: cand.model,
+        fallbackUsed: cand.fallbackUsed || i > 0,
+      };
+
+      const timeoutSec = Math.max(5, Math.min(120, Number(this.store.state?.failoverTimeoutSec) || 15));
+      const candTimeoutSec = cand.model.provider === 'ollama' ? Math.max(timeoutSec, 45) : timeoutSec;
+      const timeoutMs = this.requestTimeoutMsOverride || candTimeoutSec * 1000;
+      const maxTries = candidates.length === 1 ? 2 : 1;
+      for (let t = 0; t < maxTries; t += 1) {
+        let emitted = false;
+        let thoughtNotified = false;
+        let thoughtCount = 0;
+        const attemptController = new AbortController();
+        const timeoutErr = new Error(`${cand.model.id} timed out after ${candTimeoutSec}s without response`);
+        timeoutErr.transient = true;
+        timeoutErr.status = 504;
+        const onParentAbort = () => attemptController.abort(signal.reason);
+        if (signal) {
+          if (signal.aborted) attemptController.abort(signal.reason);
+          else signal.addEventListener('abort', onParentAbort, { once: true });
+        }
+        let timer = null;
+        let wallTimer = null;
+        let rejectTimeout = null;
+        let settled = false;
+        let streamedText = '';
+        let degenerateLoop = false;
+        let degenerateReason = '';
+        let repPrefix = '';
+        const timeoutPromise = new Promise((_, reject) => {
+          rejectTimeout = reject;
+        });
+        const abortAttempt = (abortErr) => {
+          if (settled) return;
+          settled = true;
+          attemptController.abort(abortErr);
+          rejectTimeout?.(abortErr);
+        };
+        const armWatchdog = (ms = timeoutMs) => {
+          if (timer) clearTimeout(timer);
+          timer = setTimeout(() => abortAttempt(timeoutErr), ms);
+        };
+        armWatchdog();
+        const maxAttemptWallMs = Math.max(timeoutMs * 5, 120_000);
+        const wallTimeoutErr = new Error(`${cand.model.id} exceeded ${Math.round(maxAttemptWallMs / 1000)}s max stream duration`);
+        wallTimeoutErr.transient = true;
+        wallTimeoutErr.status = 504;
+        wallTimer = setTimeout(() => abortAttempt(wallTimeoutErr), maxAttemptWallMs);
+
+        const stepPrefix = stepLabel ? `${stepLabel} · ` : '';
+        onEvent?.({
+          type: 'bot_status',
+          botId: bot.id,
+          model: attemptRoute.model,
+          timeoutSec,
+          status:
+            t > 0
+              ? `${stepPrefix}Retrying ${attemptRoute.model.id} (auto-switch after ${candTimeoutSec}s)…`
+              : `${stepPrefix}Waiting on ${attemptRoute.model.id} (auto-switch after ${candTimeoutSec}s)…`,
+        });
+
+        try {
+          const outboundMessages =
+            attemptRoute.model.provider === 'groq' ? shrinkMessagesForLowTpm(messages, 14000) : messages;
+          const outboundSummary =
+            attemptRoute.model.provider === 'groq' ? String(summary || '').slice(0, 1800) : summary;
+          const invokePromise = invokeModel({
+            store: this.store,
+            bot,
+            route: attemptRoute,
+            systemPrompt: attemptRoute.model.provider === 'groq' ? String(systemPrompt || '').slice(0, 5000) : systemPrompt,
+            summary: outboundSummary,
+            messages: outboundMessages,
+            tools,
+            onActivity: (kind) => {
+              thoughtCount += 1;
+              // Allow thinking chunks to extend watchdog up to 6 chunks, never infinitely
+              if (thoughtCount <= 6) armWatchdog(timeoutMs);
+              if (kind === 'thinking' && !thoughtNotified && !emitted) {
+                thoughtNotified = true;
+                onEvent?.({
+                  type: 'bot_status',
+                  botId: bot.id,
+                  model: attemptRoute.model,
+                  timeoutSec,
+                  status: `${stepPrefix}${attemptRoute.model.id} is reasoning…`,
+                });
+              }
+            },
+            onToken: (delta) => {
+              emitted = true;
+              streamedText += delta;
+              armWatchdog();
+              if (streamedText.length > 64_000) {
+                degenerateLoop = true;
+                degenerateReason = 'response exceeded 64KB stream limit';
+                repPrefix = streamedText.slice(0, 64_000);
+              } else if (streamedText.length >= 64) {
+                const tail = streamedText.slice(-1600);
+                const lineLoop = tail.match(/(?:^|\n)([^\n]{2,120})\n(?:\1\n){7,}\1?\s*$/);
+                const tagOrUnitLoop = lineLoop || tail.match(/((?:<\/?[a-zA-Z_][\w:-]*>|[^\s]{4,48}))(?:\s*\1){7,}\s*$/);
+                if (tagOrUnitLoop) {
+                  degenerateLoop = true;
+                  degenerateReason = 'repetitive token loop';
+                  const cutOffset = streamedText.length - tail.length + (tagOrUnitLoop.index || 0);
+                  repPrefix = streamedText.slice(0, Math.max(0, cutOffset)).trim();
+                }
+              }
+              if (degenerateLoop) {
+                const repErr = new Error(`${cand.model.id} aborted (${degenerateReason})`);
+                repErr.transient = true;
+                repErr.status = 502;
+                abortAttempt(repErr);
+                return;
+              }
+              onEvent?.({ type: 'token', botId: bot.id, delta });
+            },
+            signal: attemptController.signal,
+          });
+          invokePromise.catch(() => {});
+          const result = await Promise.race([invokePromise, timeoutPromise]);
+          settled = true;
+          return { result, activeRoute: attemptRoute };
+        } catch (err) {
+          settled = true;
+          if (degenerateLoop && repPrefix.length >= 160) {
+            return {
+              result: {
+                content: `${repPrefix}\n\n_(Truncated repetitive model tail.)_`,
+                toolCalls: [],
+                usage: { inputTokens: 0, outputTokens: 0, costUsd: 0 },
+              },
+              activeRoute: attemptRoute,
+            };
+          }
+          const abortReasonErr = attemptController.signal.reason instanceof Error ? attemptController.signal.reason : timeoutErr;
+          const effectiveErr = attemptController.signal.aborted && !signal?.aborted ? abortReasonErr : err;
+          lastError = effectiveErr;
+          if (signal?.aborted || (emitted && !degenerateLoop) || !effectiveErr.transient) {
+            throw effectiveErr;
+          }
+          if (t + 1 < maxTries) {
+            await new Promise((r) => setTimeout(r, 600));
+            continue;
+          }
+          if (effectiveErr.providerWide) {
+            this.providerCooldowns.set(cand.model.provider, Date.now() + 300_000);
+          } else {
+            const ttlMs = effectiveErr.longCooldown || effectiveErr.status === 404 ? 3_600_000 : 120_000;
+            this.modelCooldowns.set(cand.model.id, Date.now() + ttlMs);
+          }
+          // Find next non-cooled candidate
+          let nextCand = null;
+          const checkNow = Date.now();
+          for (let j = i + 1; j < candidates.length; j += 1) {
+            const c = candidates[j];
+            if (
+              (this.providerCooldowns.get(c.model.provider) || 0) <= checkNow &&
+              (this.modelCooldowns.get(c.model.id) || 0) <= checkNow
+            ) {
+              nextCand = c;
+              break;
+            }
+          }
+          if (nextCand) {
+            onEvent?.({
+              type: 'route_failover',
+              botId: bot.id,
+              fromModel: cand.model,
+              toModel: nextCand.model,
+              reason: effectiveErr.status ? `HTTP ${effectiveErr.status}` : 'timeout',
+            });
+            onEvent?.({
+              type: 'bot_status',
+              botId: bot.id,
+              model: nextCand.model,
+              timeoutSec,
+              status: `${stepPrefix}Failover (${effectiveErr.status || 'timeout'}) → trying ${nextCand.model.id}…`,
+            });
+            this.store.incrementMetric?.('failoversTotal', 1);
+            this.store.logRouterEvent({
+              botId: bot.id,
+              botName: bot.name,
+              tier: attemptRoute.tier,
+              modelId: nextCand.model.id,
+              provider: nextCand.model.provider,
+              simulated: false,
+              reasons: [`failover from ${cand.model.id} (${effectiveErr.status || 'err'})`],
+            });
+          }
+        } finally {
+          if (timer) clearTimeout(timer);
+          if (wallTimer) clearTimeout(wallTimer);
+          signal?.removeEventListener('abort', onParentAbort);
+        }
+      }
+    }
+
+    throw lastError || new Error('All candidate models failed.');
+  }
+
+  async runSingleBotTurn({
+    channel,
+    bot,
+    turnPrompt,
+    delegatedBy = null,
+    depth = 0,
+    roomBots = [],
+    allowDelegation = true,
+    trailingDirective = '',
+    debateMeta = null,
+    triage = null,
+    excludeMessageIds = [],
+    maxToolRounds = MAX_TOOL_ROUNDS,
+    readOnlyTools = false,
+    attachments = [],
+    overrideMode,
+    overrideModel,
+    onEvent,
+    requestApproval,
+    signal,
+  }) {
+    if (signal?.aborted) {
+      throw new DOMException('Aborted', 'AbortError');
+    }
+
+    const startedAt = Date.now();
+    const thread = this.store.getThread(channel.id);
+    const channelWs = this.store.getChannelWorkspaceRoot(channel);
+    const workspaceInfo = getWorkspaceSnapshot(channelWs);
+    const taskType = classifyTaskCategory(turnPrompt, workspaceInfo);
+    let activeRoute = resolveRoute({
+      prompt: turnPrompt,
+      bot,
+      store: this.store,
+      thread,
+      overrideMode,
+      overrideModel,
+      cooldownMap: this.modelCooldowns,
+      providerCooldownMap: this.providerCooldowns,
+      taskType,
+    });
+
+    const reasons = [...activeRoute.reasons];
+    if (delegatedBy) reasons.unshift(`handoff from @${delegatedBy.handle}`);
+    if (debateMeta) reasons.unshift(`debate r${debateMeta.round}`);
+
+    this.store.logRouterEvent({
+      channelId: channel.id,
+      botId: bot.id,
+      botName: bot.name,
+      tier: activeRoute.tier,
+      modelId: activeRoute.model.id,
+      provider: activeRoute.model.provider,
+      simulated: activeRoute.simulated,
+      reasons,
+    });
+
+    onEvent?.({
+      type: 'bot_start',
+      bot,
+      route: activeRoute,
+      delegatedBy,
+      debateMeta,
+    });
+
+    const effectiveThread = excludeMessageIds?.length
+      ? {
+          ...thread,
+          messages: (thread.messages || []).filter((m) => !excludeMessageIds.includes(m.id)),
+        }
+      : thread;
+    const ctx = buildContextMessages(effectiveThread);
+    let directive = trailingDirective;
+    if (delegatedBy && !directive) {
+      directive = `[Handoff from @${delegatedBy.handle} (${delegatedBy.name})]: ${turnPrompt}`;
+    }
+    const activeMessages = normalizeTurnsForBot(ctx.messages, bot.name, directive);
+    if (attachments?.length) {
+      for (let i = activeMessages.length - 1; i >= 0; i -= 1) {
+        if (activeMessages[i].role === 'user') {
+          activeMessages[i] = { ...activeMessages[i], attachments };
+          break;
+        }
+      }
+    }
+
+    const rawBaseTools = getToolsForBot(bot);
+    const baseTools = readOnlyTools
+      ? rawBaseTools.filter((t) => !t.requiresApproval)
+      : rawBaseTools;
+    const planTool = maxToolRounds > 0 && baseTools.length > 0 ? buildPlanTool() : null;
+    const delegateTool =
+      allowDelegation && (channel.kind === 'room' || channel.kind === 'chat') && depth < MAX_HANDOFF_DEPTH
+        ? buildDelegationTool(roomBots, bot)
+        : null;
+    const botTools =
+      maxToolRounds === 0
+        ? delegateTool
+          ? [delegateTool]
+          : []
+        : [
+            ...baseTools,
+            ...(planTool ? [planTool] : []),
+            ...(delegateTool ? [delegateTool] : []),
+          ];
+
+    const relevantLessons = this.store.getRelevantLessons(channelWs, taskType, 4);
+    const memoryBlock = relevantLessons.length
+      ? `Learned Workspace Memory (verified from past sessions):\n${relevantLessons
+          .map((l) => `- [${l.taskType}${l.botHandle ? ` · ${l.botHandle}` : ''}] ${l.summary}`)
+          .join('\n')}`
+      : '';
+    const systemPrompt = [
+      bot.systemPrompt,
+      HIGH_CALIBER_PREAMBLE,
+      workspaceInfo,
+      memoryBlock,
+      channel.kind === 'room' || channel.kind === 'chat'
+        ? `Workspace ${channel.kind === 'room' ? 'room' : 'conversation'}: ${channel.name}. Team peers: ${roomBots.map((b) => `@${b.handle} (${b.role})`).join(', ')}.`
+        : '',
+    ]
+      .filter(Boolean)
+      .join('\n\n');
+
+    const toolTrace = [];
+    const queuedHandoffs = [];
+    const seenToolCalls = new Map();
+    let consecutiveDuplicateRounds = 0;
+    let latestPlan = null;
+    let totalInputTokens = 0;
+    let totalOutputTokens = 0;
+    let totalCostUsd = 0;
+    let finalContent = '';
+
+    const roundsLimit = Math.max(1, maxToolRounds === 0 ? 1 : maxToolRounds);
+    for (let round = 0; round < roundsLimit; round += 1) {
+      if (signal?.aborted) {
+        throw new DOMException('Aborted', 'AbortError');
+      }
+
+      const isFinalCappedStep = maxToolRounds > 0 && round > 0 && round + 1 >= roundsLimit;
+      const toolsForRound = isFinalCappedStep ? [] : botTools;
+      const turnSystemPrompt = isFinalCappedStep
+        ? `${systemPrompt}\n\n[Final step of this phase — tools are now disabled. Present your complete, concrete response/proposal right now based on everything you inspected.]`
+        : systemPrompt;
+      const { result, activeRoute: usedRoute } = await this.invokeWithFailover({
+        route: activeRoute,
+        bot,
+        systemPrompt: turnSystemPrompt,
+        summary: ctx.summary,
+        messages: activeMessages,
+        tools: toolsForRound,
+        onEvent,
+        signal,
+        stepLabel: round > 0 ? `Step ${round + 1}/${roundsLimit}` : '',
+      });
+      activeRoute = usedRoute;
+
+      totalInputTokens += result.usage?.inputTokens || 0;
+      totalOutputTokens += result.usage?.outputTokens || 0;
+      totalCostUsd += result.usage?.costUsd || 0;
+      finalContent = result.content || '';
+
+      if (!result.toolCalls?.length) {
+        break;
+      }
+
+      activeMessages.push({
+        role: 'assistant',
+        content: result.content,
+        toolCalls: result.toolCalls,
+        rawParts: result.rawParts,
+      });
+
+      const toolResults = [];
+      for (const tc of result.toolCalls) {
+        if (tc.name === 'update_plan') {
+          const goal = String(tc.args?.goal || 'Execution plan').trim();
+          const steps = Array.isArray(tc.args?.steps)
+            ? tc.args.steps
+                .map((s) => {
+                  const label =
+                    typeof s === 'string'
+                      ? s.trim()
+                      : String(s?.label || s?.title || s?.step || s?.task || s?.description || s?.text || s?.name || '').trim();
+                  const rawStatus = String(s?.status || 'pending').toLowerCase();
+                  const status = rawStatus === 'completed' || rawStatus === 'done'
+                    ? 'done'
+                    : rawStatus === 'in_progress' || rawStatus === 'active'
+                      ? 'in_progress'
+                      : 'pending';
+                  return { label, status };
+                })
+                .filter((s) => s.label)
+            : [];
+          latestPlan = { goal, steps };
+          const ack = { ok: true, goal, stepsCount: steps.length };
+          toolResults.push({ id: tc.id, name: tc.name, result: ack });
+          onEvent?.({ type: 'plan_update', botId: bot.id, botName: bot.name, goal, steps });
+          continue;
+        }
+
+        if (tc.name === 'delegate_to_agent' && delegateTool) {
+          const targetHandle = String(tc.args?.botHandle || '').replace(/^@/, '').trim().toLowerCase();
+          const task = String(tc.args?.task || '').trim();
+          const targetBot = roomBots.find((b) => b.handle.toLowerCase() === targetHandle || b.id.toLowerCase() === targetHandle);
+
+          if (!targetBot || targetBot.id === bot.id || !task) {
+            const errRes = { ok: false, error: `Invalid delegation target or empty task: ${targetHandle}` };
+            toolResults.push({ id: tc.id, name: tc.name, result: errRes });
+            toolTrace.push({ name: tc.name, args: tc.args, status: 'error', result: errRes });
+            continue;
+          }
+
+          if (queuedHandoffs.length + depth >= MAX_HANDOFF_DEPTH) {
+            const capRes = { ok: false, error: 'Maximum handoff depth reached for this turn.' };
+            toolResults.push({ id: tc.id, name: tc.name, result: capRes });
+            toolTrace.push({ name: tc.name, args: tc.args, status: 'denied', result: capRes });
+            continue;
+          }
+
+          queuedHandoffs.push({ bot: targetBot, prompt: task, delegatedBy: bot, depth: depth + 1 });
+          const ack = { ok: true, queuedFor: targetBot.handle, task };
+          toolResults.push({ id: tc.id, name: tc.name, result: ack });
+          toolTrace.push({ name: tc.name, args: tc.args, status: 'ok', result: ack });
+          onEvent?.({ type: 'handoff', fromBot: bot, toBot: targetBot, task });
+          continue;
+        }
+
+        const def = TOOL_DEFINITIONS.find((t) => t.name === tc.name);
+        if (!def || !baseTools.some((bt) => bt.name === tc.name)) {
+          const denied = { ok: false, error: `Tool not enabled for ${bot.name}: ${tc.name}` };
+          toolResults.push({ id: tc.id, name: tc.name, result: denied });
+          toolTrace.push({ name: tc.name, args: tc.args, status: 'denied', result: denied });
+          continue;
+        }
+
+        let approved = !def.requiresApproval || this.sessionAllowedTools.has(tc.name);
+        if (!approved && requestApproval) {
+          const previewDiff = buildApprovalDiff(tc, channelWs);
+          const decision = await requestApproval({
+            id: crypto.randomUUID(),
+            bot,
+            toolCall: tc,
+            previewDiff,
+          });
+          if (decision === 'always') {
+            this.sessionAllowedTools.add(tc.name);
+            approved = true;
+          } else if (decision === 'once' || decision === true) {
+            approved = true;
+          }
+        }
+
+        if (!approved) {
+          this.store.incrementMetric?.('escalationsTotal', 1);
+          this.store.recordAudit?.({
+            type: 'tool_escalation_denied',
+            actor: bot.handle,
+            channelId: channel.id,
+            tool: tc.name,
+            decision: 'denied',
+          });
+          const rejected = { ok: false, error: 'User denied tool execution.' };
+          toolResults.push({ id: tc.id, name: tc.name, result: rejected });
+          toolTrace.push({ name: tc.name, args: tc.args, status: 'rejected', result: rejected });
+          onEvent?.({ type: 'tool_result', botId: bot.id, toolCall: tc, status: 'rejected', result: rejected });
+          continue;
+        }
+
+        if (def.requiresApproval) {
+          this.store.recordAudit?.({
+            type: 'tool_approved',
+            actor: bot.handle,
+            channelId: channel.id,
+            tool: tc.name,
+            decision: this.sessionAllowedTools.has(tc.name) ? 'session' : 'once',
+          });
+        }
+
+        const sigKey = `${tc.name}::${JSON.stringify(tc.args || {})}`;
+        if (seenToolCalls.has(sigKey)) {
+          const dupNote = {
+            ok: true,
+            cached: true,
+            note: 'Already executed with identical arguments earlier in this turn — use the earlier output and write your final response now.',
+          };
+          toolResults.push({ id: tc.id, name: tc.name, result: dupNote });
+          continue;
+        }
+
+        onEvent?.({ type: 'tool_start', botId: bot.id, toolCall: tc });
+        const execResult = await runToolCall(tc.name, tc.args, {
+          workspaceRoot: channelWs,
+          approvedDataDirs: this.store.getApprovedDataDirs(channelWs),
+          store: this.store,
+          onShellData: (stream, chunk) =>
+            onEvent?.({ type: 'shell_output', botId: bot.id, toolCallId: tc.id, stream, chunk }),
+        });
+        seenToolCalls.set(sigKey, true);
+        toolResults.push({ id: tc.id, name: tc.name, result: execResult });
+        toolTrace.push({
+          name: tc.name,
+          args: tc.args,
+          status: execResult.ok ? 'ok' : 'error',
+          result: execResult,
+        });
+        onEvent?.({
+          type: 'tool_result',
+          botId: bot.id,
+          toolCall: tc,
+          status: execResult.ok ? 'ok' : 'error',
+          result:
+            typeof execResult?.content === 'string' && execResult.content.length > 1500
+              ? { ...execResult, content: `${execResult.content.slice(0, 1500)}\n...[preview truncated]` }
+              : execResult,
+        });
+      }
+
+      activeMessages.push({
+        role: 'tool',
+        toolResults,
+      });
+
+      const allCached = toolResults.length > 0 && toolResults.every((r) => r.result?.cached);
+      consecutiveDuplicateRounds = allCached ? consecutiveDuplicateRounds + 1 : 0;
+      if (consecutiveDuplicateRounds >= 2) {
+        finalContent = finalContent || 'Completed workspace inspection across unique files; see tool trace above.';
+        break;
+      }
+    }
+
+    if (!String(finalContent || '').trim() && toolTrace.length > 0 && !signal?.aborted) {
+      const synthMessages = [...activeMessages];
+      if (synthMessages[synthMessages.length - 1]?.role !== 'user') {
+        synthMessages.push({
+          role: 'user',
+          content: 'Summarize your concrete answer in 2–5 crisp lines based strictly on the workspace tool results above. Do not call any tools.',
+        });
+      }
+      try {
+        const { result: synthResult, activeRoute: synthRoute } = await this.invokeWithFailover({
+          route: activeRoute,
+          bot,
+          systemPrompt: `${systemPrompt}\n\n[Synthesis step — tools are disabled. Provide a complete final response based on the inspected workspace files and command outputs.]`,
+          summary: ctx.summary,
+          messages: synthMessages,
+          tools: [],
+          onEvent,
+          signal,
+          stepLabel: 'Summary',
+        });
+        activeRoute = synthRoute;
+        totalInputTokens += synthResult.usage?.inputTokens || 0;
+        totalOutputTokens += synthResult.usage?.outputTokens || 0;
+        totalCostUsd += synthResult.usage?.costUsd || 0;
+        if (String(synthResult.content || '').trim()) {
+          finalContent = synthResult.content;
+        }
+      } catch (synthErr) {
+        if (synthErr?.name === 'AbortError' || signal?.aborted) {
+          throw synthErr;
+        }
+      }
+    }
+
+    if (!String(finalContent || '').trim()) {
+      finalContent = toolTrace.length
+        ? 'Completed workspace tool steps without a final summary. Expand the tool trace below for details.'
+        : `[${bot.name} returned an empty response from ${activeRoute.model.id}]`;
+      onEvent?.({ type: 'token', botId: bot.id, delta: finalContent });
+    }
+
+    const latencyMs = Date.now() - startedAt;
+    const isEmptyFallback =
+      !toolTrace.length && String(finalContent || '').startsWith(`[${bot.name} returned an empty response`);
+    if (!activeRoute.simulated) {
+      let turnReward = isEmptyFallback ? 0.1 : 0.65;
+      const errTools = toolTrace.filter((t) => t.status === 'error' || t.status === 'rejected').length;
+      const okShellPass = toolTrace.some((t) => t.name === 'run_shell' && t.result?.exitCode === 0);
+      const okFileOps = toolTrace.some((t) => (t.name === 'edit_file' || t.name === 'write_file') && t.status === 'ok');
+      if (okShellPass) turnReward += 0.25;
+      else if (okFileOps) turnReward += 0.12;
+      if (latestPlan?.steps?.length && latestPlan.steps.every((s) => s.status === 'done')) turnReward += 0.1;
+      turnReward -= errTools * 0.18;
+      this.store.recordLearningOutcome({
+        taskType,
+        modelId: activeRoute.model.id,
+        botId: bot.id,
+        reward: turnReward,
+        save: false,
+      });
+      if ((okShellPass || okFileOps) && String(finalContent || '').trim()) {
+        const touched = toolTrace
+          .filter((t) => (t.name === 'edit_file' || t.name === 'write_file') && t.args?.path)
+          .map((t) => t.args.path)
+          .slice(0, 3);
+        const lessonNote = `${touched.length ? `Files [${touched.join(', ')}]: ` : ''}${String(finalContent).replace(/\s+/g, ' ').trim().slice(0, 180)}`;
+        this.store.recordLesson({
+          workspaceRoot: channelWs,
+          taskType,
+          botHandle: bot.handle,
+          summary: lessonNote,
+          score: okShellPass ? 0.9 : 0.78,
+          save: false,
+        });
+      }
+    }
+
+    const assistantMsg = this.store.appendMessage(channel.id, {
+      role: 'assistant',
+      botId: bot.id,
+      botName: bot.name,
+      botAccent: bot.accent,
+      delegatedBy: delegatedBy ? delegatedBy.handle : undefined,
+      debateMeta: debateMeta || undefined,
+      triage: triage || undefined,
+      plan: latestPlan || undefined,
+      content: finalContent,
+      toolTrace,
+      route: {
+        tier: activeRoute.tier,
+        taskType,
+        modelId: activeRoute.model.id,
+        modelLabel: activeRoute.model.label,
+        provider: activeRoute.model.provider,
+        simulated: activeRoute.simulated,
+        reasons: activeRoute.reasons,
+        latencyMs,
+      },
+      usage: {
+        inputTokens: totalInputTokens,
+        outputTokens: totalOutputTokens,
+        costUsd: totalCostUsd,
+      },
+    });
+
+    this.store.recordAudit?.({
+      type: 'llm_turn',
+      actor: bot.handle,
+      channelId: channel.id,
+      provider: activeRoute.model.provider,
+      modelId: activeRoute.model.id,
+      latencyMs,
+      costUsd: totalCostUsd,
+      details: {
+        tier: activeRoute.tier,
+        taskType,
+        inputTokens: totalInputTokens,
+        outputTokens: totalOutputTokens,
+        toolsUsed: toolTrace.length,
+        simulated: Boolean(activeRoute.simulated),
+      },
+    });
+
+    onEvent?.({ type: 'bot_done', message: assistantMsg });
+    return { message: assistantMsg, queuedHandoffs };
+  }
+
+  async runDebate({
+    channel,
+    prompt,
+    roomBots,
+    strategyMode = 'standard',
+    triage = null,
+    allowRound3Delegation = false,
+    overrideMode,
+    overrideModel,
+    onEvent,
+    requestApproval,
+    signal,
+  }) {
+    const isEnsembleOrCollab = strategyMode === 'collaborate_or_ensemble';
+    let participants = roomBots;
+    if (isEnsembleOrCollab && roomBots.length > 3 && triage?.assessments?.length) {
+      const scoreById = new Map(triage.assessments.map((a) => [a.botId, a.confidence || 0.5]));
+      participants = [...roomBots]
+        .sort((a, b) => {
+          const pluginBonus = (x) => (x.pluginId || x.domainOnly ? 0.1 : x.id === 'scout' ? -0.15 : 0);
+          return (scoreById.get(b.id) || 0.5) + pluginBonus(b) - ((scoreById.get(a.id) || 0.5) + pluginBonus(a));
+        })
+        .slice(0, 3);
+    } else {
+      participants = roomBots.slice(0, isEnsembleOrCollab ? 3 : 4);
+    }
+    const createdMessages = [];
+
+    // Round 1: Opening independent positions (ensemble members do not copy each other in collaborate_or_ensemble)
+    onEvent?.({
+      type: 'debate_phase',
+      round: 1,
+      title: isEnsembleOrCollab ? 'Round 1 · Independent Capable Proposals' : 'Round 1 · Opening Positions',
+    });
+    const round1MsgIds = [];
+    for (let i = 0; i < participants.length; i += 1) {
+      const bot = participants[i];
+      const directive = isEnsembleOrCollab
+        ? `[Capable Specialists Selected (${participants.map((b) => `@${b.handle}`).join(', ')}) — Round 1 Independent Proposal for @${bot.handle} (${bot.role})]: ` +
+          `Give your best independent solution in 3–5 crisp lines max (no essays). Keep inspection concise (2–3 reads max; do not write files yet) and state whether to WORK TOGETHER or use ENSEMBLE LEARNING.`
+        : `[Debate Round 1 — Opening Position for @${bot.handle} (${bot.role})]: ` +
+          `Give your specialty stance in 3–5 crisp lines max. Do not repeat peers—state only your concrete approach or key difference.`;
+
+      const { message } = await this.runSingleBotTurn({
+        channel,
+        bot,
+        turnPrompt: prompt,
+        roomBots: participants,
+        allowDelegation: false,
+        debateMeta: { round: 1, phaseLabel: isEnsembleOrCollab ? 'Capable Proposal' : 'Opening Position', strategyMode },
+        triage: i === 0 ? triage : null,
+        excludeMessageIds: isEnsembleOrCollab ? [...round1MsgIds] : [],
+        maxToolRounds: isEnsembleOrCollab ? 4 : 3,
+        readOnlyTools: true,
+        trailingDirective: directive,
+        overrideMode,
+        overrideModel,
+        onEvent,
+        requestApproval,
+        signal,
+      });
+      round1MsgIds.push(message.id);
+      createdMessages.push(message);
+    }
+
+    // Round 2: Cross-examination and rebuttal
+    onEvent?.({
+      type: 'debate_phase',
+      round: 2,
+      title: isEnsembleOrCollab ? 'Round 2 · Work Together vs. Ensemble Scoring' : 'Round 2 · Critique & Rebuttal',
+    });
+    for (const bot of participants) {
+      const directive = isEnsembleOrCollab
+        ? `[Debate Round 2 — Work Together vs. Ensemble Learning for @${bot.handle}]: ` +
+          `Reply in 3–5 crisp lines max (no long headings). Score each peer @handle (0–10) in 1 short line and vote clearly: ` +
+          `WORK TOGETHER (subtask split) OR ENSEMBLE LEARNING (name best @handle + 1-line reason).`
+        : `[Debate Round 2 — Critique & Rebuttal for @${bot.handle}]: ` +
+          `Reply in 3–5 crisp lines max: name the main flaw in a peer's @handle position and state your concise rebuttal or revision.`;
+
+      const { message } = await this.runSingleBotTurn({
+        channel,
+        bot,
+        turnPrompt: prompt,
+        roomBots: participants,
+        allowDelegation: false,
+        debateMeta: { round: 2, phaseLabel: isEnsembleOrCollab ? 'Work Together vs Ensemble' : 'Critique & Rebuttal', strategyMode },
+        maxToolRounds: 0,
+        trailingDirective: directive,
+        overrideMode,
+        overrideModel,
+        onEvent,
+        requestApproval,
+        signal,
+      });
+      createdMessages.push(message);
+    }
+
+    // Round 3: Moderator synthesis / consensus verdict
+    const moderator = pickDebateModerator(participants, triage);
+    onEvent?.({
+      type: 'debate_phase',
+      round: 3,
+      title: isEnsembleOrCollab ? 'Round 3 · Best Strategy & Winner' : 'Round 3 · Consensus Verdict',
+    });
+    const moderatorHasWriteTools = Boolean(
+      moderator?.tools?.includes('edit_file') || moderator?.tools?.includes('write_file')
+    );
+    const execHint = allowRound3Delegation
+      ? moderatorHasWriteTools
+        ? ' EXECUTION ACTIVE: Apply the winning code changes directly to workspace files now using edit_file/write_file and verify with run_shell (or delegate via delegate_to_agent). Do NOT dump code blocks for the user to copy-paste.'
+        : ' EXECUTION ACTIVE: You do not have file-write tools, so call delegate_to_agent right now to hand off concrete file edits to @coder or a write-capable specialist instead of outputting code for the user to copy-paste.'
+      : '';
+    const round3Directive = isEnsembleOrCollab
+      ? `[Debate Round 3 — Ensemble Judge / Team Verdict by @${moderator.handle}]: ` +
+        `Reply in 3–5 crisp lines max: ` +
+        `(1) mode & winner — WORK TOGETHER OR ENSEMBLE WINNER: @handle, ` +
+        `(2) winning solution, (3) rejected flaw, (4) next step.` +
+        execHint
+      : `[Debate Round 3 — Final Consensus Verdict by @${moderator.handle}]: ` +
+        `Reply in 3–5 crisp lines max: ` +
+        `(1) winning answer, (2) rejected point & why, (3) trade-off, (4) next step.` +
+        execHint;
+
+    const { message: verdict, queuedHandoffs } = await this.runSingleBotTurn({
+      channel,
+      bot: moderator,
+      turnPrompt: prompt,
+      roomBots: participants,
+      allowDelegation: allowRound3Delegation,
+      debateMeta: {
+        round: 3,
+        phaseLabel: isEnsembleOrCollab ? 'Best Strategy & Verdict' : 'Consensus Verdict',
+        strategyMode,
+        leadHandle: moderator.handle,
+      },
+      trailingDirective: round3Directive,
+      overrideMode,
+      overrideModel,
+      onEvent,
+      requestApproval,
+      signal,
+    });
+    createdMessages.push(verdict);
+
+    // Reward ensemble winner in RL bandit stats when Round 3 names a winning @handle
+    if (isEnsembleOrCollab && verdict?.content) {
+      const winMatch = String(verdict.content).match(/(?:WINNER|BEST-AGENT WINNER|BEST AGENT)\s*:\s*@([a-z0-9_-]+)/i);
+      const winHandle = winMatch?.[1]?.toLowerCase();
+      const winnerBot = winHandle ? participants.find((b) => b.handle.toLowerCase() === winHandle) : null;
+      if (winnerBot) {
+        const winR1Msg = createdMessages.find((m) => m.botId === winnerBot.id && m.debateMeta?.round === 1);
+        if (winR1Msg && !winR1Msg.route?.simulated) {
+          this.store.recordLearningOutcome({
+            taskType: verdict.route?.taskType || 'general',
+            modelId: winR1Msg.route?.modelId || '',
+            botId: winnerBot.id,
+            reward: 0.94,
+          });
+        }
+      }
+    }
+
+    const didWriteInRound3 = (verdict?.toolTrace || []).some(
+      (t) => (t.name === 'edit_file' || t.name === 'write_file') && t.status === 'ok'
+    );
+    const dumpedCodeToPaste = /```[\s\S]{12,}```/.test(String(verdict?.content || ''));
+    const explicitApplyOrFile = /\b(apply|write_file|edit_file)\b|[a-z0-9_-]+\.[a-z0-9]{1,8}\b/i.test(prompt);
+    const effectiveHandoffs = [...(queuedHandoffs || [])];
+    if (
+      allowRound3Delegation &&
+      !verdict?.route?.simulated &&
+      !didWriteInRound3 &&
+      !effectiveHandoffs.length &&
+      (dumpedCodeToPaste || explicitApplyOrFile)
+    ) {
+      const executorBot =
+        participants.find((b) => b.tools?.includes('edit_file') || b.tools?.includes('write_file')) ||
+        this.store.getBot('coder');
+      if (executorBot && executorBot.id !== moderator.id) {
+        const autoTask = `Apply the Round 3 consensus solution directly to the workspace files using edit_file/write_file and verify with run_shell. Do not dump code snippets to paste.\n\nOriginal request: ${prompt}`;
+        onEvent?.({ type: 'handoff', fromBot: moderator, toBot: executorBot, task: autoTask });
+        effectiveHandoffs.push({
+          bot: executorBot,
+          prompt: autoTask,
+          delegatedBy: moderator,
+          depth: 1,
+        });
+      }
+    }
+
+    if (allowRound3Delegation && effectiveHandoffs.length) {
+      for (const h of effectiveHandoffs.slice(0, participants.length)) {
+        const { message: handoffMsg } = await this.runSingleBotTurn({
+          channel,
+          bot: h.bot,
+          turnPrompt: h.prompt,
+          delegatedBy: h.delegatedBy,
+          depth: h.depth,
+          roomBots: participants,
+          allowDelegation: false,
+          overrideMode,
+          overrideModel,
+          onEvent,
+          requestApproval,
+          signal,
+        });
+        createdMessages.push(handoffMsg);
+      }
+    }
+
+    return createdMessages;
+  }
+
+  async runPluginImportTurn({ channel, prompt, attachments = [], pluginDeps = {}, onEvent, signal }) {
+    const startedAt = Date.now();
+    const importerBot = {
+      id: 'plugin-importer',
+      name: 'Plugin Importer',
+      handle: 'plugin-importer',
+      role: 'GitHub & Reel Plugin Importer',
+      accent: '#D4A359',
+    };
+    const routeMeta = {
+      tier: 'balanced',
+      modelId: 'plugin-importer',
+      modelLabel: 'Plugin Importer',
+      provider: 'kestrel',
+      simulated: false,
+      reasons: ['dedicated plugin import pipeline'],
+      latencyMs: 0,
+    };
+
+    onEvent?.({
+      type: 'bot_start',
+      bot: importerBot,
+      route: { ...routeMeta, model: { id: 'plugin-importer', label: 'Plugin Importer', provider: 'kestrel' } },
+    });
+
+    const trimmed = String(prompt || '').trim();
+    const hasMedia = Boolean(attachments?.length && attachments[0]?.data);
+    let replyText = '';
+    let latestPlan = null;
+    let importedBot = null;
+    let openExternalUrl = '';
+
+    if (!hasMedia && /^(?:list|show|installed|plugins?|help|\?)$/i.test(trimmed)) {
+      const plugins = this.store.state.plugins || [];
+      replyText = [
+        plugins.length
+          ? `### Installed Plugins (${plugins.length})\n` +
+            plugins.map((p) => `- **${p.name}** (\`${p.domain}\`) → @${p.botHandle} · source: \`${p.sourceLabel}\``).join('\n')
+          : 'No plugins installed yet.',
+        '',
+        '### How to import here',
+        '- Paste a **GitHub `.git` URL** (`https://github.com/owner/repo.git`)',
+        '- Paste a **reel caption or mention** (even without a URL—I will search GitHub/internet, clone it, and create the worker)',
+        '- Click **Attach Reel / Image** below to upload a downloaded `.mp4` reel (`≤20MB`) or screenshot (`.png`/`.jpg`), then hit **Send**',
+        '- Run `remove <plugin-id>` to uninstall a plugin and its worker',
+      ].join('\n');
+    } else if (!hasMedia && /^(?:remove|rm|delete|uninstall)\s+(@?[\w-]+)$/i.test(trimmed)) {
+      const targetId = trimmed.replace(/^(?:remove|rm|delete|uninstall)\s+@?/i, '').trim();
+      try {
+        const removed = this.store.removePlugin(targetId);
+        replyText = `Removed plugin **${removed.name}** and its dedicated worker \`@${removed.botHandle}\`.`;
+      } catch (err) {
+        replyText = `Could not remove plugin: ${err.message}`;
+      }
+    } else {
+      const steps = [
+        { label: hasMedia ? 'Observe uploaded reel / screenshot & caption' : 'Inspect link, caption, or mention', status: 'in_progress' },
+        { label: 'Search internet / GitHub if repo link not explicit', status: 'pending' },
+        { label: 'Clone repository & recognize specialist domain', status: 'pending' },
+        { label: 'Create dedicated worker agent & enroll in rooms', status: 'pending' },
+      ];
+      const pushPlan = () => {
+        latestPlan = { goal: 'Import Plugin & Spawn Specialist Agent', steps: steps.map((s) => ({ ...s })) };
+        onEvent?.({ type: 'plan_update', botId: importerBot.id, botName: importerBot.name, ...latestPlan });
+      };
+      pushPlan();
+
+      try {
+        const out = await installPluginsFromSource(
+          trimmed,
+          this.store,
+          {
+            joinRooms: true,
+            media: attachments[0] || null,
+            ...pluginDeps,
+            signal,
+            onStage: (stage, info = {}) => {
+              if (stage === 'batch_item') {
+                steps[0].status = 'done';
+                steps[1].status = 'done';
+                steps[2].label = `Import plugin ${info.index}/${info.total}: ${String(info.source || '').slice(0, 56)}`;
+                steps[2].status = 'in_progress';
+                pushPlan();
+              } else if (stage === 'search') {
+                steps[0].status = 'done';
+                if (info?.query) {
+                  steps[1].label = `Search internet / GitHub (${String(info.query).slice(0, 64)})`;
+                }
+                steps[1].status = 'in_progress';
+                pushPlan();
+              } else if (stage === 'clone') {
+                steps[0].status = 'done';
+                if (steps[1].status === 'in_progress') steps[1].status = 'done';
+                if (info?.target) {
+                  steps[2].label = `Clone repository (${String(info.target).slice(0, 64)})`;
+                }
+                steps[2].status = 'in_progress';
+                pushPlan();
+              } else if (stage === 'recognize') {
+                steps[0].status = 'done';
+                if (steps[1].status === 'in_progress') steps[1].status = 'done';
+                if (info?.model) {
+                  steps[2].label = `Recognize specialist domain (${info.model})`;
+                }
+                steps[2].status = 'in_progress';
+                pushPlan();
+              } else if (stage === 'install') {
+                steps[0].status = 'done';
+                steps[1].status = 'done';
+                steps[2].status = 'done';
+                if (info?.handle) {
+                  steps[3].label = `Create @${info.handle} & enroll in rooms`;
+                }
+                steps[3].status = 'in_progress';
+                pushPlan();
+              }
+            },
+          }
+        );
+
+        for (const s of steps) s.status = 'done';
+        pushPlan();
+        if (!out.batch && out.results.length === 1) {
+          const { plugin, bot, recognizedBy, searchQueryUsed, discoveredRepoUrl } = out.results[0];
+          importedBot = { id: bot.id, handle: bot.handle, name: bot.name };
+          replyText = [
+            `### Imported Plugin: **${plugin.name}**`,
+            `- **Domain recognized:** ${plugin.domain} *(via \`${recognizedBy}\`)*`,
+            `- **Dedicated worker created:** \`@${bot.handle}\` (${bot.name})`,
+            `- **Source:** \`${plugin.sourceLabel}\``,
+            ...(searchQueryUsed ? [`- **Internet / GitHub search query:** \`${searchQueryUsed}\``] : []),
+            ...(discoveredRepoUrl ? [`- **Resolved repo:** ${discoveredRepoUrl}`] : []),
+            `- **Capabilities:** ${(plugin.capabilities || []).join(', ')}`,
+            `- **Tools:** \`[${(bot.tools || []).join(', ')}]\``,
+            '',
+            `> ${plugin.summary}`,
+            '',
+            `\`@${bot.handle}\` now has its own workspace thread and has been added to team rooms so \`@all\` automatically evaluates it for matching tasks.`,
+          ].join('\n');
+        } else {
+          const lastImported = out.results[out.results.length - 1];
+          if (lastImported?.bot) {
+            importedBot = { id: lastImported.bot.id, handle: lastImported.bot.handle, name: lastImported.bot.name };
+          }
+          replyText = [
+            `### Imported ${out.results.length} Plugins`,
+            ...out.results.map(
+              ({ plugin, bot, recognizedBy }) =>
+                `- **${plugin.name}** → \`@${bot.handle}\` (${plugin.domain}, \`${recognizedBy}\`) — [${(plugin.capabilities || []).slice(0, 6).join(', ')}]`
+            ),
+            ...(out.errors?.length
+              ? ['', '**Failed / skipped links:**', ...out.errors.map((e) => `- \`${e.source}\`: ${e.error}`)]
+              : []),
+            '',
+            `All ${out.results.length} specialist workers now have their own threads and are enrolled in team rooms so \`@all\` evaluates them automatically.`,
+          ].join('\n');
+        }
+      } catch (err) {
+        if (err?.name === 'AbortError' || signal?.aborted) {
+          replyText = '**Import stopped.**';
+        } else {
+          replyText = `**Import could not complete:** ${err.message}`;
+          if (err?.sourceUrl) openExternalUrl = String(err.sourceUrl);
+        }
+      }
+    }
+
+    onEvent?.({ type: 'token', botId: importerBot.id, delta: replyText });
+    routeMeta.latencyMs = Date.now() - startedAt;
+    const msg = this.store.appendMessage(channel.id, {
+      role: 'assistant',
+      botId: importerBot.id,
+      botName: importerBot.name,
+      botAccent: importerBot.accent,
+      plan: latestPlan || undefined,
+      importedBot: importedBot || undefined,
+      openExternalUrl: openExternalUrl || undefined,
+      content: replyText,
+      route: routeMeta,
+      usage: { inputTokens: 0, outputTokens: 0, costUsd: 0 },
+    });
+    onEvent?.({ type: 'bot_done', message: msg });
+    return [msg];
+  }
+
+  async sendMessage({
+    channelId,
+    prompt,
+    attachments = [],
+    pluginDeps = {},
+    mode = 'direct',
+    overrideMode,
+    overrideModel,
+    onEvent,
+    requestApproval,
+    signal,
+  }) {
+    const channel = this.store.getChannel(channelId);
+    if (!channel) throw new Error(`Channel not found: ${channelId}`);
+
+    const cleanAttMeta = Array.isArray(attachments)
+      ? attachments.filter((a) => a?.name || a?.mimeType).map((a) => ({ name: a.name || 'media', mimeType: a.mimeType || '' }))
+      : [];
+    const userMsg = this.store.appendMessage(channel.id, {
+      role: 'user',
+      content: String(prompt || '').trim() || (cleanAttMeta.length ? `[Attached ${cleanAttMeta.map((a) => a.name).join(', ')}]` : ''),
+      ...(cleanAttMeta.length ? { attachmentsMeta: cleanAttMeta } : {}),
+    });
+    onEvent?.({ type: 'user_message', message: userMsg });
+
+    if (channel.kind === 'importer') {
+      return this.runPluginImportTurn({ channel, prompt, attachments, pluginDeps, onEvent, signal });
+    }
+
+    const roomBots = (channel.botIds || []).map((id) => this.store.getBot(id)).filter(Boolean);
+
+    const EXEC_TASK_RE = /\b(implement|build|create|fix|edit|write|patch|refactor|scaffold|test|run|complete|finish|apply|add|make|update|change|ship|port|setup|install|integrate|code|do\s+it|execute)\b/i;
+
+    const isMultiAgent = (channel.kind === 'room' || channel.kind === 'chat') && roomBots.length >= 2;
+    if (mode === 'debate' && isMultiAgent) {
+      return this.runDebate({
+        channel,
+        prompt,
+        roomBots,
+        allowRound3Delegation: EXEC_TASK_RE.test(prompt),
+        overrideMode,
+        overrideModel,
+        onEvent,
+        requestApproval,
+        signal,
+      });
+    }
+
+    // Automatic team self-triage: unless specific @agent handles are named, every agent inspects the task
+    // alongside peer agents; non-capable sit out; 1 executes solo; >=2 debate Work Together vs Ensemble.
+    if (isMultiAgent && (/@all\b/i.test(prompt) || !hasExplicitBotMention(prompt, roomBots))) {
+      const { triage, capableBots } = await this.assessRoomCapabilities({
+        prompt,
+        bots: roomBots,
+        channelId: channel.id,
+        onEvent,
+        signal,
+      });
+      const cleanPrompt = triage.cleanPrompt;
+      const isExecTask = EXEC_TASK_RE.test(cleanPrompt);
+
+      if (capableBots.length >= 2) {
+        return this.runDebate({
+          channel,
+          prompt: cleanPrompt,
+          roomBots: capableBots,
+          strategyMode: 'collaborate_or_ensemble',
+          triage,
+          allowRound3Delegation: isExecTask,
+          overrideMode,
+          overrideModel,
+          onEvent,
+          requestApproval,
+          signal,
+        });
+      }
+
+      const queue = capableBots.map((bot, idx) => ({
+        bot,
+        prompt: cleanPrompt,
+        delegatedBy: null,
+        depth: 0,
+        triage: idx === 0 ? triage : null,
+      }));
+      const createdMessages = [];
+      while (queue.length > 0) {
+        const next = queue.shift();
+        const { message, queuedHandoffs } = await this.runSingleBotTurn({
+          channel,
+          bot: next.bot,
+          turnPrompt: next.prompt,
+          delegatedBy: next.delegatedBy,
+          depth: next.depth,
+          roomBots: capableBots,
+          triage: next.triage || null,
+          attachments: next.depth === 0 ? attachments : [],
+          overrideMode,
+          overrideModel,
+          onEvent,
+          requestApproval,
+          signal,
+        });
+        createdMessages.push(message);
+        for (const h of queuedHandoffs) queue.push(h);
+      }
+      return createdMessages;
+    }
+
+    const initialBots = selectRoomBots(prompt, channel, this.store);
+    const queue = initialBots.map((bot) => ({ bot, prompt, delegatedBy: null, depth: 0 }));
+    const createdMessages = [];
+
+    while (queue.length > 0) {
+      const next = queue.shift();
+      const { message, queuedHandoffs } = await this.runSingleBotTurn({
+        channel,
+        bot: next.bot,
+        turnPrompt: next.prompt,
+        delegatedBy: next.delegatedBy,
+        depth: next.depth,
+        roomBots,
+        attachments: next.depth === 0 ? attachments : [],
+        overrideMode,
+        overrideModel,
+        onEvent,
+        requestApproval,
+        signal,
+      });
+      createdMessages.push(message);
+      for (const h of queuedHandoffs) {
+        queue.push(h);
+      }
+    }
+
+    return createdMessages;
+  }
+
+  async compactChannel(channelId, { keepRecent = 4 } = {}) {
+    const thread = this.store.getThread(channelId);
+    if (!thread || thread.messages.length <= keepRecent) {
+      return { compacted: false, reason: 'Thread is already compact.', thread };
+    }
+
+    const cutoff = thread.messages.length - keepRecent;
+    const older = thread.messages.slice(0, cutoff);
+    const recent = thread.messages.slice(cutoff);
+
+    let newSummary = deterministicSummary(older, thread.summary);
+    const fastPick = selectAvailableModelForTier('fast', this.store);
+
+    if (!fastPick.simulated) {
+      try {
+        const transcript = older
+          .map((m) => `${m.role === 'user' ? 'User' : m.botName || 'Bot'}: ${m.content}`)
+          .join('\n\n')
+          .slice(0, 24000);
+        const res = await invokeModel({
+          store: this.store,
+          bot: { name: 'Compactor' },
+          route: { ...fastPick, tier: 'fast', reasons: ['compaction'] },
+          systemPrompt:
+            'Compress the conversation into concise bullet points preserving verified file paths, decisions, open tasks, and constraints. Maximum 12 bullets.',
+          summary: thread.summary,
+          messages: [{ role: 'user', content: transcript }],
+          tools: [],
+        });
+        if (res.content?.trim()) {
+          newSummary = res.content.trim();
+        }
+      } catch {
+        // Fallback to deterministic summary already prepared
+      }
+    }
+
+    thread.summary = newSummary;
+    thread.compactedCount += older.length;
+    thread.messages = recent;
+    this.store.saveState();
+    return { compacted: true, removedCount: older.length, thread };
+  }
+}

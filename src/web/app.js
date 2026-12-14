@@ -1,0 +1,2612 @@
+const state = {
+  data: null,
+  streaming: false,
+  abortController: null,
+  activeBotStream: null,
+  activePlan: null,
+  activeTriage: null,
+  pluginMedia: null,
+  chatMedia: null,
+  streamError: '',
+  debatePhaseBanner: '',
+  handoffNotes: [],
+  pendingApprovals: [],
+  termHistory: [],
+  termHistoryIdx: -1,
+  createMode: 'bot',
+  botTab: 'generate',
+  roomMode: 'direct',
+  routeOverride: 'auto',
+  inspectorOpen: false,
+  inspectorDraft: {
+    routingMode: 'auto',
+    preferredTier: 'balanced',
+  },
+  newBotTier: 'balanced',
+  verifyStatus: {},
+  agentsCollapsed: (() => {
+    try {
+      return localStorage.getItem('kestrel.agentsCollapsed') === '1';
+    } catch {
+      return false;
+    }
+  })(),
+  mentionsExpanded: (() => {
+    try {
+      return localStorage.getItem('kestrel.mentionsExpanded') === '1';
+    } catch {
+      return false;
+    }
+  })(),
+};
+
+const el = (id) => document.getElementById(id);
+
+async function copyToClipboard(text) {
+  const value = String(text ?? '');
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(value);
+      return true;
+    }
+  } catch {
+    // Fallback below for WebKitGTK / non-clipboard-permission contexts
+  }
+  const ta = document.createElement('textarea');
+  ta.value = value;
+  ta.setAttribute('readonly', '');
+  ta.style.position = 'fixed';
+  ta.style.opacity = '0';
+  document.body.appendChild(ta);
+  ta.select();
+  const ok = document.execCommand('copy');
+  document.body.removeChild(ta);
+  return ok;
+}
+
+function escapeHtml(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function renderMarkdown(raw) {
+  const text = String(raw || '');
+  const parts = text.split(/(```[\s\S]*?```)/g);
+  return parts
+    .map((part) => {
+      if (part.startsWith('```') && part.endsWith('```')) {
+        const inner = part.slice(3, -3);
+        const firstNl = inner.indexOf('\n');
+        const lang = firstNl >= 0 ? inner.slice(0, firstNl).trim() : '';
+        const code = firstNl >= 0 ? inner.slice(firstNl + 1) : inner;
+        return `
+          <div class="code-block">
+            <div class="code-head">
+              <span>${escapeHtml(lang || 'text')}</span>
+              <button type="button" class="quiet-chip copy-code-btn" data-code="${escapeHtml(code)}">Copy</button>
+            </div>
+            <pre><code>${escapeHtml(code)}</code></pre>
+          </div>
+        `;
+      }
+      const lines = escapeHtml(part).split('\n');
+      return lines
+        .map((line) => {
+          let html = line
+            .replace(/`([^`]+)`/g, '<code>$1</code>')
+            .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+            .replace(/_([^_]+)_/g, '<em>$1</em>');
+          if (/^\s*[-*]\s+/.test(html)) {
+            return `<p>• ${html.replace(/^\s*[-*]\s+/, '')}</p>`;
+          }
+          return html.trim() ? `<p>${html}</p>` : '';
+        })
+        .join('');
+    })
+    .join('');
+}
+
+function getStoredApiToken() {
+  try {
+    return localStorage.getItem('kestrel.apiToken') || '';
+  } catch {
+    return '';
+  }
+}
+
+function getAuthHeaders(extra = {}) {
+  const token = getStoredApiToken();
+  return token ? { Authorization: `Bearer ${token}`, ...extra } : { ...extra };
+}
+
+function promptAndStoreApiToken() {
+  const entered = window.prompt('Enter Kestrel API token (configured in Governance settings):', getStoredApiToken());
+  if (entered === null) return false;
+  try {
+    localStorage.setItem('kestrel.apiToken', entered.trim());
+  } catch {
+    // ignore storage errors
+  }
+  return Boolean(entered.trim());
+}
+
+async function api(url, options = {}) {
+  const sendReq = () =>
+    fetch(url, {
+      ...options,
+      headers: getAuthHeaders({ 'Content-Type': 'application/json', ...(options.headers || {}) }),
+    });
+  let res = await sendReq();
+  if (res.status === 401 && promptAndStoreApiToken()) {
+    res = await sendReq();
+  }
+  const payload = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(payload.error || `Request failed (${res.status})`);
+  return payload;
+}
+
+async function readSseResponse(res, onEvent) {
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buf = '';
+
+  const dispatchBlock = (block) => {
+    let event = 'message';
+    const dataLines = [];
+    for (const line of block.split('\n')) {
+      if (line.startsWith('event:')) event = line.slice(6).trim();
+      else if (line.startsWith('data:')) dataLines.push(line.slice(5).trimStart());
+    }
+    if (dataLines.length) {
+      try {
+        onEvent(event, JSON.parse(dataLines.join('\n')));
+      } catch {
+        // ignore malformed SSE chunk
+      }
+    }
+  };
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buf = (buf + decoder.decode(value, { stream: true })).replace(/\r\n/g, '\n');
+    let idx;
+    while ((idx = buf.indexOf('\n\n')) !== -1) {
+      const block = buf.slice(0, idx);
+      buf = buf.slice(idx + 2);
+      dispatchBlock(block);
+    }
+  }
+
+  buf = (buf + decoder.decode()).replace(/\r\n/g, '\n');
+  let tailIdx;
+  while ((tailIdx = buf.indexOf('\n\n')) !== -1) {
+    const block = buf.slice(0, tailIdx);
+    buf = buf.slice(tailIdx + 2);
+    dispatchBlock(block);
+  }
+  if (buf.trim()) dispatchBlock(buf);
+}
+
+function activeChannel() {
+  const d = state.data;
+  if (!d) return null;
+  return d.channels.find((c) => c.id === d.activeChannelId) || d.channels[0];
+}
+
+function activeBot() {
+  const d = state.data;
+  const ch = activeChannel();
+  if (!d || !ch || ch.kind !== 'dm') return null;
+  return d.bots.find((b) => b.id === ch.botIds[0]) || null;
+}
+
+function appendTerminalLine(text, cls = '') {
+  const out = el('terminalOutput');
+  if (!out) return;
+  const div = document.createElement('div');
+  if (cls) div.className = cls;
+  div.textContent = text;
+  out.appendChild(div);
+  out.scrollTop = out.scrollHeight;
+}
+
+function routeDisplayLabel() {
+  const sec = state.data?.failoverTimeoutSec || 15;
+  const v = state.routeOverride;
+  if (v === 'auto') return `Route: Auto · ${sec}s`;
+  if (v === 'fast') return `Tier: Fast · ${sec}s`;
+  if (v === 'balanced') return `Tier: Balanced · ${sec}s`;
+  if (v === 'frontier') return `Tier: Frontier · ${sec}s`;
+  if (v.startsWith('model:')) {
+    const id = v.slice(6);
+    const found = (state.data?.catalog || []).find((m) => m.id === id);
+    return found ? found.label : id;
+  }
+  return `Route: Auto · ${sec}s`;
+}
+
+function renderRoutePopover() {
+  const pop = el('routePopover');
+  const d = state.data;
+  if (!pop || !d) return;
+
+  const currentSec = d.failoverTimeoutSec || 15;
+  pop.innerHTML = '';
+
+  const timeoutHeading = document.createElement('div');
+  timeoutHeading.className = 'popover-group-label';
+  timeoutHeading.textContent = 'Switch model if silent after';
+  pop.appendChild(timeoutHeading);
+
+  const timeoutRow = document.createElement('div');
+  timeoutRow.style.cssText = 'display:flex;align-items:center;gap:5px;padding:4px 8px 8px;border-bottom:1px solid var(--border);margin-bottom:4px;flex-wrap:wrap';
+  for (const presetSec of [8, 15, 30, 60]) {
+    const chip = document.createElement('button');
+    chip.type = 'button';
+    chip.className = `quiet-chip mono${currentSec === presetSec ? ' active' : ''}`;
+    chip.style.cssText = currentSec === presetSec
+      ? 'border-color:var(--accent);color:var(--accent);min-height:26px;padding:2px 7px'
+      : 'min-height:26px;padding:2px 7px';
+    chip.textContent = `${presetSec}s`;
+    chip.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      const res = await api('/api/settings', { method: 'POST', body: JSON.stringify({ failoverTimeoutSec: presetSec }) });
+      state.data = res.state;
+      el('routeMenuLabel').textContent = routeDisplayLabel();
+      renderRoutePopover();
+    });
+    timeoutRow.appendChild(chip);
+  }
+  const customInput = document.createElement('input');
+  customInput.type = 'number';
+  customInput.min = '5';
+  customInput.max = '120';
+  customInput.value = String(currentSec);
+  customInput.className = 'input-control mono';
+  customInput.style.cssText = 'width:58px;min-height:26px;padding:2px 6px;font-size:11.5px;margin-left:auto';
+  customInput.title = 'Seconds before auto-switching to next model (5-120s)';
+  customInput.addEventListener('click', (e) => e.stopPropagation());
+  customInput.addEventListener('change', async () => {
+    const sec = Math.max(5, Math.min(120, Number(customInput.value) || 15));
+    const res = await api('/api/settings', { method: 'POST', body: JSON.stringify({ failoverTimeoutSec: sec }) });
+    state.data = res.state;
+    el('routeMenuLabel').textContent = routeDisplayLabel();
+    renderRoutePopover();
+  });
+  timeoutRow.appendChild(customInput);
+  pop.appendChild(timeoutRow);
+
+  const tiers = [
+    { value: 'auto', label: 'Auto smart route', meta: 'Complexity matched' },
+    { value: 'fast', label: 'Fast tier', meta: 'Low latency' },
+    { value: 'balanced', label: 'Balanced tier', meta: 'Coding and tools' },
+    { value: 'frontier', label: 'Frontier tier', meta: 'Deep reasoning' },
+  ];
+  const tierHeading = document.createElement('div');
+  tierHeading.className = 'popover-group-label';
+  tierHeading.textContent = 'Routing strategy';
+  pop.appendChild(tierHeading);
+
+  for (const t of tiers) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'popover-option';
+    btn.setAttribute('role', 'option');
+    btn.setAttribute('aria-selected', String(state.routeOverride === t.value));
+    btn.innerHTML = `<span>${escapeHtml(t.label)}</span><span class="popover-option-meta">${escapeHtml(t.meta)}</span>`;
+    btn.addEventListener('click', () => selectRouteOption(t.value));
+    pop.appendChild(btn);
+  }
+
+  const modelHeading = document.createElement('div');
+  modelHeading.className = 'popover-group-label';
+  modelHeading.textContent = 'Pin specific model';
+  pop.appendChild(modelHeading);
+
+  for (const m of d.catalog || []) {
+    const val = `model:${m.id}`;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'popover-option';
+    btn.setAttribute('role', 'option');
+    btn.setAttribute('aria-selected', String(state.routeOverride === val));
+    btn.innerHTML = `<span>${escapeHtml(m.label)}</span><span class="popover-option-meta mono">${escapeHtml(m.tier)}</span>`;
+    btn.addEventListener('click', () => selectRouteOption(val));
+    pop.appendChild(btn);
+  }
+}
+
+function selectRouteOption(value) {
+  state.routeOverride = value;
+  el('routeMenuLabel').textContent = routeDisplayLabel();
+  closeRoutePopover(true);
+}
+
+function openRoutePopover() {
+  renderRoutePopover();
+  const btn = el('routeMenuBtn');
+  const pop = el('routePopover');
+  const rect = btn.getBoundingClientRect();
+  pop.hidden = false;
+  btn.setAttribute('aria-expanded', 'true');
+  const top = rect.bottom + 6;
+  const left = Math.max(12, Math.min(window.innerWidth - 260, rect.right - 250));
+  pop.style.top = `${top}px`;
+  pop.style.left = `${left}px`;
+  const activeOpt = pop.querySelector('[aria-selected="true"]') || pop.querySelector('.popover-option');
+  activeOpt?.focus();
+}
+
+function closeRoutePopover(restoreFocus = false) {
+  const pop = el('routePopover');
+  if (pop.hidden) return;
+  pop.hidden = true;
+  el('routeMenuBtn').setAttribute('aria-expanded', 'false');
+  if (restoreFocus) el('routeMenuBtn').focus();
+}
+
+function renderChatItemRow(ch) {
+  const row = document.createElement('div');
+  row.className = 'chat-nav-row';
+
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = `nav-item-btn${ch.id === state.data.activeChannelId ? ' active' : ''}`;
+  btn.innerHTML = `
+    <span class="nav-item-left">
+      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+        <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
+      </svg>
+      <span class="nav-item-name truncate">${escapeHtml(ch.name)}</span>
+    </span>
+  `;
+  btn.addEventListener('click', () => switchChannel(ch.id));
+
+  const del = document.createElement('button');
+  del.type = 'button';
+  del.className = 'nav-mini-btn danger';
+  del.title = 'Delete conversation';
+  del.setAttribute('aria-label', `Delete ${ch.name}`);
+  del.textContent = '×';
+  del.addEventListener('click', async (e) => {
+    e.stopPropagation();
+    const res = await api(`/api/chats/${encodeURIComponent(ch.id)}`, { method: 'DELETE' });
+    state.data = res.state;
+    renderAll();
+  });
+
+  row.appendChild(btn);
+  row.appendChild(del);
+  return row;
+}
+
+function renderSidebar() {
+  const d = state.data;
+  if (!d) return;
+  el('workspacePathLabel').textContent = d.workspaceRoot;
+
+  const projectList = el('projectNavList');
+  if (projectList) {
+    projectList.innerHTML = '';
+    const projects = d.projects || [];
+    if (!projects.length) {
+      const li = document.createElement('li');
+      li.innerHTML = '<div style="padding:4px 8px;font-size:11.5px;color:var(--text-muted)">No project folders yet. Click + Folder.</div>';
+      projectList.appendChild(li);
+    }
+    for (const proj of projects) {
+      const li = document.createElement('li');
+      li.className = 'project-folder';
+
+      const expanded = proj.expanded !== false;
+      const projRow = document.createElement('div');
+      projRow.className = 'project-folder-row';
+      projRow.title = proj.path;
+
+      const toggleBtn = document.createElement('button');
+      toggleBtn.type = 'button';
+      toggleBtn.className = 'project-toggle-btn';
+      toggleBtn.innerHTML = `
+        <span class="mono" style="font-size:10px;color:var(--text-muted)">${expanded ? '▾' : '▸'}</span>
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+          <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>
+        </svg>
+        <span class="truncate">${escapeHtml(proj.name)}</span>
+      `;
+      toggleBtn.addEventListener('click', async () => {
+        const res = await api(`/api/projects/${encodeURIComponent(proj.id)}`, {
+          method: 'PATCH',
+          body: JSON.stringify({ expanded: !expanded }),
+        });
+        state.data = res.state;
+        renderSidebar();
+      });
+
+      const actions = document.createElement('div');
+      actions.className = 'project-actions';
+
+      const addChatBtn = document.createElement('button');
+      addChatBtn.type = 'button';
+      addChatBtn.className = 'nav-mini-btn';
+      addChatBtn.title = `New chat inside ${proj.name}`;
+      addChatBtn.setAttribute('aria-label', `New chat in ${proj.name}`);
+      addChatBtn.textContent = '+';
+      addChatBtn.addEventListener('click', async (e) => {
+        e.stopPropagation();
+        await createConversation(proj.id);
+      });
+
+      const delProjBtn = document.createElement('button');
+      delProjBtn.type = 'button';
+      delProjBtn.className = 'nav-mini-btn danger';
+      delProjBtn.title = 'Remove project folder from sidebar';
+      delProjBtn.setAttribute('aria-label', `Remove project ${proj.name}`);
+      delProjBtn.textContent = '×';
+      delProjBtn.addEventListener('click', async (e) => {
+        e.stopPropagation();
+        const res = await api(`/api/projects/${encodeURIComponent(proj.id)}`, { method: 'DELETE' });
+        state.data = res.state;
+        renderAll();
+      });
+
+      actions.appendChild(addChatBtn);
+      actions.appendChild(delProjBtn);
+      projRow.appendChild(toggleBtn);
+      projRow.appendChild(actions);
+      li.appendChild(projRow);
+
+      if (expanded) {
+        const chats = d.channels.filter((c) => c.kind === 'chat' && c.projectId === proj.id);
+        const subUl = document.createElement('ul');
+        subUl.className = 'project-chat-list';
+        if (!chats.length) {
+          const emptyLi = document.createElement('li');
+          const startBtn = document.createElement('button');
+          startBtn.type = 'button';
+          startBtn.className = 'nav-item-btn';
+          startBtn.style.color = 'var(--text-muted)';
+          startBtn.textContent = '+ Start conversation';
+          startBtn.addEventListener('click', () => createConversation(proj.id));
+          emptyLi.appendChild(startBtn);
+          subUl.appendChild(emptyLi);
+        } else {
+          for (const ch of chats) {
+            const subLi = document.createElement('li');
+            subLi.appendChild(renderChatItemRow(ch));
+            subUl.appendChild(subLi);
+          }
+        }
+        li.appendChild(subUl);
+      }
+
+      projectList.appendChild(li);
+    }
+  }
+
+  const chatList = el('chatNavList');
+  if (chatList) {
+    chatList.innerHTML = '';
+    const generalChats = d.channels.filter((c) => c.kind === 'chat' && !c.projectId);
+    if (!generalChats.length) {
+      const li = document.createElement('li');
+      li.innerHTML = '<div style="padding:4px 8px;font-size:11.5px;color:var(--text-muted)">Click + New for a general chat.</div>';
+      chatList.appendChild(li);
+    } else {
+      for (const ch of generalChats) {
+        const li = document.createElement('li');
+        li.appendChild(renderChatItemRow(ch));
+        chatList.appendChild(li);
+      }
+    }
+  }
+
+  const dmChannels = d.channels.filter((c) => c.kind === 'dm');
+  const agentsCountBadge = el('agentsCountBadge');
+  if (agentsCountBadge) agentsCountBadge.textContent = String(dmChannels.length);
+  const agentsGroup = el('agentsNavGroup');
+  if (agentsGroup) agentsGroup.classList.toggle('collapsed', Boolean(state.agentsCollapsed));
+  const toggleAgentsBtn = el('toggleAgentsBtn');
+  if (toggleAgentsBtn) toggleAgentsBtn.setAttribute('aria-expanded', String(!state.agentsCollapsed));
+
+  const botList = el('botNavList');
+  botList.hidden = Boolean(state.agentsCollapsed);
+  botList.innerHTML = '';
+  for (const ch of dmChannels) {
+    const bot = d.bots.find((b) => b.id === ch.botIds[0]);
+    const li = document.createElement('li');
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `nav-item-btn${ch.id === d.activeChannelId ? ' active' : ''}`;
+    btn.innerHTML = `
+      <span class="nav-item-left">
+        <span class="bot-dot" style="background:${escapeHtml(bot?.accent || '#D4A359')}"></span>
+        <span class="nav-item-name truncate">${escapeHtml(ch.name)}</span>
+      </span>
+      <span class="nav-item-tier">${escapeHtml(bot?.routingMode === 'auto' ? 'Auto' : bot?.preferredTier || 'Balanced')}</span>
+    `;
+    btn.addEventListener('click', () => switchChannel(ch.id));
+    li.appendChild(btn);
+    botList.appendChild(li);
+  }
+
+  const roomList = el('roomNavList');
+  roomList.innerHTML = '';
+  for (const ch of d.channels.filter((c) => c.kind === 'room')) {
+    const li = document.createElement('li');
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `nav-item-btn${ch.id === d.activeChannelId ? ' active' : ''}`;
+    btn.innerHTML = `
+      <span class="nav-item-left">
+        <span class="mono" style="color:var(--text-muted)">#</span>
+        <span class="nav-item-name truncate">${escapeHtml(ch.name)}</span>
+      </span>
+      <span class="nav-item-tier">${ch.botIds.length}</span>
+    `;
+    btn.addEventListener('click', () => switchChannel(ch.id));
+    li.appendChild(btn);
+    roomList.appendChild(li);
+  }
+
+  const importList = el('importNavList');
+  if (importList) {
+    importList.innerHTML = '';
+    for (const ch of d.channels.filter((c) => c.kind === 'importer')) {
+      const li = document.createElement('li');
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `nav-item-btn${ch.id === d.activeChannelId ? ' active' : ''}`;
+      btn.innerHTML = `
+        <span class="nav-item-left">
+          <span class="bot-dot" style="background:var(--accent)"></span>
+          <span class="nav-item-name truncate">${escapeHtml(ch.name)}</span>
+        </span>
+        <span class="nav-item-tier">.git / Reel</span>
+      `;
+      btn.addEventListener('click', () => switchChannel(ch.id));
+      li.appendChild(btn);
+      importList.appendChild(li);
+    }
+  }
+
+  const plugins = d.plugins || [];
+  const pDot = el('pluginsStatusDot');
+  if (el('pluginsStatusSub')) {
+    if (plugins.length) {
+      pDot?.classList.add('ready');
+      el('pluginsStatusSub').textContent = `${plugins.length} active (${plugins.slice(0, 2).map((p) => p.name).join(', ')})`;
+    } else {
+      pDot?.classList.remove('ready');
+      el('pluginsStatusSub').textContent = 'Add GitHub .git plugin…';
+    }
+  }
+
+  const configured = Object.entries(d.providers || {}).filter(([, v]) => v.configured);
+  const dot = el('keysStatusDot');
+  if (configured.length) {
+    dot.classList.add('ready');
+    el('keysStatusSub').textContent = `${configured.length} ready (${configured.map(([k]) => k).join(', ')})`;
+  } else {
+    dot.classList.remove('ready');
+    el('keysStatusSub').textContent = 'Simulated mode — add key';
+  }
+}
+
+function renderTopbar() {
+  const d = state.data;
+  const ch = activeChannel();
+  if (!d || !ch) return;
+
+  const isImporter = ch.kind === 'importer';
+  const isMultiAgent = ch.kind === 'room' || ch.kind === 'chat';
+  const project = ch.projectId ? (d.projects || []).find((p) => p.id === ch.projectId) : null;
+  const bot = ch.kind === 'dm' ? d.bots.find((b) => b.id === ch.botIds[0]) : null;
+  el('channelTitle').textContent = ch.kind === 'room' ? `#${ch.name}` : ch.name;
+  el('channelSubtitle').textContent =
+    isImporter
+      ? 'Paste Reel links, GitHub .git repos, captions, or .mp4 / screenshots to spawn workers'
+      : ch.kind === 'chat'
+        ? project
+          ? `Project: ${project.path} · ${ch.botIds.length} agents`
+          : `Normal conversation · ${ch.botIds.length} agents`
+        : ch.kind === 'room'
+          ? `${ch.botIds.length} agents (${ch.botIds.map((id) => `@${id}`).join(', ')})`
+          : bot?.role || 'Agent';
+  if (el('promptInput')) {
+    el('promptInput').placeholder =
+      isImporter
+        ? 'Paste Reel link (Instagram / YouTube Shorts / TikTok), GitHub .git link, caption, or attach .mp4 / screenshot…'
+        : 'Write a message or task…';
+  }
+
+  const routeWrap = el('routeMenuBtn')?.closest('.route-picker-wrap');
+  if (routeWrap) routeWrap.hidden = isImporter;
+  if (el('compactBtn')) el('compactBtn').hidden = isImporter;
+  if (el('toggleInspectorBtn')) el('toggleInspectorBtn').hidden = isImporter;
+  if (isImporter && state.inspectorOpen) setInspectorOpen(false);
+
+  const thread = d.threads[ch.id] || { stats: {} };
+  const totalTok = (thread.stats?.inputTokens || 0) + (thread.stats?.outputTokens || 0);
+  const cost = Number(thread.stats?.costUsd || 0).toFixed(2);
+  el('tokenMeter').textContent = `${totalTok.toLocaleString()} tok  $${cost}`;
+
+  el('routeMenuLabel').textContent = routeDisplayLabel();
+
+  const roomModeSeg = el('roomModeSeg');
+  if (isMultiAgent && ch.botIds.length >= 2) {
+    roomModeSeg.hidden = false;
+    renderSegmentedGroup(
+      roomModeSeg,
+      [
+        { value: 'direct', label: 'Direct' },
+        { value: 'debate', label: 'Debate' },
+      ],
+      state.roomMode,
+      (m) => {
+        state.roomMode = m;
+        renderMessages();
+      }
+    );
+  } else {
+    roomModeSeg.hidden = true;
+  }
+
+  const mentionBar = el('mentionBar');
+  if (isMultiAgent) {
+    mentionBar.hidden = false;
+    mentionBar.innerHTML = '';
+
+    const appendMentionChip = (id, label = `@${id}`, extraClass = '') => {
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = `quiet-chip mono${extraClass ? ` ${extraClass}` : ''}`;
+      chip.textContent = label;
+      chip.addEventListener('click', () => {
+        const ta = el('promptInput');
+        ta.value = `${ta.value ? `${ta.value.trimEnd()} ` : ''}@${id} `;
+        ta.focus();
+      });
+      mentionBar.appendChild(chip);
+    };
+
+    appendMentionChip('all', '@all', 'mention-all-chip');
+
+    if (ch.botIds.length > 0) {
+      const toggleBtn = document.createElement('button');
+      toggleBtn.type = 'button';
+      toggleBtn.className = 'quiet-chip mono mention-toggle-chip';
+      toggleBtn.setAttribute('aria-expanded', String(Boolean(state.mentionsExpanded)));
+      toggleBtn.textContent = state.mentionsExpanded
+        ? `@agents (${ch.botIds.length}) ▾`
+        : `@agents (${ch.botIds.length}) ▸`;
+      toggleBtn.addEventListener('click', () => {
+        state.mentionsExpanded = !state.mentionsExpanded;
+        try {
+          localStorage.setItem('kestrel.mentionsExpanded', state.mentionsExpanded ? '1' : '0');
+        } catch {
+          // ignore storage errors
+        }
+        renderChannelHeader();
+      });
+      mentionBar.appendChild(toggleBtn);
+    }
+
+    if (state.mentionsExpanded) {
+      for (const id of ch.botIds) {
+        appendMentionChip(id);
+      }
+    }
+  } else if (isImporter) {
+    mentionBar.hidden = false;
+    mentionBar.innerHTML = '';
+    const helpers = [
+      { label: '+ Instagram Reel Link', fill: 'https://www.instagram.com/reel/' },
+      { label: '+ YouTube Shorts Link', fill: 'https://youtube.com/shorts/' },
+      { label: '+ GitHub .git Link', fill: 'https://github.com/' },
+      { label: 'List Plugins', send: 'list installed plugins' },
+    ];
+    for (const h of helpers) {
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = 'quiet-chip mono';
+      chip.textContent = h.label;
+      chip.addEventListener('click', () => {
+        if (h.send) {
+          sendPrompt(h.send);
+        } else {
+          const ta = el('promptInput');
+          ta.value = h.fill;
+          ta.focus();
+          ta.setSelectionRange(ta.value.length, ta.value.length);
+        }
+      });
+      mentionBar.appendChild(chip);
+    }
+  } else {
+    mentionBar.hidden = true;
+  }
+
+  if (el('terminalCwdLabel')) {
+    el('terminalCwdLabel').textContent = d.terminalCwd || d.workspaceRoot;
+  }
+}
+
+function renderTriageCardHtml(triage) {
+  if (!triage?.assessments?.length) return '';
+  const pills = triage.assessments
+    .map((a) => {
+      const cls = a.capable ? 'capable' : 'ignored';
+      const label = a.capable ? `@${a.botHandle}` : `@${a.botHandle} ignored`;
+      return `<span class="triage-pill ${cls} mono" title="${escapeHtml(a.reason || '')}">${escapeHtml(label)} · ${escapeHtml(a.reason || '')}</span>`;
+    })
+    .join('');
+  return `
+    <div class="triage-card">
+      <div class="triage-head">Team Capability Check · ${triage.capableBotIds?.length || 0} capable, ${triage.skippedBotIds?.length || 0} ignored</div>
+      <div class="triage-pills">${pills}</div>
+    </div>
+  `;
+}
+
+function renderMessages() {
+  const d = state.data;
+  const ch = activeChannel();
+  if (!d || !ch) return;
+  const thread = d.threads[ch.id] || { messages: [], summary: '' };
+
+  if (thread.summary) {
+    el('summaryBanner').hidden = false;
+    el('summaryContent').textContent = thread.summary;
+    el('summaryCount').textContent = `${thread.compactedCount || 0} turns`;
+  } else {
+    el('summaryBanner').hidden = true;
+  }
+
+  const list = el('messageList');
+  list.innerHTML = '';
+
+  const msgs = [...(thread.messages || [])];
+  if (!msgs.length && !state.activeBotStream) {
+    const bot = activeBot();
+    const project = ch.projectId ? (d.projects || []).find((p) => p.id === ch.projectId) : null;
+    const starterPrompts =
+      ch.kind === 'importer'
+        ? [
+            'https://www.instagram.com/reel/',
+            'https://youtube.com/shorts/',
+            'https://github.com/example/game-developer-plugin.git',
+            'Find and install the Godot shaders & game physics plugin mentioned in the reel',
+          ]
+        : ch.kind === 'room' || ch.kind === 'chat'
+          ? state.roomMode === 'debate'
+            ? [
+                'Should we keep JSON state storage or migrate to SQLite? Debate trade-offs',
+                'Critique the current router and security boundaries in this codebase',
+                'Argue the best caching strategy for multi-agent context compaction',
+              ]
+            : ch.kind === 'chat' && !project
+              ? [
+                  'Compare Python vs Rust for a low-latency telemetry ingestion pipeline',
+                  'Design a CI/CD & MLOps deployment pipeline with canary rollouts',
+                  'Explain the cleanest way to structure an ensemble agent evaluation',
+                ]
+              : [
+                  'Inspect this workspace and plan what needs to be built or improved',
+                  'Build and verify a new module or fix tests cleanly in this folder',
+                  '@coder inspect package.json and verify the test suite',
+                ]
+          : [
+              'List the files in this workspace and explain how it is structured',
+              'Review the routing and context compaction logic for edge cases',
+              'Run git status via the shell tool and summarize uncommitted changes',
+            ];
+
+    const empty = document.createElement('div');
+    empty.className = 'empty-state';
+    empty.innerHTML = `
+      <h2>${escapeHtml(ch.kind === 'room' ? `#${ch.name}` : ch.name)}</h2>
+      <p>${escapeHtml(
+        ch.kind === 'importer'
+          ? 'Paste a GitHub .git link, paste a reel caption/mention, or attach a downloaded .mp4 reel / screenshot below. Kestrel observes the reel, searches GitHub on the internet, clones it, and creates a dedicated specialist agent.'
+          : ch.kind === 'room' || ch.kind === 'chat'
+            ? state.roomMode === 'debate'
+              ? 'Debate mode active: agents give opening positions, critique each other across Round 2, and deliver one verified consensus verdict.'
+              : project
+                ? `Scoped to ${project.path}. Every agent inspects each task against peers: non-capable sit out, 1 capable executes solo, and 2+ either collaborate or use ensemble scoring to pick the best agent.`
+                : 'Normal conversation with automatic team caliber routing: every agent compares itself to peers so only capable specialists engage—collaborating or running ensemble scoring to pick the best answer.'
+            : `${bot?.role || 'Agent workspace'}. Agents verify files before making claims and route between Fast, Balanced, and Frontier models automatically.`
+      )}</p>
+      <div class="starter-list"></div>
+    `;
+    const starterList = empty.querySelector('.starter-list');
+    for (const text of starterPrompts) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'starter-row';
+      btn.innerHTML = `<span>${escapeHtml(text)}</span><span aria-hidden="true">↗</span>`;
+      btn.addEventListener('click', () => {
+        el('promptInput').value = text;
+        el('promptInput').focus();
+      });
+      starterList.appendChild(btn);
+    }
+    list.appendChild(empty);
+    return;
+  }
+
+  let lastDebateRoundKey = '';
+  for (const m of msgs) {
+    if (m.triage) {
+      const triageEl = document.createElement('div');
+      triageEl.innerHTML = renderTriageCardHtml(m.triage);
+      if (triageEl.firstElementChild) list.appendChild(triageEl.firstElementChild);
+    }
+    if (m.debateMeta) {
+      const isCollabEns = m.debateMeta.strategyMode === 'collaborate_or_ensemble';
+      if (m.debateMeta.round === 1 && lastDebateRoundKey !== 'r1') {
+        const div = document.createElement('div');
+        div.className = 'debate-divider';
+        div.textContent = isCollabEns ? 'Round 1 · Independent Capable Proposals' : 'Round 1 · Opening Positions';
+        list.appendChild(div);
+        lastDebateRoundKey = 'r1';
+      } else if (m.debateMeta.round === 2 && lastDebateRoundKey !== 'r2') {
+        const div = document.createElement('div');
+        div.className = 'debate-divider';
+        div.textContent = isCollabEns ? 'Round 2 · Work Together vs. Ensemble Scoring' : 'Round 2 · Critique & Rebuttal';
+        list.appendChild(div);
+        lastDebateRoundKey = 'r2';
+      } else if (m.debateMeta.round === 3 && lastDebateRoundKey !== 'r3') {
+        const div = document.createElement('div');
+        div.className = 'debate-divider';
+        div.textContent = isCollabEns ? 'Round 3 · Best Strategy & Winner' : 'Round 3 · Consensus Verdict';
+        list.appendChild(div);
+        lastDebateRoundKey = 'r3';
+      }
+    } else if (m.role === 'user') {
+      lastDebateRoundKey = '';
+    }
+
+    const row = document.createElement('article');
+    row.className = `msg-entry ${m.role}`;
+
+    const sender = m.role === 'user' ? 'You' : (m.botName || 'Agent');
+    const viaTag = m.delegatedBy ? `<span class="popover-option-meta">via @${escapeHtml(m.delegatedBy)}</span>` : '';
+    const debateTag = m.debateMeta ? `<span class="popover-option-meta">${escapeHtml(m.debateMeta.phaseLabel)}</span>` : '';
+    const route = m.route;
+    const usage = m.usage;
+    const badgeHtml = route
+      ? `<span class="route-pill${route.simulated ? ' sim' : ''} mono">${escapeHtml(
+          route.simulated ? `Simulated (${route.modelId})` : `${route.modelId} (${route.tier})`
+        )}</span>`
+      : '';
+    const tokHtml = usage
+      ? `<span class="mono">${(usage.inputTokens || 0) + (usage.outputTokens || 0)} tok  ${route?.latencyMs || 0}ms</span>`
+      : '';
+
+    let toolsHtml = '';
+    if (Array.isArray(m.toolTrace) && m.toolTrace.length) {
+      toolsHtml = m.toolTrace
+        .map(
+          (t) => `
+          <details class="tool-card">
+            <summary class="tool-card-head">
+              <span class="mono"><strong>${escapeHtml(t.name)}</strong> (${escapeHtml(t.status)})</span>
+              <span class="mono" style="color:var(--text-muted)">${escapeHtml(JSON.stringify(t.args).slice(0, 60))}</span>
+            </summary>
+            <pre class="tool-args">${escapeHtml(JSON.stringify(t.result, null, 2))}</pre>
+          </details>
+        `
+        )
+        .join('');
+    }
+
+    const dot =
+      m.role === 'assistant'
+        ? `<span class="bot-dot" style="background:${escapeHtml(m.botAccent || '#D4A359')}"></span>`
+        : '';
+
+    const planHtml = m.plan?.steps?.length
+      ? `
+        <div class="plan-card">
+          <div class="plan-title">${escapeHtml(m.plan.goal || 'Execution plan')}</div>
+          <ul class="plan-steps">
+            ${m.plan.steps
+              .map((s) => {
+                const text = typeof s === 'string' ? s : s.label || s.title || s.step || s.task || s.description || '';
+                const st = s?.status || 'pending';
+                return `<li class="plan-step ${escapeHtml(st)}"><span class="mono">${
+                  st === 'done' ? '[✓]' : st === 'in_progress' ? '[▸]' : '[ ]'
+                }</span><span>${escapeHtml(text || 'Step')}</span></li>`;
+              })
+              .join('')}
+          </ul>
+        </div>
+      `
+      : '';
+
+    const leadTarget = m.debateMeta?.leadHandle && m.debateMeta.leadHandle !== 'architect' && m.debateMeta.leadHandle !== 'scout'
+      ? m.debateMeta.leadHandle
+      : 'coder';
+    const implementHtml =
+      m.debateMeta?.round === 3 && (ch.kind === 'room' || ch.kind === 'chat')
+        ? `<div class="consensus-actions"><button type="button" class="primary-btn implement-consensus-btn" data-lead="${escapeHtml(leadTarget)}">Implement with @${escapeHtml(leadTarget)}</button></div>`
+        : m.importedBot?.id
+          ? `<div class="consensus-actions"><button type="button" class="primary-btn open-imported-bot-btn" data-bot-id="${escapeHtml(m.importedBot.id)}">Open @${escapeHtml(m.importedBot.handle)}</button></div>`
+          : m.openExternalUrl && /^https?:\/\//i.test(m.openExternalUrl)
+            ? `<div class="consensus-actions"><a class="subtle-btn" href="${escapeHtml(m.openExternalUrl)}" target="_blank" rel="noreferrer">Open Reel Link ↗</a></div>`
+            : '';
+    const attachHtml = Array.isArray(m.attachmentsMeta) && m.attachmentsMeta.length
+      ? `<div class="cap-pills">${m.attachmentsMeta.map((a) => `<span class="cap-pill mono">${escapeHtml(a.name)} (${escapeHtml(a.mimeType || 'file')})</span>`).join('')}</div>`
+      : '';
+
+    const bodyHtml = String(m.content || '').trim()
+      ? renderMarkdown(m.content)
+      : !toolsHtml
+        ? `<p class="msg-empty-note mono">(No text returned — previous response produced 0 tokens)</p>`
+        : '';
+
+    const feedbackHtml =
+      m.role === 'assistant'
+        ? `<button type="button" class="quiet-chip feedback-btn${m.userFeedback === 1 ? ' voted-up' : ''}" data-msg-id="${escapeHtml(m.id)}" data-vote="1" title="Good response (reinforces RL router & saves lesson)">👍</button>` +
+          `<button type="button" class="quiet-chip feedback-btn${m.userFeedback === -1 ? ' voted-down' : ''}" data-msg-id="${escapeHtml(m.id)}" data-vote="-1" title="Weak response (penalizes RL router)">👎</button>`
+        : '';
+
+    row.innerHTML = `
+      <div class="msg-head">
+        <div class="msg-sender">${dot}<span>${escapeHtml(sender)}</span>${viaTag}${debateTag}</div>
+        <div class="msg-meta">
+          ${badgeHtml}${tokHtml}
+          ${feedbackHtml}
+          <button type="button" class="quiet-chip copy-msg-btn" data-msg-id="${escapeHtml(m.id)}">Copy</button>
+        </div>
+      </div>
+      ${planHtml}
+      ${attachHtml}
+      <div class="msg-body">${bodyHtml}</div>
+      ${toolsHtml}
+      ${implementHtml}
+    `;
+    list.appendChild(row);
+  }
+
+  if (state.activeTriage) {
+    const tEl = document.createElement('div');
+    tEl.innerHTML = renderTriageCardHtml(state.activeTriage);
+    if (tEl.firstElementChild) list.appendChild(tEl.firstElementChild);
+  }
+
+  if (state.debatePhaseBanner) {
+    const div = document.createElement('div');
+    div.className = 'debate-divider';
+    div.textContent = state.debatePhaseBanner;
+    list.appendChild(div);
+  }
+
+  if (state.activePlan?.steps?.length) {
+    const planEl = document.createElement('div');
+    planEl.className = 'plan-card';
+    planEl.innerHTML = `
+      <div class="plan-title">${escapeHtml(state.activePlan.goal || 'Execution plan')}</div>
+      <ul class="plan-steps">
+        ${state.activePlan.steps
+          .map((s) => {
+            const text = typeof s === 'string' ? s : s.label || s.title || s.step || s.task || s.description || '';
+            const st = s?.status || 'pending';
+            return `<li class="plan-step ${escapeHtml(st)}"><span class="mono">${
+              st === 'done' ? '[✓]' : st === 'in_progress' ? '[▸]' : '[ ]'
+            }</span><span>${escapeHtml(text || 'Step')}</span></li>`;
+          })
+          .join('')}
+      </ul>
+    `;
+    list.appendChild(planEl);
+  }
+
+  for (const h of state.handoffNotes) {
+    const note = document.createElement('div');
+    note.className = 'handoff-note mono';
+    note.textContent = `Handoff: @${h.from} → @${h.to} (${h.task.slice(0, 80)})`;
+    list.appendChild(note);
+  }
+
+  if (state.activeBotStream) {
+    const s = state.activeBotStream;
+    const liveToolsHtml = s.tools?.length
+      ? `<div class="live-tool-list">${s.tools
+          .map(
+            (t) =>
+              `<span class="live-tool-chip ${escapeHtml(t.status)} mono">${escapeHtml(t.name)} (${escapeHtml(t.status)})</span>`
+          )
+          .join('')}</div>`
+      : '';
+    const failoversHtml = s.failovers?.length
+      ? `<div class="live-tool-list">${s.failovers
+          .map((f) => `<span class="live-tool-chip mono" style="color:var(--accent)">↻ ${escapeHtml(f)}</span>`)
+          .join('')}</div>`
+      : '';
+    const elapsedSec = s.statusStartedAt ? Math.max(0, Math.floor((Date.now() - s.statusStartedAt) / 1000)) : 0;
+    const waitBadge = s.content
+      ? ''
+      : `<p class="msg-empty-note mono">${escapeHtml(s.statusText || 'Waiting on model…')} <span id="liveElapsedBadge">(${elapsedSec}s)</span></p>`;
+    const row = document.createElement('article');
+    row.className = 'msg-entry assistant';
+    row.innerHTML = `
+      <div class="msg-head">
+        <div class="msg-sender">
+          <span class="bot-dot" style="background:${escapeHtml(s.bot.accent || '#D4A359')}"></span>
+          <span>${escapeHtml(s.bot.name)}</span>
+          <span style="color:var(--accent);font-weight:400">Responding…</span>
+        </div>
+        <div class="msg-meta">
+          <span class="route-pill${s.route.simulated ? ' sim' : ''} mono">${escapeHtml(
+            s.route.simulated ? `Simulated (${s.route.model.id})` : `${s.route.model.id} (${s.route.tier})`
+          )}</span>
+        </div>
+      </div>
+      ${liveToolsHtml}
+      ${failoversHtml}
+      <div class="msg-body" id="activeBotStreamBody">${s.content ? renderMarkdown(s.content) : waitBadge}</div>
+    `;
+    list.appendChild(row);
+  }
+
+  if (state.streamError) {
+    const errCard = document.createElement('div');
+    errCard.className = 'stream-error-card mono';
+    errCard.textContent = `Error: ${state.streamError}`;
+    list.appendChild(errCard);
+  }
+
+  for (const ap of state.pendingApprovals) {
+    const card = document.createElement('div');
+    card.className = 'tool-card pending';
+    const previewHtml = ap.previewDiff
+      ? `<pre class="tool-args">${ap.previewDiff
+          .split('\n')
+          .map((line) => {
+            const cls = line.startsWith('+') ? 'diff-line-add' : line.startsWith('-') ? 'diff-line-del' : '';
+            return `<span class="${cls}">${escapeHtml(line)}</span>`;
+          })
+          .join('\n')}</pre>`
+      : `<pre class="tool-args">${escapeHtml(JSON.stringify(ap.toolCall.args, null, 2))}</pre>`;
+    card.innerHTML = `
+      <div class="tool-card-head">
+        <strong>Approval required: ${escapeHtml(ap.bot.name)} wants to run <span class="mono">${escapeHtml(ap.toolCall.name)}</span></strong>
+      </div>
+      ${previewHtml}
+      <div class="approval-actions">
+        <button type="button" class="primary-btn" data-decision="once">Allow once</button>
+        <button type="button" class="subtle-btn" data-decision="always">Allow in session</button>
+        <button type="button" class="danger-btn" data-decision="deny">Deny</button>
+      </div>
+    `;
+    card.querySelectorAll('button').forEach((btn) => {
+      btn.addEventListener('click', () => resolveApproval(ap.id, btn.dataset.decision));
+    });
+    list.appendChild(card);
+  }
+
+  list.scrollTop = list.scrollHeight;
+}
+
+function renderSegmentedGroup(container, options, currentVal, onChange) {
+  container.innerHTML = '';
+  for (const opt of options) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'seg-btn';
+    btn.textContent = opt.label;
+    btn.setAttribute('aria-pressed', String(currentVal === opt.value));
+    btn.addEventListener('click', () => {
+      onChange(opt.value);
+      container.querySelectorAll('.seg-btn').forEach((b, i) => {
+        b.setAttribute('aria-pressed', String(options[i].value === opt.value));
+      });
+    });
+    container.appendChild(btn);
+  }
+}
+
+function renderInspector() {
+  const ch = activeChannel();
+  const container = el('inspectorBody');
+  const footer = document.querySelector('.inspector-footer');
+  if (!ch) return;
+
+  if (ch.kind === 'room' || ch.kind === 'chat') {
+    const isChat = ch.kind === 'chat';
+    el('inspector').querySelector('h2').textContent = isChat ? 'Conversation settings' : 'Room settings';
+    container.innerHTML = `
+      <div class="field-group">
+        <label for="inspRoomName">${isChat ? 'Conversation name' : 'Room name'}</label>
+        <input id="inspRoomName" class="input-control" value="${escapeHtml(ch.name)}" autocomplete="off" />
+      </div>
+      <div class="field-group">
+        <span class="field-label">Active members</span>
+        <div class="checkbox-grid">
+          ${(state.data.bots || [])
+            .map(
+              (b) => `
+            <label class="check-pill">
+              <input type="checkbox" name="inspRoomBot" value="${escapeHtml(b.id)}" ${ch.botIds.includes(b.id) ? 'checked' : ''} />
+              <span>${escapeHtml(b.name)}</span>
+            </label>
+          `
+            )
+            .join('')}
+        </div>
+      </div>
+      <div class="field-group">
+        <span class="field-label">${isChat ? 'Conversation actions' : 'Room actions'}</span>
+        <div class="inspector-actions-row">
+          <button id="deleteRoomBtn" type="button" class="danger-btn">${isChat ? 'Delete conversation' : 'Delete room'}</button>
+        </div>
+      </div>
+    `;
+    el('saveBotBtn').textContent = isChat ? 'Save conversation' : 'Save room';
+    el('deleteRoomBtn').addEventListener('click', async () => {
+      const btn = el('deleteRoomBtn');
+      if (btn.dataset.armed !== '1') {
+        btn.dataset.armed = '1';
+        btn.textContent = 'Confirm delete?';
+        setTimeout(() => {
+          if (btn.dataset.armed === '1') {
+            btn.dataset.armed = '';
+            btn.textContent = isChat ? 'Delete conversation' : 'Delete room';
+          }
+        }, 3000);
+        return;
+      }
+      const endpoint = isChat ? `/api/chats/${encodeURIComponent(ch.id)}` : `/api/rooms/${encodeURIComponent(ch.id)}`;
+      const res = await api(endpoint, { method: 'DELETE' });
+      state.data = res.state;
+      setInspectorOpen(false);
+      renderAll();
+    });
+    void footer;
+    return;
+  }
+
+  const bot = activeBot();
+  if (!bot) {
+    container.innerHTML = '<p style="color:var(--text-muted)">No agent selected.</p>';
+    return;
+  }
+
+  el('inspector').querySelector('h2').textContent = 'Agent settings';
+  el('saveBotBtn').textContent = 'Save changes';
+  state.inspectorDraft.routingMode = bot.routingMode || 'auto';
+  state.inspectorDraft.preferredTier = bot.preferredTier || 'balanced';
+
+  const tools = ['list_files', 'find_files', 'grep_search', 'read_file', 'edit_file', 'write_file', 'run_shell', 'fetch_url'];
+  container.innerHTML = `
+    <div class="field-group">
+      <label for="inspName">Agent name (@${escapeHtml(bot.handle)})</label>
+      <input id="inspName" class="input-control" value="${escapeHtml(bot.name)}" autocomplete="off" />
+    </div>
+    <div class="field-group">
+      <label for="inspRole">Role</label>
+      <input id="inspRole" class="input-control" value="${escapeHtml(bot.role)}" autocomplete="off" />
+    </div>
+    <div class="field-group">
+      <label for="inspCapabilities">Capabilities (comma-separated, used for @all triage)</label>
+      <input id="inspCapabilities" class="input-control mono" value="${escapeHtml((bot.capabilities || []).join(', '))}" autocomplete="off" spellcheck="false" />
+    </div>
+    <div class="field-group">
+      <span class="field-label">Routing policy</span>
+      <div id="inspModeSeg" class="segmented-row" role="group" aria-label="Routing policy"></div>
+    </div>
+    <div class="field-group">
+      <span class="field-label">Preferred tier</span>
+      <div id="inspTierSeg" class="segmented-row" role="group" aria-label="Preferred tier"></div>
+    </div>
+    <div class="field-group">
+      <label for="inspPinned">Pinned model ID (optional)</label>
+      <input id="inspPinned" class="input-control mono" placeholder="gemini-4-carbon…" value="${escapeHtml(bot.pinnedModel || '')}" spellcheck="false" autocomplete="off" />
+    </div>
+    <div class="field-group">
+      <label for="inspPrompt">System instructions</label>
+      <textarea id="inspPrompt" class="textarea-control" rows="5">${escapeHtml(bot.systemPrompt)}</textarea>
+    </div>
+    <div class="field-group">
+      <span class="field-label">Allowed workspace tools</span>
+      <div class="checkbox-grid">
+        ${tools
+          .map(
+            (t) => `
+          <label class="check-pill mono">
+            <input type="checkbox" name="inspTool" value="${t}" ${bot.tools?.includes(t) ? 'checked' : ''} />
+            <span>${t}</span>
+          </label>
+        `
+          )
+          .join('')}
+      </div>
+    </div>
+    <div class="field-group">
+      <span class="field-label">Manage agent</span>
+      <div class="inspector-actions-row">
+        <button id="dupBotBtn" type="button" class="subtle-btn">Duplicate</button>
+        <button id="delBotBtn" type="button" class="danger-btn">Delete agent</button>
+      </div>
+      <div id="inspectorErr" class="inline-error" hidden></div>
+    </div>
+  `;
+
+  renderSegmentedGroup(
+    el('inspModeSeg'),
+    [
+      { value: 'auto', label: 'Auto' },
+      { value: 'tier', label: 'Fixed tier' },
+      { value: 'pinned', label: 'Pinned' },
+    ],
+    state.inspectorDraft.routingMode,
+    (v) => {
+      state.inspectorDraft.routingMode = v;
+    }
+  );
+
+  renderSegmentedGroup(
+    el('inspTierSeg'),
+    [
+      { value: 'fast', label: 'Fast' },
+      { value: 'balanced', label: 'Balanced' },
+      { value: 'frontier', label: 'Frontier' },
+    ],
+    state.inspectorDraft.preferredTier,
+    (v) => {
+      state.inspectorDraft.preferredTier = v;
+    }
+  );
+
+  el('dupBotBtn').addEventListener('click', async () => {
+    const res = await api(`/api/bots/${encodeURIComponent(bot.id)}/duplicate`, { method: 'POST' });
+    state.data = res.state;
+    setInspectorOpen(false);
+    renderAll();
+  });
+
+  el('delBotBtn').addEventListener('click', async () => {
+    const btn = el('delBotBtn');
+    if (btn.dataset.armed !== '1') {
+      btn.dataset.armed = '1';
+      btn.textContent = 'Confirm delete?';
+      setTimeout(() => {
+        if (btn.dataset.armed === '1') {
+          btn.dataset.armed = '';
+          btn.textContent = 'Delete agent';
+        }
+      }, 3000);
+      return;
+    }
+    try {
+      const res = await api(`/api/bots/${encodeURIComponent(bot.id)}`, { method: 'DELETE' });
+      state.data = res.state;
+      setInspectorOpen(false);
+      renderAll();
+    } catch (err) {
+      el('inspectorErr').textContent = err.message;
+      el('inspectorErr').hidden = false;
+    }
+  });
+}
+
+function renderRouterLogs() {
+  const logs = state.data?.routerLogs || [];
+  const ls = state.data?.learningSummary;
+  const list = el('routerLogList');
+  if (!list) return;
+  const topModels = (ls?.models || [])
+    .slice(0, 4)
+    .map((m) => `${m.modelId} [${m.taskType}]: ${Math.round(m.avgReward * 100)}% (${m.pulls})`)
+    .join(' · ');
+  const rlBanner = ls
+    ? `<div class="rl-summary-bar">RL Bandit: ${ls.totalSignals || 0} reward signals · ${ls.lessonsCount || 0} project lessons${topModels ? ` — Top: ${escapeHtml(topModels)}` : ''}</div>`
+    : '';
+  if (!logs.length) {
+    list.innerHTML = `${rlBanner}<div class="term-line-meta">No routing decisions recorded yet.</div>`;
+    return;
+  }
+  list.innerHTML =
+    rlBanner +
+    logs
+      .map(
+        (l) => `
+      <div class="router-log-row">
+        <span style="color:var(--text-muted)">${escapeHtml(new Date(l.timestamp).toLocaleTimeString())}</span>
+        <span style="color:var(--text-primary)">${escapeHtml(l.botName)}</span>
+        <span style="color:var(--accent)">${escapeHtml(l.modelId)} (${escapeHtml(l.tier)})</span>
+        <span style="color:var(--text-secondary)">${escapeHtml((l.reasons || []).join(', '))}${l.simulated ? ' [simulated]' : ''}</span>
+      </div>
+    `
+      )
+      .join('');
+}
+
+function renderAll() {
+  renderSidebar();
+  renderTopbar();
+  renderMessages();
+  if (state.inspectorOpen) renderInspector();
+  renderRouterLogs();
+}
+
+function setInspectorOpen(open) {
+  state.inspectorOpen = open;
+  el('inspector').hidden = !open;
+  el('toggleInspectorBtn').setAttribute('aria-expanded', String(open));
+  el('toggleInspectorBtn').classList.toggle('active', open);
+  if (open) renderInspector();
+}
+
+async function switchChannel(channelId) {
+  const res = await api('/api/channels/active', { method: 'POST', body: JSON.stringify({ channelId }) });
+  if (res.state) state.data = res.state;
+  else state.data.activeChannelId = channelId;
+  state.streamError = '';
+  closeMobileDrawers();
+  renderAll();
+}
+
+async function createConversation(projectId = null) {
+  const res = await api('/api/chats', {
+    method: 'POST',
+    body: JSON.stringify({ name: 'New chat', projectId }),
+  });
+  state.data = res.state;
+  state.streamError = '';
+  closeMobileDrawers();
+  renderAll();
+  el('promptInput')?.focus();
+}
+
+async function loadFolderBrowser(dirPath) {
+  const listEl = el('folderBrowserList');
+  const curEl = el('folderBrowserCurrent');
+  const upBtn = el('folderBrowserUpBtn');
+  if (!listEl || !curEl) return;
+  try {
+    const res = await api(`/api/fs/dirs?path=${encodeURIComponent(dirPath || '')}`);
+    curEl.textContent = res.current;
+    if (upBtn) {
+      upBtn.disabled = !res.parent;
+      upBtn.dataset.parent = res.parent || '';
+    }
+    listEl.innerHTML = '';
+    if (!res.dirs.length) {
+      listEl.innerHTML = '<div style="padding:6px 8px;font-size:11.5px;color:var(--text-muted)">No subfolders inside this directory.</div>';
+      return;
+    }
+    for (const d of res.dirs) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'starter-row mono';
+      btn.style.fontSize = '12px';
+      btn.innerHTML = `<span class="truncate">📁 ${escapeHtml(d.name)}</span><span aria-hidden="true">→</span>`;
+      btn.addEventListener('click', () => {
+        el('projectPathInput').value = d.path;
+        if (!el('projectNameInput').value.trim()) {
+          el('projectNameInput').value = d.name;
+        }
+        loadFolderBrowser(d.path);
+      });
+      listEl.appendChild(btn);
+    }
+  } catch {
+    listEl.innerHTML = '';
+  }
+}
+
+function openProjectModal() {
+  el('projectNameInput').value = '';
+  el('projectPathInput').value = state.data.workspaceRoot || '';
+  el('projectCreateMissingCheck').checked = false;
+  el('projectError').hidden = true;
+  const list = el('recentProjectPathsList');
+  if (list) {
+    list.innerHTML = '';
+    for (const dir of state.data.recentWorkspaces || []) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'starter-row mono';
+      btn.style.fontSize = '12px';
+      btn.innerHTML = `<span class="truncate">${escapeHtml(dir)}</span><span aria-hidden="true">↗</span>`;
+      btn.addEventListener('click', () => {
+        el('projectPathInput').value = dir;
+        if (!el('projectNameInput').value.trim()) {
+          const base = dir.split('/').filter(Boolean).pop() || '';
+          el('projectNameInput').value = base;
+        }
+        loadFolderBrowser(dir);
+      });
+      list.appendChild(btn);
+    }
+  }
+  loadFolderBrowser(state.data.workspaceRoot || '');
+  el('projectModal').showModal();
+  el('projectPathInput')?.focus();
+}
+
+async function resolveApproval(id, decision) {
+  state.pendingApprovals = state.pendingApprovals.filter((a) => a.id !== id);
+  renderMessages();
+  await api(`/api/approvals/${encodeURIComponent(id)}`, {
+    method: 'POST',
+    body: JSON.stringify({ decision }),
+  });
+}
+
+let streamBodyRenderScheduled = false;
+function scheduleLiveStreamBodyUpdate() {
+  if (streamBodyRenderScheduled) return;
+  streamBodyRenderScheduled = true;
+  const flush = () => {
+    streamBodyRenderScheduled = false;
+    const s = state.activeBotStream;
+    if (!s) return;
+    const bodyEl = el('activeBotStreamBody');
+    if (!bodyEl) {
+      renderMessages();
+      return;
+    }
+    const list = el('messageList');
+    const nearBottom = list ? list.scrollHeight - list.scrollTop - list.clientHeight < 140 : true;
+    bodyEl.innerHTML = s.content ? renderMarkdown(s.content) : '';
+    if (list && nearBottom) list.scrollTop = list.scrollHeight;
+  };
+  setTimeout(() => requestAnimationFrame(flush), 50);
+}
+
+async function sendPrompt(prompt, attachments = []) {
+  const cleanPrompt = String(prompt || '').trim();
+  const outgoingAttachments = attachments?.length ? attachments : state.chatMedia ? [state.chatMedia] : [];
+  if ((!cleanPrompt && !outgoingAttachments.length) || state.streaming) return;
+  const ch = activeChannel();
+  if (!ch) return;
+
+  state.chatMedia = null;
+  if (el('chatMediaInput')) el('chatMediaInput').value = '';
+  if (el('chatMediaPill')) el('chatMediaPill').hidden = true;
+
+  const routeVal = state.routeOverride;
+  let overrideMode;
+  let overrideModel;
+  if (routeVal.startsWith('model:')) {
+    overrideMode = 'pinned';
+    overrideModel = routeVal.slice(6);
+  } else if (routeVal !== 'auto') {
+    overrideMode = routeVal;
+  }
+
+  state.streaming = true;
+  state.streamError = '';
+  state.activeTriage = null;
+  state.debatePhaseBanner = '';
+  state.handoffNotes = [];
+  state.abortController = new AbortController();
+  el('sendBtn').disabled = true;
+  el('sendBtn').textContent = 'Sending…';
+  el('stopBtn').hidden = false;
+  if (state.liveElapsedTimer) clearInterval(state.liveElapsedTimer);
+  state.lastStreamEventAt = Date.now();
+  state.liveElapsedTimer = setInterval(() => {
+    const badge = el('liveElapsedBadge');
+    if (badge && state.activeBotStream?.statusStartedAt) {
+      const sec = Math.max(0, Math.floor((Date.now() - state.activeBotStream.statusStartedAt) / 1000));
+      badge.textContent = `(${sec}s)`;
+    }
+    if (
+      state.streaming &&
+      !state.pendingApprovals.length &&
+      Date.now() - (state.lastStreamEventAt || Date.now()) > 35_000
+    ) {
+      state.streamError = 'Connection to Kestrel backend stalled (>35s without heartbeat). Stopped waiting — click Send or retry.';
+      state.abortController?.abort();
+    }
+  }, 1000);
+
+  try {
+    const res = await fetch('/api/chat/stream', {
+      method: 'POST',
+      headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({
+        channelId: ch.id,
+        prompt: cleanPrompt,
+        attachments: outgoingAttachments,
+        mode: ch.kind === 'room' || ch.kind === 'chat' ? state.roomMode : 'direct',
+        overrideMode,
+        overrideModel,
+      }),
+      signal: state.abortController.signal,
+    });
+
+    if (!res.ok) {
+      const errJson = await res.json().catch(() => ({}));
+      throw new Error(errJson.error || `Request failed (${res.status})`);
+    }
+
+    await readSseResponse(res, (event, payload) => {
+      state.lastStreamEventAt = Date.now();
+      if (event === 'ping') return;
+      if (event === 'user_message') {
+        state.data.threads[ch.id].messages.push(payload.message);
+        if (ch.kind === 'chat' && /^new (chat|conversation)$/i.test(String(ch.name || '').trim()) && payload.message?.content) {
+          const snip = String(payload.message.content).replace(/\s+/g, ' ').trim();
+          ch.name = snip.length > 46 ? `${snip.slice(0, 45).trimEnd()}…` : snip;
+          renderSidebar();
+          renderTopbar();
+        }
+        renderMessages();
+      } else if (event === 'capability_triage') {
+        state.activeTriage = payload;
+        renderMessages();
+      } else if (event === 'debate_phase') {
+        state.debatePhaseBanner = payload.title || '';
+        renderMessages();
+      } else if (event === 'plan_update') {
+        state.activePlan = { goal: payload.goal, steps: payload.steps || [] };
+        renderMessages();
+      } else if (event === 'handoff') {
+        state.handoffNotes.push({
+          from: payload.fromBot?.handle || 'agent',
+          to: payload.toBot?.handle || 'agent',
+          task: payload.task || '',
+        });
+        renderMessages();
+      } else if (event === 'bot_start') {
+        state.activeBotStream = {
+          bot: payload.bot,
+          route: payload.route,
+          content: '',
+          statusText: `Starting ${payload.route?.model?.id || 'model'}…`,
+          statusStartedAt: Date.now(),
+          failovers: [],
+          tools: [],
+        };
+        renderMessages();
+      } else if (event === 'bot_status') {
+        if (state.activeBotStream && payload.botId === state.activeBotStream.bot?.id) {
+          state.activeBotStream.statusText = payload.status || '';
+          state.activeBotStream.statusStartedAt = Date.now();
+          if (payload.model) state.activeBotStream.route = { ...state.activeBotStream.route, model: payload.model };
+          renderMessages();
+        }
+      } else if (event === 'route_failover') {
+        if (state.activeBotStream && payload.toModel) {
+          state.activeBotStream.route = { ...state.activeBotStream.route, model: payload.toModel };
+          if (state.activeBotStream.content && state.activeBotStream.content.length < 300) {
+            state.activeBotStream.content = '';
+          }
+          state.activeBotStream.failovers = [
+            ...(state.activeBotStream.failovers || []),
+            `${payload.fromModel?.id} (${payload.reason}) → ${payload.toModel?.id}`,
+          ].slice(-4);
+          renderMessages();
+        }
+        appendTerminalLine(`Failover: ${payload.fromModel?.id} (${payload.reason}) -> ${payload.toModel?.id}`, 'term-line-meta');
+      } else if (event === 'token') {
+        if (state.activeBotStream) {
+          state.activeBotStream.content += payload.delta;
+          scheduleLiveStreamBodyUpdate();
+        }
+      } else if (event === 'approval_request') {
+        state.pendingApprovals.push(payload);
+        renderMessages();
+      } else if (event === 'tool_start') {
+        if (state.activeBotStream) {
+          state.activeBotStream.tools.push({
+            id: payload.toolCall.id,
+            name: payload.toolCall.name,
+            args: payload.toolCall.args,
+            status: 'running',
+          });
+          renderMessages();
+        }
+        appendTerminalLine(`[${payload.botId}] $ ${payload.toolCall.name} ${JSON.stringify(payload.toolCall.args)}`, 'term-line-cmd');
+      } else if (event === 'tool_result') {
+        if (state.activeBotStream?.tools?.length) {
+          const match = state.activeBotStream.tools.find((t) =>
+            t.id && payload.toolCall?.id ? t.id === payload.toolCall.id : t.name === payload.toolCall?.name && t.status === 'running'
+          );
+          if (match) match.status = payload.status || 'ok';
+          renderMessages();
+        }
+      } else if (event === 'shell_output') {
+        appendTerminalLine(payload.chunk.replace(/\n$/, ''), payload.stream === 'stderr' ? 'term-line-err' : '');
+      } else if (event === 'bot_done') {
+        state.activeBotStream = null;
+        state.activePlan = null;
+        state.activeTriage = null;
+        state.debatePhaseBanner = '';
+        state.data.threads[ch.id].messages.push(payload.message);
+        renderMessages();
+      } else if (event === 'done') {
+        state.data = payload.state;
+        state.activePlan = null;
+        state.activeTriage = null;
+        state.debatePhaseBanner = '';
+        state.handoffNotes = [];
+        renderAll();
+      } else if (event === 'error') {
+        state.streamError = payload.message || 'Model request failed.';
+        appendTerminalLine(`Error: ${payload.message}`, 'term-line-err');
+        renderMessages();
+      }
+    });
+  } catch (err) {
+    if (err.name !== 'AbortError') {
+      state.streamError = err.message || 'Stream error.';
+      appendTerminalLine(`Stream error: ${err.message}`, 'term-line-err');
+    }
+  } finally {
+    if (state.liveElapsedTimer) {
+      clearInterval(state.liveElapsedTimer);
+      state.liveElapsedTimer = null;
+    }
+    state.streaming = false;
+    state.activeBotStream = null;
+    state.activePlan = null;
+    state.activeTriage = null;
+    state.debatePhaseBanner = '';
+    state.handoffNotes = [];
+    state.pendingApprovals = [];
+    el('sendBtn').disabled = false;
+    el('sendBtn').textContent = 'Send';
+    el('stopBtn').hidden = true;
+    renderAll();
+  }
+}
+
+async function runTerminalCommand(command) {
+  const trimmed = command.trim();
+  if (!trimmed) return;
+  state.termHistory.unshift(trimmed);
+  state.termHistoryIdx = -1;
+
+  appendTerminalLine(`$ ${trimmed}`, 'term-line-cmd');
+
+  const res = await fetch('/api/terminal/exec', {
+    method: 'POST',
+    headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ command: trimmed }),
+  });
+
+  const ct = res.headers.get('content-type') || '';
+  if (ct.includes('application/json')) {
+    const json = await res.json();
+    if (!res.ok) {
+      appendTerminalLine(json.error || 'Command failed', 'term-line-err');
+    } else if (json.cwd) {
+      state.data.terminalCwd = json.cwd;
+      el('terminalCwdLabel').textContent = json.cwd;
+    }
+    return;
+  }
+
+  await readSseResponse(res, (event, payload) => {
+    if (event === 'data') {
+      appendTerminalLine(payload.chunk.replace(/\n$/, ''), payload.stream === 'stderr' ? 'term-line-err' : '');
+    } else if (event === 'exit') {
+      if (payload.cwd) {
+        state.data.terminalCwd = payload.cwd;
+        el('terminalCwdLabel').textContent = payload.cwd;
+      }
+      appendTerminalLine(`[exit ${payload.exitCode} in ${payload.durationMs}ms]`, 'term-line-meta');
+    }
+  });
+}
+
+function openKeysModal() {
+  const list = el('keysList');
+  const providers = state.data.providers || {};
+  const meta = state.data.providerMeta || {};
+  list.innerHTML = '';
+
+  for (const [id, info] of Object.entries(meta)) {
+    const status = providers[id] || { configured: false, source: 'none', masked: '' };
+    const verifyMsg = state.verifyStatus[id];
+    const placeholder =
+      id === 'ollama'
+        ? 'Paste OLLAMA_API_KEY (cloud) or http://127.0.0.1:11434 (local)…'
+        : id === 'groq'
+          ? 'Paste GROQ_API_KEY (free, no card at console.groq.com)…'
+          : id === 'nvidia'
+            ? 'Paste nvapi-… key (free, no card at build.nvidia.com)…'
+            : id === 'mistral'
+              ? 'Paste MISTRAL_API_KEY (free Experiment tier at console.mistral.ai)…'
+              : id === 'cerebras'
+                ? 'Paste CEREBRAS_API_KEY (cloud.cerebras.ai)…'
+                : id === 'openrouter'
+                  ? 'Paste OPENROUTER_API_KEY (:free models at openrouter.ai)…'
+                  : `Paste ${info.envKey}…`;
+
+    const row = document.createElement('div');
+    row.className = 'key-row';
+    row.innerHTML = `
+      <div class="key-row-head">
+        <span>${escapeHtml(info.name)}</span>
+        <span class="mono" style="font-size:11.5px;color:${status.configured ? 'var(--ok)' : 'var(--text-muted)'}">
+          ${status.configured ? `${escapeHtml(status.masked)} (${escapeHtml(status.source)})` : id === 'ollama' ? 'Click Test for local' : 'Not set'}
+        </span>
+      </div>
+      <div class="key-row-controls">
+        <label for="keyInput-${id}" class="sr-only">${escapeHtml(info.name)} configuration</label>
+        <input id="keyInput-${id}" type="password" class="input-control mono" placeholder="${escapeHtml(placeholder)}" autocomplete="off" spellcheck="false" />
+        <button type="button" class="primary-btn save-key-btn" data-provider="${id}">Save</button>
+        <button type="button" class="subtle-btn test-key-btn" data-provider="${id}">Test</button>
+        <button type="button" class="danger-btn rm-key-btn" data-provider="${id}">Clear</button>
+      </div>
+      ${verifyMsg ? `<div class="mono" style="font-size:11.5px;color:${verifyMsg.ok ? 'var(--ok)' : 'var(--danger)'}">${escapeHtml(verifyMsg.message)}</div>` : ''}
+    `;
+    list.appendChild(row);
+  }
+
+  list.querySelectorAll('.save-key-btn').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const prov = btn.dataset.provider;
+      const val = el(`keyInput-${prov}`).value;
+      const res = await api('/api/keys', { method: 'POST', body: JSON.stringify({ providerId: prov, apiKey: val }) });
+      state.data = res.state;
+      state.verifyStatus[prov] = null;
+      renderSidebar();
+      openKeysModal();
+    });
+  });
+
+  list.querySelectorAll('.test-key-btn').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const prov = btn.dataset.provider;
+      btn.disabled = true;
+      btn.textContent = 'Testing…';
+      try {
+        const res = await api(`/api/providers/${encodeURIComponent(prov)}/verify`, { method: 'POST' });
+        state.data = res.state;
+        state.verifyStatus[prov] = { ok: res.ok, message: res.message };
+        renderAll();
+        openKeysModal();
+      } finally {
+        btn.disabled = false;
+      }
+    });
+  });
+
+  list.querySelectorAll('.rm-key-btn').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const prov = btn.dataset.provider;
+      const res = await api('/api/keys', { method: 'POST', body: JSON.stringify({ providerId: prov, apiKey: '' }) });
+      state.data = res.state;
+      delete state.verifyStatus[prov];
+      renderSidebar();
+      openKeysModal();
+    });
+  });
+
+  if (!el('keysModal').open) el('keysModal').showModal();
+}
+
+function renderPluginsList() {
+  const list = el('pluginsList');
+  if (!list) return;
+  const plugins = state.data?.plugins || [];
+  if (!plugins.length) {
+    list.innerHTML = '<p class="modal-desc">No plugins installed yet. Add a GitHub .git repo or markdown spec above.</p>';
+    return;
+  }
+  list.innerHTML = plugins
+    .map(
+      (p) => `
+      <div class="preset-row">
+        <div class="preset-info">
+          <div class="preset-title">${escapeHtml(p.name)} <span class="mono" style="font-size:11px;color:var(--accent)">@${escapeHtml(p.botHandle || p.botId)}</span> · <span style="font-size:11.5px;color:var(--text-muted)">${escapeHtml(p.domain)}</span></div>
+          <div class="preset-desc">${escapeHtml(p.summary || p.sourceLabel)}</div>
+          <div class="cap-pills">${(p.capabilities || []).slice(0, 6).map((c) => `<span class="cap-pill mono">${escapeHtml(c)}</span>`).join('')}</div>
+        </div>
+        <button type="button" class="danger-btn remove-plugin-btn" data-plugin-id="${escapeHtml(p.id)}">Remove</button>
+      </div>
+    `
+    )
+    .join('');
+
+  list.querySelectorAll('.remove-plugin-btn').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      btn.disabled = true;
+      btn.textContent = 'Removing…';
+      try {
+        const res = await api(`/api/plugins/${encodeURIComponent(btn.dataset.pluginId)}`, { method: 'DELETE' });
+        state.data = res.state;
+        renderAll();
+        renderPluginsList();
+      } catch (err) {
+        el('pluginError').textContent = err.message;
+        el('pluginError').hidden = false;
+      }
+    });
+  });
+}
+
+function openPluginsModal() {
+  el('pluginError').hidden = true;
+  if (el('pluginMediaPill')) el('pluginMediaPill').hidden = !state.pluginMedia;
+  renderPluginsList();
+  if (!el('pluginsModal').open) el('pluginsModal').showModal();
+}
+
+function renderCreateBotBody() {
+  const fields = el('createModalFields');
+  const footer = el('createModalFooter');
+
+  if (state.botTab === 'generate') {
+    footer.hidden = false;
+    el('createSubmitBtn').textContent = 'Generate agent';
+    fields.innerHTML = `
+      <div class="field-group">
+        <label for="genBotBrief">Describe the specialist you need</label>
+        <textarea id="genBotBrief" class="textarea-control" rows="3" required placeholder="Strict Rust performance reviewer that audits allocations and benchmarks…"></textarea>
+      </div>
+      <p class="modal-desc">Automatically configures role, least-privilege workspace tools, routing tier, and verification rules.</p>
+    `;
+  } else if (state.botTab === 'presets') {
+    footer.hidden = true;
+    const presets = state.data.presets || [];
+    fields.innerHTML = `
+      <div class="preset-list">
+        ${presets
+          .map(
+            (p) => `
+          <div class="preset-row">
+            <div class="preset-info">
+              <div class="preset-title">${escapeHtml(p.name)} <span class="mono" style="font-size:11px;color:var(--text-muted)">(${escapeHtml(p.preferredTier)})</span></div>
+              <div class="preset-desc">${escapeHtml(p.description)}</div>
+            </div>
+            <button type="button" class="subtle-btn install-preset-btn" data-preset="${escapeHtml(p.id)}">Add</button>
+          </div>
+        `
+          )
+          .join('')}
+      </div>
+    `;
+    fields.querySelectorAll('.install-preset-btn').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        btn.disabled = true;
+        btn.textContent = 'Adding…';
+        const res = await api('/api/bots/preset', {
+          method: 'POST',
+          body: JSON.stringify({ presetId: btn.dataset.preset }),
+        });
+        state.data = res.state;
+        el('createModal').close();
+        renderAll();
+      });
+    });
+  } else {
+    footer.hidden = false;
+    el('createSubmitBtn').textContent = 'Create agent';
+    fields.innerHTML = `
+      <div class="field-group">
+        <label for="newBotName">Name</label>
+        <input id="newBotName" class="input-control" required placeholder="Reviewer…" autocomplete="off" />
+      </div>
+      <div class="field-group">
+        <label for="newBotRole">Role</label>
+        <input id="newBotRole" class="input-control" placeholder="Security and code review…" autocomplete="off" />
+      </div>
+      <div class="field-group">
+        <span class="field-label">Default tier</span>
+        <div id="newBotTierSeg" class="segmented-row" role="group" aria-label="Default tier"></div>
+      </div>
+      <div class="field-group">
+        <label for="newBotPrompt">System instructions</label>
+        <textarea id="newBotPrompt" class="textarea-control" rows="3" placeholder="Focus areas and verification rules…"></textarea>
+      </div>
+    `;
+    renderSegmentedGroup(
+      el('newBotTierSeg'),
+      [
+        { value: 'fast', label: 'Fast' },
+        { value: 'balanced', label: 'Balanced' },
+        { value: 'frontier', label: 'Frontier' },
+      ],
+      state.newBotTier,
+      (v) => {
+        state.newBotTier = v;
+      }
+    );
+  }
+}
+
+function openCreateModal(mode) {
+  state.createMode = mode;
+  state.newBotTier = 'balanced';
+  const tabs = el('createModeTabs');
+  const fields = el('createModalFields');
+  const footer = el('createModalFooter');
+
+  if (mode === 'bot') {
+    el('createModalTitle').textContent = 'Add agent';
+    tabs.hidden = false;
+    renderSegmentedGroup(
+      tabs,
+      [
+        { value: 'generate', label: 'Auto-generate' },
+        { value: 'presets', label: 'Presets' },
+        { value: 'custom', label: 'Custom' },
+      ],
+      state.botTab,
+      (tab) => {
+        state.botTab = tab;
+        renderCreateBotBody();
+      }
+    );
+    renderCreateBotBody();
+  } else {
+    el('createModalTitle').textContent = 'New multi-agent room';
+    tabs.hidden = true;
+    footer.hidden = false;
+    el('createSubmitBtn').textContent = 'Create room';
+    fields.innerHTML = `
+      <div class="field-group">
+        <label for="newRoomName">Room name</label>
+        <input id="newRoomName" class="input-control" required placeholder="backend-launch…" autocomplete="off" />
+      </div>
+      <div class="field-group">
+        <span class="field-label">Members</span>
+        <div class="checkbox-grid">
+          ${(state.data.bots || [])
+            .map(
+              (b) => `
+            <label class="check-pill">
+              <input type="checkbox" name="roomBot" value="${escapeHtml(b.id)}" checked />
+              <span>${escapeHtml(b.name)}</span>
+            </label>
+          `
+            )
+            .join('')}
+        </div>
+      </div>
+    `;
+  }
+  el('createModal').showModal();
+}
+
+function openWorkspaceModal() {
+  el('workspaceDirInput').value = state.data.workspaceRoot || '';
+  el('workspaceError').hidden = true;
+  const list = el('recentWorkspacesList');
+  list.innerHTML = '';
+  for (const dir of state.data.recentWorkspaces || []) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'starter-row mono';
+    btn.style.fontSize = '12px';
+    btn.innerHTML = `<span class="truncate">${escapeHtml(dir)}</span><span aria-hidden="true">↗</span>`;
+    btn.addEventListener('click', () => {
+      el('workspaceDirInput').value = dir;
+    });
+    list.appendChild(btn);
+  }
+  el('workspaceModal').showModal();
+}
+
+function closeMobileDrawers() {
+  el('app').classList.remove('sidebar-open');
+  el('mobileBackdrop').hidden = true;
+}
+
+function toggleTerminal() {
+  const drawer = el('terminalDrawer');
+  const btn = el('toggleTerminalBtn');
+  drawer.classList.toggle('collapsed');
+  const isOpen = !drawer.classList.contains('collapsed');
+  btn.classList.toggle('active', isOpen);
+  if (isOpen) el('terminalInput')?.focus();
+}
+
+function wireEvents() {
+  el('routeMenuBtn').addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (el('routePopover').hidden) openRoutePopover();
+    else closeRoutePopover(true);
+  });
+
+  el('routePopover').addEventListener('keydown', (e) => {
+    const opts = [...el('routePopover').querySelectorAll('.popover-option')];
+    const idx = opts.indexOf(document.activeElement);
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      opts[(idx + 1) % opts.length]?.focus();
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      opts[(idx - 1 + opts.length) % opts.length]?.focus();
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      closeRoutePopover(true);
+    }
+  });
+
+  document.addEventListener('click', (e) => {
+    if (!el('routePopover').contains(e.target) && e.target !== el('routeMenuBtn')) {
+      closeRoutePopover();
+    }
+  });
+
+  el('composerForm').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const ta = el('promptInput');
+    const text = ta.value.trim();
+    if (!text && !state.chatMedia) return;
+    ta.value = '';
+    ta.style.height = 'auto';
+    sendPrompt(text);
+  });
+
+  el('stopBtn').addEventListener('click', () => {
+    state.abortController?.abort();
+  });
+
+  el('promptInput').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      el('composerForm').requestSubmit();
+    }
+  });
+
+  el('promptInput').addEventListener('input', (e) => {
+    e.target.style.height = 'auto';
+    e.target.style.height = `${Math.min(160, e.target.scrollHeight)}px`;
+  });
+
+  el('messageList').addEventListener('click', async (e) => {
+    const codeBtn = e.target.closest('.copy-code-btn');
+    if (codeBtn) {
+      await copyToClipboard(codeBtn.dataset.code || '');
+      codeBtn.textContent = 'Copied';
+      setTimeout(() => {
+        codeBtn.textContent = 'Copy';
+      }, 1200);
+      return;
+    }
+    const fbBtn = e.target.closest('.feedback-btn');
+    if (fbBtn && fbBtn.dataset.msgId) {
+      const ch = activeChannel();
+      const msg = (state.data?.threads?.[ch?.id]?.messages || []).find((m) => m.id === fbBtn.dataset.msgId);
+      const rawVote = Number(fbBtn.dataset.vote || 0);
+      const nextVote = msg?.userFeedback === rawVote ? 0 : rawVote;
+      const res = await api(`/api/messages/${encodeURIComponent(fbBtn.dataset.msgId)}/feedback`, {
+        method: 'POST',
+        body: JSON.stringify({ vote: nextVote }),
+      });
+      state.data = res.state;
+      renderMessages();
+      renderRouterLogs();
+      return;
+    }
+    const msgBtn = e.target.closest('.copy-msg-btn');
+    if (msgBtn) {
+      const ch = activeChannel();
+      const msg = (state.data?.threads?.[ch?.id]?.messages || []).find((m) => m.id === msgBtn.dataset.msgId);
+      if (msg) {
+        await copyToClipboard(msg.content || '');
+        msgBtn.textContent = 'Copied';
+        setTimeout(() => {
+          msgBtn.textContent = 'Copy';
+        }, 1200);
+      }
+      return;
+    }
+    const implBtn = e.target.closest('.implement-consensus-btn');
+    if (implBtn && !state.streaming) {
+      const lead = implBtn.dataset.lead || 'coder';
+      state.roomMode = 'direct';
+      renderTopbar();
+      sendPrompt(
+        `@${lead} Implement the consensus plan above step by step in this workspace. Use update_plan, make clean edits, and verify with tests.`
+      );
+      return;
+    }
+    const openBotBtn = e.target.closest('.open-imported-bot-btn');
+    if (openBotBtn && openBotBtn.dataset.botId) {
+      switchChannel(`thread-${openBotBtn.dataset.botId}`);
+    }
+  });
+
+  el('terminalForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const inp = el('terminalInput');
+    const cmd = inp.value;
+    inp.value = '';
+    await runTerminalCommand(cmd);
+  });
+
+  el('terminalInput').addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowUp' && state.termHistory.length) {
+      e.preventDefault();
+      state.termHistoryIdx = Math.min(state.termHistory.length - 1, state.termHistoryIdx + 1);
+      e.target.value = state.termHistory[state.termHistoryIdx];
+    } else if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      state.termHistoryIdx = Math.max(-1, state.termHistoryIdx - 1);
+      e.target.value = state.termHistoryIdx >= 0 ? state.termHistory[state.termHistoryIdx] : '';
+    }
+  });
+
+  document.querySelectorAll('[data-quick-cmd]').forEach((btn) => {
+    btn.addEventListener('click', () => runTerminalCommand(btn.dataset.quickCmd));
+  });
+
+  el('clearTerminalBtn').addEventListener('click', () => {
+    el('terminalOutput').innerHTML = '';
+  });
+
+  el('tabTerminalBtn').addEventListener('click', () => {
+    el('tabTerminalBtn').classList.add('active');
+    el('tabRouterBtn').classList.remove('active');
+    el('terminalTabPanel').hidden = false;
+    el('routerTabPanel').hidden = true;
+  });
+
+  el('tabRouterBtn').addEventListener('click', () => {
+    el('tabRouterBtn').classList.add('active');
+    el('tabTerminalBtn').classList.remove('active');
+    el('terminalTabPanel').hidden = true;
+    el('routerTabPanel').hidden = false;
+  });
+
+  el('toggleTerminalBtn').addEventListener('click', toggleTerminal);
+
+  el('toggleInspectorBtn').addEventListener('click', () => {
+    setInspectorOpen(!state.inspectorOpen);
+  });
+  el('closeInspectorBtn').addEventListener('click', () => setInspectorOpen(false));
+
+  el('saveBotBtn').addEventListener('click', async () => {
+    const ch = activeChannel();
+    if (!ch) return;
+    const saveBtn = el('saveBotBtn');
+    saveBtn.disabled = true;
+    saveBtn.textContent = 'Saving…';
+
+    try {
+      if (ch.kind === 'room' || ch.kind === 'chat') {
+        const selected = [...el('inspectorBody').querySelectorAll('input[name="inspRoomBot"]:checked')].map((i) => i.value);
+        const res = await api(`/api/rooms/${encodeURIComponent(ch.id)}`, {
+          method: 'PATCH',
+          body: JSON.stringify({
+            name: el('inspRoomName').value.trim() || ch.name,
+            botIds: selected,
+          }),
+        });
+        state.data = res.state;
+        renderAll();
+        saveBtn.textContent = 'Saved';
+        setTimeout(() => {
+          saveBtn.textContent = ch.kind === 'chat' ? 'Save conversation' : 'Save room';
+        }, 1100);
+      } else {
+        const bot = activeBot();
+        if (!bot) return;
+        const selectedTools = [...el('inspectorBody').querySelectorAll('input[name="inspTool"]:checked')].map((i) => i.value);
+        const rawCaps = (el('inspCapabilities')?.value || '')
+          .split(',')
+          .map((s) => s.trim().toLowerCase())
+          .filter(Boolean);
+        const res = await api('/api/bots', {
+          method: 'POST',
+          body: JSON.stringify({
+            id: bot.id,
+            handle: bot.handle,
+            name: el('inspName').value.trim() || bot.name,
+            role: el('inspRole').value.trim() || bot.role,
+            capabilities: rawCaps,
+            pluginId: bot.pluginId,
+            domainOnly: bot.domainOnly,
+            routingMode: state.inspectorDraft.routingMode,
+            preferredTier: state.inspectorDraft.preferredTier,
+            pinnedModel: el('inspPinned').value.trim(),
+            systemPrompt: el('inspPrompt').value,
+            tools: selectedTools,
+          }),
+        });
+        state.data = res.state;
+        renderAll();
+        saveBtn.textContent = 'Saved';
+        setTimeout(() => {
+          saveBtn.textContent = 'Save changes';
+        }, 1100);
+      }
+    } finally {
+      saveBtn.disabled = false;
+    }
+  });
+
+  el('openSidebarBtn').addEventListener('click', () => {
+    el('app').classList.add('sidebar-open');
+    el('mobileBackdrop').hidden = false;
+  });
+  el('closeSidebarBtn').addEventListener('click', closeMobileDrawers);
+  el('mobileBackdrop').addEventListener('click', closeMobileDrawers);
+
+  el('compactBtn').addEventListener('click', async () => {
+    const ch = activeChannel();
+    if (!ch) return;
+    const res = await api(`/api/channels/${encodeURIComponent(ch.id)}/compact`, { method: 'POST' });
+    state.data = res.state;
+    renderAll();
+  });
+
+  el('clearThreadBtn').addEventListener('click', async () => {
+    const btn = el('clearThreadBtn');
+    if (btn.dataset.armed !== '1') {
+      btn.dataset.armed = '1';
+      btn.textContent = 'Confirm clear?';
+      setTimeout(() => {
+        if (btn.dataset.armed === '1') {
+          btn.dataset.armed = '';
+          btn.textContent = 'Clear chat';
+        }
+      }, 3000);
+      return;
+    }
+    btn.dataset.armed = '';
+    btn.textContent = 'Clear chat';
+    const ch = activeChannel();
+    if (!ch) return;
+    const res = await api(`/api/channels/${encodeURIComponent(ch.id)}/clear`, { method: 'POST' });
+    state.data = res.state;
+    state.streamError = '';
+    renderAll();
+  });
+
+  el('openKeysBtn').addEventListener('click', openKeysModal);
+  el('closeKeysModalBtn').addEventListener('click', () => el('keysModal').close());
+
+  async function readPickedFile(file) {
+    const isMedia =
+      file.type.startsWith('image/') ||
+      file.type.startsWith('video/') ||
+      /\.(png|jpe?g|webp|gif|mp4|webm|mov|m4v)$/i.test(file.name);
+    if (!isMedia) {
+      return { kind: 'text', text: await file.text() };
+    }
+    if (file.size > 20 * 1024 * 1024) {
+      throw new Error(`Selected file is ${Math.round(file.size / 1024 / 1024)}MB. Max inline screenshot/video size is 20MB.`);
+    }
+    const extMimeMap = {
+      '.mp4': 'video/mp4',
+      '.m4v': 'video/mp4',
+      '.mov': 'video/quicktime',
+      '.webm': 'video/webm',
+      '.png': 'image/png',
+      '.jpg': 'image/jpeg',
+      '.jpeg': 'image/jpeg',
+      '.webp': 'image/webp',
+      '.gif': 'image/gif',
+    };
+    const ext = file.name.slice(file.name.lastIndexOf('.')).toLowerCase();
+    const mimeType = file.type || extMimeMap[ext] || 'application/octet-stream';
+    const dataUrl = await new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ''));
+      reader.onerror = () => reject(new Error('Failed to read selected file.'));
+      reader.readAsDataURL(file);
+    });
+    const base64 = dataUrl.includes(',') ? dataUrl.split(',')[1] : dataUrl;
+    return {
+      kind: 'media',
+      media: { name: file.name, mimeType, data: base64 },
+      label: `Attached: ${file.name} (${(file.size / (1024 * 1024)).toFixed(1)} MB)`,
+    };
+  }
+
+  el('toggleAgentsBtn')?.addEventListener('click', () => {
+    state.agentsCollapsed = !state.agentsCollapsed;
+    try {
+      localStorage.setItem('kestrel.agentsCollapsed', state.agentsCollapsed ? '1' : '0');
+    } catch {
+      // ignore storage errors
+    }
+    renderSidebar();
+  });
+
+  el('clearChatMediaBtn')?.addEventListener('click', () => {
+    state.chatMedia = null;
+    if (el('chatMediaInput')) el('chatMediaInput').value = '';
+    if (el('chatMediaPill')) el('chatMediaPill').hidden = true;
+  });
+
+  el('chatMediaInput')?.addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const picked = await readPickedFile(file);
+      if (picked.kind === 'text') {
+        const ta = el('promptInput');
+        ta.value = ta.value ? `${ta.value}\n\n${picked.text}` : picked.text;
+        ta.focus();
+      } else {
+        state.chatMedia = picked.media;
+        el('chatMediaLabel').textContent = picked.label;
+        el('chatMediaPill').hidden = false;
+      }
+    } catch (err) {
+      state.streamError = err.message;
+      renderMessages();
+      e.target.value = '';
+    }
+  });
+
+  el('openImporterChatBtn')?.addEventListener('click', () => {
+    el('pluginsModal').close();
+    switchChannel('channel-plugin-importer');
+  });
+
+  el('openPluginsBtn')?.addEventListener('click', openPluginsModal);
+  el('closePluginsModalBtn')?.addEventListener('click', () => el('pluginsModal').close());
+  el('cancelPluginsModalBtn')?.addEventListener('click', () => el('pluginsModal').close());
+  el('clearPluginMediaBtn')?.addEventListener('click', () => {
+    state.pluginMedia = null;
+    if (el('pluginFileInput')) el('pluginFileInput').value = '';
+    if (el('pluginMediaPill')) el('pluginMediaPill').hidden = true;
+  });
+  el('pluginFileInput')?.addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const errEl = el('pluginError');
+    errEl.hidden = true;
+    try {
+      const picked = await readPickedFile(file);
+      if (picked.kind === 'text') {
+        state.pluginMedia = null;
+        if (el('pluginMediaPill')) el('pluginMediaPill').hidden = true;
+        el('pluginSourceInput').value = picked.text;
+      } else {
+        state.pluginMedia = picked.media;
+        el('pluginMediaLabel').textContent = picked.label;
+        el('pluginMediaPill').hidden = false;
+      }
+    } catch (err) {
+      errEl.textContent = err.message;
+      errEl.hidden = false;
+      e.target.value = '';
+    }
+  });
+  el('pluginsModalForm')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const btn = el('installPluginBtn');
+    const errEl = el('pluginError');
+    const sourceText = el('pluginSourceInput').value.trim();
+    if (!sourceText && !state.pluginMedia) {
+      errEl.textContent = 'Enter a GitHub .git link, caption/spec, or attach a screenshot / .mp4 reel.';
+      errEl.hidden = false;
+      return;
+    }
+    errEl.hidden = true;
+    btn.disabled = true;
+    btn.textContent = state.pluginMedia ? 'Analyzing reel/media…' : 'Analyzing & Installing…';
+    try {
+      const res = await api('/api/plugins', {
+        method: 'POST',
+        body: JSON.stringify({
+          source: sourceText,
+          media: state.pluginMedia,
+          joinRooms: el('pluginJoinRoomsCheck').checked,
+        }),
+      });
+      state.data = res.state;
+      state.pluginMedia = null;
+      el('pluginSourceInput').value = '';
+      if (el('pluginFileInput')) el('pluginFileInput').value = '';
+      if (el('pluginMediaPill')) el('pluginMediaPill').hidden = true;
+      if (res.errors?.length) {
+        errEl.textContent = `Installed ${res.results?.length || 0} plugin(s); skipped ${res.errors.length}: ${res.errors.map((x) => `${x.source} (${x.error})`).join('; ')}`;
+        errEl.hidden = false;
+      }
+      renderAll();
+      renderPluginsList();
+    } catch (err) {
+      errEl.textContent = err.message;
+      errEl.hidden = false;
+    } finally {
+      btn.disabled = false;
+      btn.textContent = 'Install plugin';
+    }
+  });
+
+  el('switchWorkspaceBtn').addEventListener('click', openWorkspaceModal);
+  el('closeWorkspaceModalBtn').addEventListener('click', () => el('workspaceModal').close());
+  el('cancelWorkspaceModalBtn').addEventListener('click', () => el('workspaceModal').close());
+  el('workspaceModalForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      const res = await api('/api/workspace', {
+        method: 'POST',
+        body: JSON.stringify({ workspaceRoot: el('workspaceDirInput').value.trim() }),
+      });
+      state.data = res;
+      el('workspaceModal').close();
+      renderAll();
+    } catch (err) {
+      el('workspaceError').textContent = err.message;
+      el('workspaceError').hidden = false;
+    }
+  });
+
+  el('newProjectBtn')?.addEventListener('click', openProjectModal);
+  el('newChatBtn')?.addEventListener('click', () => createConversation(null));
+  el('folderBrowserUpBtn')?.addEventListener('click', () => {
+    const parent = el('folderBrowserUpBtn')?.dataset.parent;
+    if (parent) {
+      el('projectPathInput').value = parent;
+      loadFolderBrowser(parent);
+    }
+  });
+  el('browseProjectFolderBtn')?.addEventListener('click', async () => {
+    const btn = el('browseProjectFolderBtn');
+    const errEl = el('projectError');
+    errEl.hidden = true;
+    btn.disabled = true;
+    btn.textContent = 'Picking…';
+    try {
+      const res = await api('/api/fs/pick-folder', {
+        method: 'POST',
+        body: JSON.stringify({ startDir: el('projectPathInput').value.trim() || state.data.workspaceRoot }),
+      });
+      if (res.ok && res.path) {
+        el('projectPathInput').value = res.path;
+        if (!el('projectNameInput').value.trim()) {
+          el('projectNameInput').value = res.path.split('/').filter(Boolean).pop() || '';
+        }
+        loadFolderBrowser(res.path);
+      }
+    } catch (err) {
+      errEl.textContent = err.message;
+      errEl.hidden = false;
+    } finally {
+      btn.disabled = false;
+      btn.textContent = 'Browse…';
+    }
+  });
+  el('browseWorkspaceBtn')?.addEventListener('click', async () => {
+    const btn = el('browseWorkspaceBtn');
+    const errEl = el('workspaceError');
+    errEl.hidden = true;
+    btn.disabled = true;
+    btn.textContent = 'Picking…';
+    try {
+      const res = await api('/api/fs/pick-folder', {
+        method: 'POST',
+        body: JSON.stringify({ startDir: el('workspaceDirInput').value.trim() || state.data.workspaceRoot }),
+      });
+      if (res.ok && res.path) {
+        el('workspaceDirInput').value = res.path;
+      }
+    } catch (err) {
+      errEl.textContent = err.message;
+      errEl.hidden = false;
+    } finally {
+      btn.disabled = false;
+      btn.textContent = 'Browse…';
+    }
+  });
+  el('closeProjectModalBtn')?.addEventListener('click', () => el('projectModal').close());
+  el('cancelProjectModalBtn')?.addEventListener('click', () => el('projectModal').close());
+  el('projectModalForm')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      const res = await api('/api/projects', {
+        method: 'POST',
+        body: JSON.stringify({
+          name: el('projectNameInput').value.trim(),
+          path: el('projectPathInput').value.trim(),
+          createIfMissing: el('projectCreateMissingCheck').checked,
+          openInitialChat: true,
+        }),
+      });
+      state.data = res.state;
+      el('projectModal').close();
+      renderAll();
+      el('promptInput')?.focus();
+    } catch (err) {
+      el('projectError').textContent = err.message;
+      el('projectError').hidden = false;
+    }
+  });
+
+  el('newBotBtn').addEventListener('click', () => openCreateModal('bot'));
+  el('newRoomBtn').addEventListener('click', () => openCreateModal('room'));
+  el('closeCreateModalBtn').addEventListener('click', () => el('createModal').close());
+  el('cancelCreateModalBtn').addEventListener('click', () => el('createModal').close());
+
+  el('createModalForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (state.createMode === 'bot') {
+      if (state.botTab === 'generate') {
+        const submitBtn = el('createSubmitBtn');
+        submitBtn.disabled = true;
+        submitBtn.textContent = 'Generating…';
+        try {
+          const res = await api('/api/bots/generate', {
+            method: 'POST',
+            body: JSON.stringify({ brief: el('genBotBrief').value.trim() }),
+          });
+          state.data = res.state;
+        } finally {
+          submitBtn.disabled = false;
+          submitBtn.textContent = 'Generate agent';
+        }
+      } else {
+        const res = await api('/api/bots', {
+          method: 'POST',
+          body: JSON.stringify({
+            name: el('newBotName').value.trim(),
+            role: el('newBotRole').value.trim(),
+            preferredTier: state.newBotTier,
+            systemPrompt: el('newBotPrompt').value.trim(),
+          }),
+        });
+        state.data = res.state;
+        state.data.activeChannelId = `thread-${res.bot.id}`;
+      }
+    } else {
+      const selected = [...el('createModalFields').querySelectorAll('input[name="roomBot"]:checked')].map((i) => i.value);
+      const res = await api('/api/rooms', {
+        method: 'POST',
+        body: JSON.stringify({
+          name: el('newRoomName').value.trim(),
+          botIds: selected,
+        }),
+      });
+      state.data = res.state;
+    }
+    el('createModal').close();
+    renderAll();
+  });
+
+  const resizer = el('terminalResizer');
+  resizer.addEventListener('pointerdown', (startEvt) => {
+    const drawer = el('terminalDrawer');
+    const startY = startEvt.clientY;
+    const startH = drawer.getBoundingClientRect().height;
+    const onMove = (moveEvt) => {
+      const nextH = Math.max(130, Math.min(window.innerHeight * 0.65, startH + (startY - moveEvt.clientY)));
+      drawer.style.height = `${nextH}px`;
+    };
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  });
+
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      closeRoutePopover();
+      if (state.inspectorOpen) setInspectorOpen(false);
+    }
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'j' && !document.body.classList.contains('desktop-mode')) {
+      e.preventDefault();
+      toggleTerminal();
+    }
+  });
+}
+
+async function init() {
+  const isDesktop = new URLSearchParams(window.location.search).get('desktop') === '1';
+  if (isDesktop) {
+    document.body.classList.add('desktop-mode');
+  } else if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('/sw.js').catch(() => {});
+  }
+  wireEvents();
+  state.data = await api('/api/state');
+  renderAll();
+  appendTerminalLine(`Kestrel shell ready in ${state.data.terminalCwd}`, 'term-line-meta');
+}
+
+init().catch((err) => {
+  appendTerminalLine(`Init error: ${err.message}`, 'term-line-err');
+});

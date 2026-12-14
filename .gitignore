@@ -1,0 +1,12 @@
+node_modules/
+.kestrel/
+.mausbot/
+.env
+.env.*
+*.log
+tmp/
+coverage/
+.DS_Store
+Thumbs.db
+desktop.ini
+*.tgz

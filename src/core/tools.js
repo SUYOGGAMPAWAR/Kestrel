@@ -1,0 +1,621 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
+import { buildRagIndex, queryRagIndex } from './rag.js';
+
+const IGNORE_DIRS = new Set(['.git', 'node_modules', 'target', 'dist', 'build', '.venv', '__pycache__']);
+
+export const TOOL_DEFINITIONS = [
+  {
+    name: 'list_files',
+    description: 'List immediate files and directories inside a workspace-relative path.',
+    requiresApproval: false,
+    parameters: {
+      type: 'object',
+      properties: {
+        dir: { type: 'string', description: 'Relative directory path (defaults to ".")' },
+      },
+    },
+  },
+  {
+    name: 'find_files',
+    description: 'Recursively find workspace files matching an optional substring or glob-like pattern.',
+    requiresApproval: false,
+    parameters: {
+      type: 'object',
+      properties: {
+        dir: { type: 'string', description: 'Relative starting directory (defaults to ".")' },
+        pattern: { type: 'string', description: 'Optional filename/path substring or *.ext filter' },
+      },
+    },
+  },
+  {
+    name: 'grep_search',
+    description: 'Search text or regex across workspace files, returning path:line matches.',
+    requiresApproval: false,
+    parameters: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: 'Search text or regex pattern' },
+        dir: { type: 'string', description: 'Relative directory to search (defaults to ".")' },
+        isRegex: { type: 'boolean', description: 'Treat query as regular expression (default false)' },
+        caseSensitive: { type: 'boolean', description: 'Case-sensitive search (default false)' },
+      },
+      required: ['query'],
+    },
+  },
+  {
+    name: 'read_file',
+    description: 'Read a text file from the workspace with optional 1-based line range.',
+    requiresApproval: false,
+    parameters: {
+      type: 'object',
+      properties: {
+        path: { type: 'string', description: 'Workspace-relative file path' },
+        startLine: { type: 'integer', description: '1-based start line (optional)' },
+        endLine: { type: 'integer', description: '1-based end line (optional)' },
+      },
+      required: ['path'],
+    },
+  },
+  {
+    name: 'edit_file',
+    description: 'Surgically replace an exact target text block inside an existing workspace file. Prefer over write_file for edits. Requires approval.',
+    requiresApproval: true,
+    parameters: {
+      type: 'object',
+      properties: {
+        path: { type: 'string', description: 'Workspace-relative file path' },
+        target: { type: 'string', description: 'Exact existing substring to replace' },
+        replacement: { type: 'string', description: 'New content to substitute in place of target' },
+        replaceAll: { type: 'boolean', description: 'Replace all occurrences if true (default false)' },
+      },
+      required: ['path', 'target', 'replacement'],
+    },
+  },
+  {
+    name: 'write_file',
+    description: 'Create a new file or completely overwrite an existing file in the workspace. Requires approval.',
+    requiresApproval: true,
+    parameters: {
+      type: 'object',
+      properties: {
+        path: { type: 'string', description: 'Workspace-relative file path' },
+        content: { type: 'string', description: 'Full file content to write' },
+      },
+      required: ['path', 'content'],
+    },
+  },
+  {
+    name: 'run_shell',
+    description: 'Execute a shell command inside the workspace root (tests, builds, git, scripts). Requires approval.',
+    requiresApproval: true,
+    parameters: {
+      type: 'object',
+      properties: {
+        command: { type: 'string', description: 'Shell command to execute' },
+      },
+      required: ['command'],
+    },
+  },
+  {
+    name: 'rag_search',
+    description: 'Search indexed knowledge across approved data directories and workspace docs, returning ranked passages with exact path:line citations.',
+    requiresApproval: false,
+    parameters: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: 'Natural language question or keywords to retrieve grounded excerpts for' },
+        topK: { type: 'integer', description: 'Number of passages to return (1-10, default 5)' },
+        pathPrefix: { type: 'string', description: 'Optional relative path prefix filter' },
+      },
+      required: ['query'],
+    },
+  },
+  {
+    name: 'fetch_url',
+    description: 'Fetch a public HTTPS/HTTP documentation page and return readable text (blocks private/local hosts).',
+    requiresApproval: false,
+    parameters: {
+      type: 'object',
+      properties: {
+        url: { type: 'string', description: 'Public http(s) URL to read' },
+      },
+      required: ['url'],
+    },
+  },
+];
+
+export function resolveSafePath(workspaceRoot, targetPath = '.') {
+  const root = path.resolve(workspaceRoot || process.cwd());
+  const resolved = path.resolve(root, targetPath || '.');
+  const rel = path.relative(root, resolved);
+  if (rel.startsWith('..') || path.isAbsolute(rel)) {
+    throw new Error(`Path escapes workspace root: ${targetPath}`);
+  }
+  return { root, resolved, rel: rel || '.' };
+}
+
+export function getToolsForBot(bot) {
+  const allowed = new Set(bot?.tools || []);
+  return TOOL_DEFINITIONS.filter((t) => allowed.has(t.name));
+}
+
+function walkWorkspaceFiles(rootDir, currentDir, out = [], limit = 400) {
+  if (out.length >= limit || !fs.existsSync(currentDir)) return out;
+  const entries = fs.readdirSync(currentDir, { withFileTypes: true });
+  for (const entry of entries) {
+    if (out.length >= limit) break;
+    if (IGNORE_DIRS.has(entry.name)) continue;
+    const full = path.join(currentDir, entry.name);
+    if (entry.isDirectory()) {
+      walkWorkspaceFiles(rootDir, full, out, limit);
+    } else if (entry.isFile()) {
+      out.push(path.relative(rootDir, full));
+    }
+  }
+  return out;
+}
+
+export function getWorkspaceSnapshot(workspaceRoot) {
+  try {
+    const root = path.resolve(workspaceRoot || process.cwd());
+    if (!fs.existsSync(root)) return '';
+    const top = fs
+      .readdirSync(root, { withFileTypes: true })
+      .filter((e) => !IGNORE_DIRS.has(e.name))
+      .slice(0, 35)
+      .map((e) => (e.isDirectory() ? `${e.name}/` : e.name));
+    const manifests = ['package.json', 'Cargo.toml', 'pyproject.toml', 'go.mod', 'Makefile', 'project.godot'].filter((f) =>
+      fs.existsSync(path.join(root, f))
+    );
+    const files = walkWorkspaceFiles(root, root, [], 35);
+    let docHint = '';
+    const sampleDoc = files.find((f) => /(?:readme|design|spec|concept).*\.md$/i.test(f)) || files.find((f) => /\.md$/i.test(f));
+    if (sampleDoc) {
+      try {
+        const lines = fs
+          .readFileSync(path.join(root, sampleDoc), 'utf8')
+          .split('\n')
+          .map((l) => l.trim())
+          .filter(Boolean)
+          .slice(0, 4)
+          .join(' | ')
+          .slice(0, 240);
+        if (lines) docHint = `\nKey doc (${sampleDoc}): ${lines}`;
+      } catch {
+        // ignore doc preview error
+      }
+    }
+    return [
+      `Workspace root: ${root}`,
+      `Top entries: ${top.join(', ') || '(empty)'}`,
+      files.length ? `Files (${files.length}${files.length >= 35 ? '+' : ''}): ${files.join(', ')}` : '',
+      manifests.length ? `Manifests: ${manifests.join(', ')}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n') + docHint;
+  } catch {
+    return '';
+  }
+}
+
+export function buildApprovalDiff(toolCall, workspaceRoot) {
+  if (!toolCall) return '';
+  if (toolCall.name === 'edit_file') {
+    const oldLines = String(toolCall.args?.target || '')
+      .split('\n')
+      .slice(0, 20)
+      .map((l) => `- ${l}`);
+    const newLines = String(toolCall.args?.replacement || '')
+      .split('\n')
+      .slice(0, 20)
+      .map((l) => `+ ${l}`);
+    return `--- ${toolCall.args?.path || ''}\n+++ ${toolCall.args?.path || ''}\n${[...oldLines, ...newLines].join('\n')}`;
+  }
+  if (toolCall.name === 'write_file') {
+    let existed = false;
+    try {
+      const { resolved } = resolveSafePath(workspaceRoot, toolCall.args?.path);
+      existed = fs.existsSync(resolved);
+    } catch {
+      existed = false;
+    }
+    const preview = String(toolCall.args?.content || '')
+      .split('\n')
+      .slice(0, 24)
+      .map((l) => `+ ${l}`)
+      .join('\n');
+    return `${existed ? 'OVERWRITE' : 'CREATE'} ${toolCall.args?.path || ''}\n${preview}`;
+  }
+  return '';
+}
+
+export function isPrivateOrLocalHost(hostname) {
+  const host = String(hostname || '').toLowerCase();
+  if (!host || host === 'localhost' || host.endsWith('.local')) return true;
+  if (/^(127\.|10\.|192\.168\.|169\.254\.|0\.)/.test(host)) return true;
+  if (/^172\.(1[6-9]|2\d|3[01])\./.test(host)) return true;
+  if (host === '::1' || host.startsWith('fc') || host.startsWith('fd') || host.startsWith('fe80:')) return true;
+  return false;
+}
+
+function extractHtmlMetaAndLinks(html) {
+  const decode = (s) =>
+    String(s || '')
+      .replace(/&amp;/g, '&')
+      .replace(/&quot;/g, '"')
+      .replace(/&#39;/g, "'")
+      .replace(/&lt;/g, '<')
+      .replace(/&gt;/g, '>')
+      .trim();
+
+  const headerLines = [];
+  const meta = {};
+  const titleMatch = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+  if (titleMatch?.[1]) {
+    meta.title = decode(titleMatch[1]);
+    headerLines.push(`Title: ${meta.title}`);
+  }
+
+  for (const attr of ['og:title', 'og:description', 'twitter:description', 'description', 'og:video', 'og:video:secure_url', 'og:image', 'twitter:image']) {
+    const re = new RegExp(
+      `<meta[^>]+(?:property|name)=["']${attr}["'][^>]+content=["']([\\s\\S]*?)["']|<meta[^>]+content=["']([\\s\\S]*?)["'][^>]+(?:property|name)=["']${attr}["']`,
+      'i'
+    );
+    const m = html.match(re);
+    const val = decode(m?.[1] || m?.[2] || '');
+    if (val) {
+      meta[attr] = val;
+      if (!attr.includes('video') && !attr.includes('image')) {
+        headerLines.push(`${attr}: ${val}`);
+      }
+    }
+  }
+
+  const ghUrls = [
+    ...new Set(
+      [...html.matchAll(/https?:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+(?:\/tree\/[^\s"'<>)]+)?/gi)].map((m) =>
+        m[0].replace(/[),.;]+$/, '')
+      )
+    ),
+  ].slice(0, 8);
+  if (ghUrls.length) headerLines.push(`GitHub links: ${ghUrls.join(', ')}`);
+
+  return {
+    prefix: headerLines.length ? `${headerLines.join('\n')}\n\n` : '',
+    meta,
+    mediaUrls: {
+      videoUrl: meta['og:video:secure_url'] || meta['og:video'] || '',
+      imageUrl: meta['og:image'] || meta['twitter:image'] || '',
+    },
+  };
+}
+
+export function validatePublicUrl(url) {
+  let parsedUrl;
+  try {
+    parsedUrl = new URL(String(url || ''));
+  } catch {
+    return { ok: false, error: 'Invalid URL' };
+  }
+  if (parsedUrl.protocol !== 'https:' && parsedUrl.protocol !== 'http:') {
+    return { ok: false, error: 'Only http and https URLs are supported' };
+  }
+  if (isPrivateOrLocalHost(parsedUrl.hostname)) {
+    return { ok: false, error: 'Access to local or private network addresses is blocked' };
+  }
+  return { ok: true, parsedUrl };
+}
+
+export async function fetchPublicUrl(url, { raw = false } = {}) {
+  const check = validatePublicUrl(url);
+  if (!check.ok) return check;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8000);
+  try {
+    const res = await fetch(check.parsedUrl.toString(), { signal: controller.signal });
+    if (!res.ok) return { ok: false, error: `HTTP ${res.status}` };
+    const text = await res.text();
+    const isHtml = !raw && /<(?:html|head|meta|title)\b/i.test(text);
+    const extracted = isHtml ? extractHtmlMetaAndLinks(text) : { prefix: '', meta: {}, mediaUrls: {} };
+    const cleaned = text
+      .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+      .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+      .replace(/<[^>]+>/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    const content = raw ? text.slice(0, 24000) : `${extracted.prefix}${cleaned}`.slice(0, 16000);
+    return {
+      ok: true,
+      url: res.url || check.parsedUrl.toString(),
+      content,
+      meta: extracted.meta,
+      mediaUrls: extracted.mediaUrls,
+    };
+  } catch (err) {
+    return { ok: false, error: err.message };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function fetchPublicMedia(url, { maxBytes = 20 * 1024 * 1024 } = {}) {
+  const check = validatePublicUrl(url);
+  if (!check.ok) return check;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 15000);
+  try {
+    const res = await fetch(check.parsedUrl.toString(), { signal: controller.signal });
+    if (!res.ok) return { ok: false, error: `HTTP ${res.status}` };
+    const contentLen = Number(res.headers.get('content-length') || 0);
+    if (contentLen > maxBytes) {
+      return { ok: false, error: 'Media exceeds 20MB limit' };
+    }
+    const mimeType = String(res.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+    if (!/^(image|video)\//i.test(mimeType)) {
+      return { ok: false, error: `Unsupported media content-type: ${mimeType || 'unknown'}` };
+    }
+    const buf = Buffer.from(await res.arrayBuffer());
+    if (buf.length > maxBytes) {
+      return { ok: false, error: 'Media exceeds 20MB limit' };
+    }
+    return {
+      ok: true,
+      mimeType,
+      name: path.basename(check.parsedUrl.pathname) || 'reel-media',
+      data: buf.toString('base64'),
+    };
+  } catch (err) {
+    return { ok: false, error: err.message };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export function executeShellCommand(command, { cwd, timeoutMs = 60000, onData } = {}) {
+  return new Promise((resolve) => {
+    const start = Date.now();
+    const isWin = process.platform === 'win32';
+    const unixShell = !isWin && fs.existsSync('/bin/bash') ? '/bin/bash' : '/bin/sh';
+    const child = isWin
+      ? spawn(process.env.COMSPEC || 'cmd.exe', ['/d', '/s', '/c', command], {
+          cwd: cwd || process.cwd(),
+          env: process.env,
+          windowsHide: true,
+        })
+      : spawn(unixShell, [unixShell.endsWith('bash') ? '-lc' : '-c', command], {
+          cwd: cwd || process.cwd(),
+          env: process.env,
+        });
+
+    let stdout = '';
+    let stderr = '';
+    let timedOut = false;
+
+    const timer = setTimeout(() => {
+      timedOut = true;
+      child.kill('SIGTERM');
+    }, timeoutMs);
+
+    child.stdout.on('data', (chunk) => {
+      const text = chunk.toString();
+      stdout += text;
+      if (stdout.length > 64000) stdout = `${stdout.slice(0, 64000)}\n...[truncated]`;
+      onData?.('stdout', text);
+    });
+
+    child.stderr.on('data', (chunk) => {
+      const text = chunk.toString();
+      stderr += text;
+      if (stderr.length > 32000) stderr = `${stderr.slice(0, 32000)}\n...[truncated]`;
+      onData?.('stderr', text);
+    });
+
+    child.on('error', (err) => {
+      clearTimeout(timer);
+      resolve({
+        exitCode: 1,
+        stdout,
+        stderr: `${stderr}\n${err.message}`.trim(),
+        durationMs: Date.now() - start,
+        timedOut,
+      });
+    });
+
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      resolve({
+        exitCode: code ?? (timedOut ? 124 : 1),
+        stdout,
+        stderr,
+        durationMs: Date.now() - start,
+        timedOut,
+      });
+    });
+  });
+}
+
+export async function runToolCall(name, args = {}, { workspaceRoot, onShellData, approvedDataDirs, store } = {}) {
+  switch (name) {
+    case 'list_files': {
+      const { resolved, rel } = resolveSafePath(workspaceRoot, args.dir || '.');
+      if (!fs.existsSync(resolved)) {
+        return { ok: false, error: `Directory not found: ${rel}` };
+      }
+      const entries = fs
+        .readdirSync(resolved, { withFileTypes: true })
+        .filter((e) => !IGNORE_DIRS.has(e.name))
+        .slice(0, 200)
+        .map((e) => (e.isDirectory() ? `${e.name}/` : e.name));
+      return { ok: true, dir: rel, entries };
+    }
+
+    case 'find_files': {
+      const { root, resolved, rel } = resolveSafePath(workspaceRoot, args.dir || '.');
+      if (!fs.existsSync(resolved)) {
+        return { ok: false, error: `Directory not found: ${rel}` };
+      }
+      let files = walkWorkspaceFiles(root, resolved, [], 400);
+      const pattern = String(args.pattern || '').trim();
+      if (pattern) {
+        if (pattern.includes('*')) {
+          const re = new RegExp(
+            `^${pattern.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*')}$`,
+            'i'
+          );
+          files = files.filter((f) => re.test(f) || re.test(path.basename(f)));
+        } else {
+          const lower = pattern.toLowerCase();
+          files = files.filter((f) => f.toLowerCase().includes(lower));
+        }
+      }
+      return { ok: true, dir: rel, count: files.length, files: files.slice(0, 200) };
+    }
+
+    case 'grep_search': {
+      const query = String(args.query || '');
+      if (!query) return { ok: false, error: 'query is required' };
+      const { root, resolved, rel } = resolveSafePath(workspaceRoot, args.dir || '.');
+      if (!fs.existsSync(resolved)) {
+        return { ok: false, error: `Directory not found: ${rel}` };
+      }
+      let matcher;
+      if (args.isRegex) {
+        matcher = new RegExp(query, args.caseSensitive ? '' : 'i');
+      }
+      const needle = args.caseSensitive ? query : query.toLowerCase();
+      const files = walkWorkspaceFiles(root, resolved, [], 400);
+      const matches = [];
+
+      for (const fileRel of files) {
+        if (matches.length >= 80) break;
+        const full = path.join(root, fileRel);
+        let stat;
+        try {
+          stat = fs.statSync(full);
+        } catch {
+          continue;
+        }
+        if (stat.size > 512 * 1024) continue;
+        let text;
+        try {
+          text = fs.readFileSync(full, 'utf8');
+        } catch {
+          continue;
+        }
+        if (text.includes('\u0000')) continue;
+        const lines = text.split('\n');
+        for (let i = 0; i < lines.length; i += 1) {
+          const line = lines[i];
+          const hit = matcher
+            ? matcher.test(line)
+            : (args.caseSensitive ? line : line.toLowerCase()).includes(needle);
+          if (hit) {
+            matches.push({ path: fileRel, line: i + 1, text: line.trim().slice(0, 200) });
+            if (matches.length >= 80) break;
+          }
+        }
+      }
+      return { ok: true, dir: rel, count: matches.length, matches };
+    }
+
+    case 'read_file': {
+      const { resolved, rel } = resolveSafePath(workspaceRoot, args.path);
+      if (!fs.existsSync(resolved)) {
+        return { ok: false, error: `File not found: ${rel}` };
+      }
+      const stat = fs.statSync(resolved);
+      if (stat.isDirectory()) {
+        return { ok: false, error: `${rel} is a directory` };
+      }
+      const raw = fs.readFileSync(resolved, 'utf8');
+      const lines = raw.split('\n');
+      const start = Math.max(1, Number(args.startLine || 1));
+      const end = Math.min(lines.length, Number(args.endLine || Math.min(lines.length, start + 299)));
+      const slice = lines.slice(start - 1, end).join('\n');
+      const truncated = slice.length > 24000 ? `${slice.slice(0, 24000)}\n...[truncated]` : slice;
+      return {
+        ok: true,
+        path: rel,
+        totalLines: lines.length,
+        startLine: start,
+        endLine: end,
+        content: truncated,
+      };
+    }
+
+    case 'edit_file': {
+      const { resolved, rel } = resolveSafePath(workspaceRoot, args.path);
+      if (!fs.existsSync(resolved)) {
+        return { ok: false, error: `File not found: ${rel}` };
+      }
+      const original = fs.readFileSync(resolved, 'utf8');
+      const target = String(args.target ?? '');
+      const replacement = String(args.replacement ?? '');
+      if (!target) {
+        return { ok: false, error: 'target must be a non-empty string' };
+      }
+      const occurrences = original.split(target).length - 1;
+      if (occurrences === 0) {
+        return { ok: false, error: `target not found in ${rel}` };
+      }
+      if (occurrences > 1 && !args.replaceAll) {
+        return { ok: false, error: `target matched ${occurrences} times in ${rel}; provide more context or set replaceAll: true` };
+      }
+      const updated = args.replaceAll
+        ? original.split(target).join(replacement)
+        : original.replace(target, () => replacement);
+      fs.writeFileSync(resolved, updated, 'utf8');
+      return { ok: true, path: rel, replacements: args.replaceAll ? occurrences : 1 };
+    }
+
+    case 'write_file': {
+      const { resolved, rel } = resolveSafePath(workspaceRoot, args.path);
+      fs.mkdirSync(path.dirname(resolved), { recursive: true });
+      fs.writeFileSync(resolved, String(args.content ?? ''), 'utf8');
+      return { ok: true, path: rel, bytes: Buffer.byteLength(String(args.content ?? ''), 'utf8') };
+    }
+
+    case 'run_shell': {
+      const result = await executeShellCommand(String(args.command || ''), {
+        cwd: workspaceRoot,
+        onData: onShellData,
+      });
+      return { ok: result.exitCode === 0, ...result };
+    }
+
+    case 'rag_search': {
+      const query = String(args.query || '').trim();
+      if (!query) return { ok: false, error: 'query is required' };
+      const roots =
+        Array.isArray(approvedDataDirs) && approvedDataDirs.length
+          ? approvedDataDirs
+          : [path.resolve(workspaceRoot || process.cwd())];
+      let index = store?.getRagIndex?.();
+      const sameRoots =
+        index?.roots?.length === roots.length && roots.every((r, idx) => path.resolve(r) === path.resolve(index.roots[idx] || ''));
+      if (!index || !sameRoots) {
+        index = buildRagIndex(roots);
+        store?.saveRagIndex?.(index);
+      }
+      const res = queryRagIndex(index, query, {
+        topK: args.topK,
+        pathPrefix: args.pathPrefix,
+      });
+      store?.recordAudit?.({
+        type: 'rag_search',
+        details: { query: query.slice(0, 120), hits: res.results.length },
+      });
+      return res;
+    }
+
+    case 'fetch_url':
+      return fetchPublicUrl(args.url);
+
+    default:
+      return { ok: false, error: `Unknown tool: ${name}` };
+  }
+}

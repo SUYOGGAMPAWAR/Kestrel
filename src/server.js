@@ -1,0 +1,761 @@
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { MODEL_CATALOG, PROVIDERS } from './core/catalog.js';
+import { Engine } from './core/engine.js';
+import { runEvaluationSuite } from './core/eval.js';
+import { generateAgentSpec } from './core/factory.js';
+import { verifyApiRequestAuth } from './core/governance.js';
+import { PRESET_AGENTS } from './core/presets.js';
+import { installPluginFromSource, installPluginsFromSource } from './core/plugins.js';
+import { verifyProvider } from './core/providers.js';
+import { buildRagIndex, queryRagIndex } from './core/rag.js';
+import { Store } from './core/store.js';
+import { executeShellCommand } from './core/tools.js';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const WEB_DIR = path.join(__dirname, 'web');
+const ASSETS_DIR = path.resolve(__dirname, '..', 'assets');
+
+const MIME_TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.webmanifest': 'application/manifest+json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+};
+
+function readJsonBody(req, maxBytes = 2 * 1024 * 1024) {
+  return new Promise((resolve, reject) => {
+    let raw = '';
+    req.on('data', (chunk) => {
+      raw += chunk;
+      if (raw.length > maxBytes) {
+        reject(new Error('Request body too large'));
+        req.destroy();
+      }
+    });
+    req.on('end', () => {
+      if (!raw.trim()) return resolve({});
+      try {
+        resolve(JSON.parse(raw));
+      } catch {
+        reject(new Error('Invalid JSON payload'));
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
+function sendJson(res, status, data) {
+  const body = JSON.stringify(data);
+  res.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Content-Length': Buffer.byteLength(body),
+  });
+  res.end(body);
+}
+
+function writeSse(res, event, data) {
+  res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+}
+
+function runPickerCmd(cmd, args, timeoutMs = 120000) {
+  return new Promise((resolve) => {
+    const child = spawn(cmd, args, { env: { ...process.env } });
+    let stdout = '';
+    let stderr = '';
+    const timer = setTimeout(() => {
+      child.kill('SIGTERM');
+      resolve({ status: 'error', error: 'Folder picker timed out.' });
+    }, timeoutMs);
+    child.stdout.on('data', (c) => {
+      stdout += c.toString();
+    });
+    child.stderr.on('data', (c) => {
+      stderr += c.toString();
+    });
+    child.on('error', (err) => {
+      clearTimeout(timer);
+      resolve({ status: err.code === 'ENOENT' ? 'missing' : 'error', error: err.message });
+    });
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      const picked = stdout.trim();
+      if (code === 0 && picked) return resolve({ status: 'ok', path: picked });
+      if (code === 1 || code === 5) return resolve({ status: 'cancelled' });
+      resolve({ status: 'error', error: stderr.trim() || `Picker exited ${code}` });
+    });
+  });
+}
+
+async function pickNativeFolder(startDir) {
+  const initial = startDir && fs.existsSync(startDir) ? path.resolve(startDir) : os.homedir();
+  const withSlash = initial.endsWith(path.sep) ? initial : `${initial}${path.sep}`;
+  const candidates = [
+    ['zenity', ['--file-selection', '--directory', '--title=Select Project Folder', `--filename=${withSlash}`]],
+    ['kdialog', ['--getexistingdirectory', initial, '--title', 'Select Project Folder']],
+    [
+      'python3',
+      [
+        '-c',
+        [
+          'import sys, gi',
+          'gi.require_version("Gtk","4.0")',
+          'from gi.repository import Gtk, Gio, GLib',
+          'loop = GLib.MainLoop()',
+          'res = [None, 1]',
+          'app = Gtk.Application(application_id="dev.kestrel.folderpicker")',
+          'def on_act(a):',
+          '  d = Gtk.FileDialog(title="Select Project Folder")',
+          '  d.set_initial_folder(Gio.File.new_for_path(sys.argv[1]))',
+          '  def done(obj, r):',
+          '    try:',
+          '      f = obj.select_folder_finish(r)',
+          '      if f: res[0], res[1] = f.get_path(), 0',
+          '    except Exception: pass',
+          '    loop.quit()',
+          '  d.select_folder(None, None, done)',
+          'app.connect("activate", on_act)',
+          'app.register(None)',
+          'app.activate()',
+          'loop.run()',
+          'if res[0]: print(res[0])',
+          'sys.exit(res[1])',
+        ].join('\n'),
+        initial,
+      ],
+    ],
+  ];
+
+  for (const [cmd, args] of candidates) {
+    const r = await runPickerCmd(cmd, args);
+    if (r.status === 'missing') continue;
+    return r;
+  }
+  return { status: 'error', error: 'No desktop folder picker (zenity, kdialog, or GTK4) available.' };
+}
+
+export function createAppServer({ store, engine } = {}) {
+  const appStore = store || new Store();
+  const appEngine = engine || new Engine(appStore);
+  const pendingApprovals = new Map();
+  let terminalCwd = appStore.state.workspaceRoot || process.cwd();
+
+  // Auto-discover Ollama / OpenRouter / Groq / Cerebras models in background when configured without models yet
+  for (const autoProv of ['ollama', 'openrouter', 'groq', 'nvidia', 'mistral', 'cerebras']) {
+    if (appStore.getApiKey(autoProv) && !(appStore.state.discoveredModels || []).some((m) => m.provider === autoProv)) {
+      verifyProvider(autoProv, appStore).catch(() => null);
+    }
+  }
+
+  function getClientState() {
+    const extraModels = appStore.getAllModels();
+    const seenIds = new Set(MODEL_CATALOG.map((m) => m.id));
+    const catalog = [...MODEL_CATALOG, ...extraModels.filter((m) => !seenIds.has(m.id))];
+    return {
+      workspaceRoot: appStore.state.workspaceRoot,
+      recentWorkspaces: appStore.state.recentWorkspaces || [appStore.state.workspaceRoot],
+      projects: appStore.state.projects || [],
+      terminalCwd,
+      activeChannelId: appStore.state.activeChannelId,
+      bots: appStore.state.bots,
+      channels: appStore.state.channels,
+      threads: appStore.state.threads,
+      plugins: appStore.state.plugins || [],
+      failoverTimeoutSec: appStore.state.failoverTimeoutSec || 15,
+      learningSummary: appStore.getLearningSummary(),
+      governance: appStore.getPublicGovernance(),
+      evalReport: appStore.state.evalReport || null,
+      routerLogs: appStore.state.routerLogs,
+      providers: appStore.getConfiguredProviders(),
+      providerMeta: PROVIDERS,
+      catalog,
+      presets: PRESET_AGENTS,
+      sessionAllowedTools: [...appEngine.sessionAllowedTools],
+    };
+  }
+
+  const server = http.createServer(async (req, res) => {
+    const url = new URL(req.url || '/', `http://${req.headers.host || '127.0.0.1'}`);
+    const pathname = url.pathname;
+
+    try {
+      if (req.method === 'GET' && pathname === '/health') {
+        const provs = appStore.getConfiguredProviders();
+        const readyProviders = Object.entries(provs)
+          .filter(([, v]) => v.configured)
+          .map(([k]) => k);
+        const ragIdx = appStore.getRagIndex();
+        return sendJson(res, 200, {
+          status: 'ok',
+          uptimeSec: Math.round(process.uptime()),
+          workspaceRoot: appStore.state.workspaceRoot,
+          configuredProviders: readyProviders,
+          rag: {
+            docCount: ragIdx?.docCount || 0,
+            chunkCount: ragIdx?.chunkCount || 0,
+            indexedAt: ragIdx?.indexedAt || null,
+          },
+          evalPassRate: appStore.state.evalReport?.passRate ?? null,
+          memoryMb: Math.round(process.memoryUsage().rss / (1024 * 1024)),
+        });
+      }
+
+      if (req.method === 'GET' && pathname === '/metrics') {
+        const threads = Object.values(appStore.state.threads || {});
+        const totalMessages = threads.reduce((acc, t) => acc + (t.messages?.length || 0), 0);
+        const totalIn = threads.reduce((acc, t) => acc + (t.stats?.inputTokens || 0), 0);
+        const totalOut = threads.reduce((acc, t) => acc + (t.stats?.outputTokens || 0), 0);
+        const totalCost = threads.reduce((acc, t) => acc + (t.stats?.costUsd || 0), 0);
+        const m = appStore.state.metrics || {};
+        const ragIdx = appStore.getRagIndex();
+        const lines = [
+          '# HELP kestrel_messages_total Total messages stored across threads',
+          '# TYPE kestrel_messages_total counter',
+          `kestrel_messages_total ${totalMessages}`,
+          '# HELP kestrel_input_tokens_total Total input tokens processed',
+          '# TYPE kestrel_input_tokens_total counter',
+          `kestrel_input_tokens_total ${totalIn}`,
+          '# HELP kestrel_output_tokens_total Total output tokens generated',
+          '# TYPE kestrel_output_tokens_total counter',
+          `kestrel_output_tokens_total ${totalOut}`,
+          '# HELP kestrel_cost_usd_total Total tracked LLM spend in USD',
+          '# TYPE kestrel_cost_usd_total counter',
+          `kestrel_cost_usd_total ${Number(totalCost.toFixed(6))}`,
+          '# HELP kestrel_pii_redactions_total Total PII/secret redactions performed before cloud requests',
+          '# TYPE kestrel_pii_redactions_total counter',
+          `kestrel_pii_redactions_total ${Number(m.piiRedactionsTotal) || 0}`,
+          '# HELP kestrel_model_failovers_total Total automatic model failovers',
+          '# TYPE kestrel_model_failovers_total counter',
+          `kestrel_model_failovers_total ${Number(m.failoversTotal) || 0}`,
+          '# HELP kestrel_escalations_total Total tool escalation denials',
+          '# TYPE kestrel_escalations_total counter',
+          `kestrel_escalations_total ${Number(m.escalationsTotal) || 0}`,
+          '# HELP kestrel_rag_chunks_total Total indexed RAG knowledge chunks',
+          '# TYPE kestrel_rag_chunks_total gauge',
+          `kestrel_rag_chunks_total ${ragIdx?.chunkCount || 0}`,
+          '# HELP kestrel_eval_pass_ratio Latest automated evaluation suite pass ratio',
+          '# TYPE kestrel_eval_pass_ratio gauge',
+          `kestrel_eval_pass_ratio ${appStore.state.evalReport?.passRate ?? 0}`,
+        ];
+        res.writeHead(200, { 'Content-Type': 'text/plain; version=0.0.4; charset=utf-8' });
+        res.end(`${lines.join('\n')}\n`);
+        return;
+      }
+
+      if (pathname.startsWith('/api/') && !verifyApiRequestAuth(req, appStore.getGovernance())) {
+        return sendJson(res, 401, { error: 'Unauthorized: valid API token required.' });
+      }
+
+      if (req.method === 'GET' && pathname === '/api/state') {
+        return sendJson(res, 200, getClientState());
+      }
+
+      if (req.method === 'GET' && pathname === '/api/rag/status') {
+        const idx = appStore.getRagIndex();
+        return sendJson(res, 200, {
+          approvedDataDirs: appStore.getApprovedDataDirs(),
+          docCount: idx?.docCount || 0,
+          chunkCount: idx?.chunkCount || 0,
+          indexedAt: idx?.indexedAt || null,
+          roots: idx?.roots || [],
+        });
+      }
+
+      if (req.method === 'POST' && pathname === '/api/rag/index') {
+        const body = await readJsonBody(req);
+        const dirs = Array.isArray(body.dirs) && body.dirs.length ? body.dirs : appStore.getApprovedDataDirs();
+        const idx = buildRagIndex(dirs);
+        appStore.saveRagIndex(idx);
+        appStore.recordAudit({ type: 'rag_indexed', details: { roots: idx.roots.length, docCount: idx.docCount, chunkCount: idx.chunkCount } });
+        return sendJson(res, 200, {
+          ok: true,
+          docCount: idx.docCount,
+          chunkCount: idx.chunkCount,
+          indexedAt: idx.indexedAt,
+          roots: idx.roots,
+        });
+      }
+
+      if (req.method === 'POST' && pathname === '/api/rag/search') {
+        const body = await readJsonBody(req);
+        const query = String(body.query || '').trim();
+        if (!query) return sendJson(res, 400, { error: 'query is required' });
+        let idx = appStore.getRagIndex();
+        if (!idx) {
+          idx = buildRagIndex(appStore.getApprovedDataDirs());
+          appStore.saveRagIndex(idx);
+        }
+        const out = queryRagIndex(idx, query, { topK: body.topK, pathPrefix: body.pathPrefix });
+        appStore.recordAudit({ type: 'rag_search', details: { query: query.slice(0, 120), hits: out.results.length } });
+        return sendJson(res, 200, out);
+      }
+
+      if (req.method === 'GET' && pathname === '/api/governance') {
+        const limit = Number(url.searchParams.get('limit') || 50);
+        return sendJson(res, 200, {
+          governance: appStore.getPublicGovernance(),
+          metrics: appStore.state.metrics || {},
+          audit: appStore.getAuditLog(limit),
+        });
+      }
+
+      if (req.method === 'POST' && pathname === '/api/governance') {
+        const body = await readJsonBody(req);
+        const updated = appStore.setGovernance(body);
+        return sendJson(res, 200, { governance: updated, state: getClientState() });
+      }
+
+      if (req.method === 'GET' && pathname === '/api/audit/export') {
+        const limit = Number(url.searchParams.get('limit') || 500);
+        return sendJson(res, 200, {
+          exportedAt: new Date().toISOString(),
+          records: appStore.getAuditLog(limit),
+        });
+      }
+
+      if (req.method === 'GET' && pathname === '/api/eval/latest') {
+        return sendJson(res, 200, { evalReport: appStore.state.evalReport || null });
+      }
+
+      if (req.method === 'POST' && pathname === '/api/eval/run') {
+        const body = await readJsonBody(req);
+        const report = await runEvaluationSuite({
+          store: appStore,
+          engine: appEngine,
+          includeLiveLlm: Boolean(body.includeLiveLlm),
+        });
+        return sendJson(res, 200, { report, state: getClientState() });
+      }
+
+      if (req.method === 'GET' && pathname === '/api/fs/dirs') {
+        const rawPath = url.searchParams.get('path') || appStore.state.workspaceRoot || os.homedir();
+        const expanded = rawPath.startsWith('~/') ? path.join(os.homedir(), rawPath.slice(2)) : rawPath === '~' ? os.homedir() : rawPath;
+        const resolved = path.resolve(expanded);
+        const current = fs.existsSync(resolved) && fs.statSync(resolved).isDirectory() ? resolved : os.homedir();
+        const parent = path.dirname(current);
+        let dirs = [];
+        try {
+          dirs = fs
+            .readdirSync(current, { withFileTypes: true })
+            .filter((e) => e.isDirectory() && !e.name.startsWith('.'))
+            .sort((a, b) => a.name.localeCompare(b.name))
+            .slice(0, 80)
+            .map((e) => ({ name: e.name, path: path.join(current, e.name) }));
+        } catch {
+          dirs = [];
+        }
+        return sendJson(res, 200, { current, parent: parent !== current ? parent : '', dirs });
+      }
+
+      if (req.method === 'POST' && pathname === '/api/fs/pick-folder') {
+        const body = await readJsonBody(req);
+        const picked = await pickNativeFolder(body.startDir || appStore.state.workspaceRoot || os.homedir());
+        if (picked.status === 'ok') return sendJson(res, 200, { ok: true, path: picked.path });
+        if (picked.status === 'cancelled') return sendJson(res, 200, { ok: false, cancelled: true });
+        return sendJson(res, 400, { error: picked.error || 'Could not open folder picker.' });
+      }
+
+      if (req.method === 'POST' && pathname === '/api/settings') {
+        const body = await readJsonBody(req);
+        try {
+          if (body.failoverTimeoutSec !== undefined) {
+            appStore.setFailoverTimeoutSec(body.failoverTimeoutSec);
+          }
+          return sendJson(res, 200, { failoverTimeoutSec: appStore.state.failoverTimeoutSec, state: getClientState() });
+        } catch (err) {
+          return sendJson(res, 400, { error: err.message });
+        }
+      }
+
+      if (req.method === 'POST' && pathname === '/api/workspace') {
+        const body = await readJsonBody(req);
+        try {
+          const nextRoot = appStore.setWorkspaceRoot(body.workspaceRoot);
+          terminalCwd = nextRoot;
+          return sendJson(res, 200, getClientState());
+        } catch (err) {
+          return sendJson(res, 400, { error: err.message });
+        }
+      }
+
+      if (req.method === 'POST' && pathname === '/api/channels/active') {
+        const body = await readJsonBody(req);
+        const ch = appStore.setActiveChannel(body.channelId);
+        if (ch) {
+          terminalCwd = appStore.getChannelWorkspaceRoot(ch);
+        }
+        return sendJson(res, 200, { activeChannelId: appStore.state.activeChannelId, state: getClientState() });
+      }
+
+      if (req.method === 'POST' && pathname === '/api/projects') {
+        const body = await readJsonBody(req);
+        try {
+          const created = appStore.createProject({
+            name: body.name,
+            path: body.path,
+            createIfMissing: Boolean(body.createIfMissing),
+            openInitialChat: body.openInitialChat !== false,
+          });
+          terminalCwd = created.project.path;
+          return sendJson(res, 200, { ...created, state: getClientState() });
+        } catch (err) {
+          return sendJson(res, 400, { error: err.message });
+        }
+      }
+
+      const projMatch = pathname.match(/^\/api\/projects\/([^/]+)$/);
+      if (projMatch && req.method === 'PATCH') {
+        const projectId = decodeURIComponent(projMatch[1]);
+        const body = await readJsonBody(req);
+        const project = appStore.updateProject(projectId, body);
+        return sendJson(res, 200, { project, state: getClientState() });
+      }
+      if (projMatch && req.method === 'DELETE') {
+        const projectId = decodeURIComponent(projMatch[1]);
+        appStore.deleteProject(projectId);
+        return sendJson(res, 200, { ok: true, state: getClientState() });
+      }
+
+      if (req.method === 'POST' && pathname === '/api/chats') {
+        const body = await readJsonBody(req);
+        try {
+          const channel = appStore.createConversation({
+            name: body.name || 'New chat',
+            projectId: body.projectId || null,
+            botIds: body.botIds || null,
+          });
+          terminalCwd = appStore.getChannelWorkspaceRoot(channel);
+          return sendJson(res, 200, { channel, state: getClientState() });
+        } catch (err) {
+          return sendJson(res, 400, { error: err.message });
+        }
+      }
+
+      const chatMatch = pathname.match(/^\/api\/chats\/([^/]+)$/);
+      if (chatMatch && req.method === 'DELETE') {
+        const channelId = decodeURIComponent(chatMatch[1]);
+        appStore.deleteConversation(channelId);
+        return sendJson(res, 200, { ok: true, state: getClientState() });
+      }
+
+      if (req.method === 'POST' && pathname === '/api/bots') {
+        const body = await readJsonBody(req);
+        const bot = body.id ? appStore.upsertBot(body) : appStore.createBot(body);
+        return sendJson(res, 200, { bot, state: getClientState() });
+      }
+
+      if (req.method === 'POST' && pathname === '/api/bots/generate') {
+        const body = await readJsonBody(req);
+        const { spec, generatedBy } = await generateAgentSpec(body.brief, appStore);
+        const bot = body.create === false ? spec : appStore.createBot(spec);
+        if (body.create !== false) {
+          appStore.state.activeChannelId = `thread-${bot.id}`;
+          appStore.saveState();
+        }
+        return sendJson(res, 200, { bot, generatedBy, state: getClientState() });
+      }
+
+      if (req.method === 'POST' && pathname === '/api/bots/preset') {
+        const body = await readJsonBody(req);
+        const preset = PRESET_AGENTS.find((p) => p.id === body.presetId);
+        if (!preset) return sendJson(res, 404, { error: `Preset not found: ${body.presetId}` });
+        const bot = appStore.createBot(preset);
+        appStore.state.activeChannelId = `thread-${bot.id}`;
+        appStore.saveState();
+        return sendJson(res, 200, { bot, state: getClientState() });
+      }
+
+      const dupBotMatch = pathname.match(/^\/api\/bots\/([^/]+)\/duplicate$/);
+      if (req.method === 'POST' && dupBotMatch) {
+        const botId = decodeURIComponent(dupBotMatch[1]);
+        const bot = appStore.duplicateBot(botId);
+        appStore.state.activeChannelId = `thread-${bot.id}`;
+        appStore.saveState();
+        return sendJson(res, 200, { bot, state: getClientState() });
+      }
+
+      const delBotMatch = pathname.match(/^\/api\/bots\/([^/]+)$/);
+      if (req.method === 'DELETE' && delBotMatch) {
+        const botId = decodeURIComponent(delBotMatch[1]);
+        try {
+          appStore.deleteBot(botId);
+          return sendJson(res, 200, { ok: true, state: getClientState() });
+        } catch (err) {
+          return sendJson(res, 400, { error: err.message });
+        }
+      }
+
+      if (req.method === 'POST' && pathname === '/api/plugins') {
+        const body = await readJsonBody(req, 36 * 1024 * 1024);
+        try {
+          const media =
+            body.media && typeof body.media === 'object' && body.media.data && body.media.mimeType
+              ? {
+                  name: String(body.media.name || 'reel-media').slice(0, 120),
+                  mimeType: String(body.media.mimeType).slice(0, 80),
+                  data: String(body.media.data),
+                }
+              : null;
+          const out = await installPluginsFromSource(body.source, appStore, {
+            joinRooms: body.joinRooms !== false,
+            media,
+          });
+          const first = out.results[0];
+          return sendJson(res, 200, {
+            plugin: first?.plugin || null,
+            bot: first?.bot || null,
+            recognizedBy: first?.recognizedBy || '',
+            results: out.results.map((r) => ({ plugin: r.plugin, bot: r.bot, recognizedBy: r.recognizedBy })),
+            errors: out.errors,
+            batch: out.batch,
+            state: getClientState(),
+          });
+        } catch (err) {
+          return sendJson(res, 400, { error: err.message });
+        }
+      }
+
+      const delPluginMatch = pathname.match(/^\/api\/plugins\/([^/]+)$/);
+      if (req.method === 'DELETE' && delPluginMatch) {
+        const pluginId = decodeURIComponent(delPluginMatch[1]);
+        try {
+          appStore.removePlugin(pluginId);
+          return sendJson(res, 200, { ok: true, state: getClientState() });
+        } catch (err) {
+          return sendJson(res, 400, { error: err.message });
+        }
+      }
+
+      if (req.method === 'POST' && pathname === '/api/rooms') {
+        const body = await readJsonBody(req);
+        const room = appStore.createRoom(body);
+        return sendJson(res, 200, { room, state: getClientState() });
+      }
+
+      const roomMatch = pathname.match(/^\/api\/rooms\/([^/]+)$/);
+      if (roomMatch && req.method === 'PATCH') {
+        const roomId = decodeURIComponent(roomMatch[1]);
+        const body = await readJsonBody(req);
+        const room = appStore.updateRoom(roomId, body);
+        return sendJson(res, 200, { room, state: getClientState() });
+      }
+      if (roomMatch && req.method === 'DELETE') {
+        const roomId = decodeURIComponent(roomMatch[1]);
+        appStore.deleteRoom(roomId);
+        return sendJson(res, 200, { ok: true, state: getClientState() });
+      }
+
+      if (req.method === 'POST' && pathname === '/api/keys') {
+        const body = await readJsonBody(req);
+        appStore.setApiKey(body.providerId, body.apiKey);
+        if (!String(body.apiKey || '').trim()) {
+          appStore.setDiscoveredModels(body.providerId, []);
+        } else if (['ollama', 'openrouter', 'groq', 'nvidia', 'mistral', 'cerebras'].includes(body.providerId)) {
+          await verifyProvider(body.providerId, appStore).catch(() => null);
+        }
+        return sendJson(res, 200, { providers: appStore.getConfiguredProviders(), state: getClientState() });
+      }
+
+      const verifyMatch = pathname.match(/^\/api\/providers\/([^/]+)\/verify$/);
+      if (req.method === 'POST' && verifyMatch) {
+        const providerId = decodeURIComponent(verifyMatch[1]);
+        const result = await verifyProvider(providerId, appStore);
+        return sendJson(res, 200, { ...result, state: getClientState() });
+      }
+
+      const compactMatch = pathname.match(/^\/api\/channels\/([^/]+)\/compact$/);
+      if (req.method === 'POST' && compactMatch) {
+        const channelId = decodeURIComponent(compactMatch[1]);
+        const result = await appEngine.compactChannel(channelId);
+        return sendJson(res, 200, { ...result, state: getClientState() });
+      }
+
+      const clearMatch = pathname.match(/^\/api\/channels\/([^/]+)\/clear$/);
+      if (req.method === 'POST' && clearMatch) {
+        const channelId = decodeURIComponent(clearMatch[1]);
+        appStore.clearThread(channelId);
+        return sendJson(res, 200, { ok: true, state: getClientState() });
+      }
+
+      const feedbackMatch = pathname.match(/^\/api\/messages\/([^/]+)\/feedback$/);
+      if (req.method === 'POST' && feedbackMatch) {
+        const messageId = decodeURIComponent(feedbackMatch[1]);
+        const body = await readJsonBody(req);
+        try {
+          const result = appStore.recordMessageFeedback(messageId, Number(body.vote || 0));
+          return sendJson(res, 200, { ...result, state: getClientState() });
+        } catch (err) {
+          return sendJson(res, 404, { error: err.message });
+        }
+      }
+
+      const approvalMatch = pathname.match(/^\/api\/approvals\/([^/]+)$/);
+      if (req.method === 'POST' && approvalMatch) {
+        const approvalId = decodeURIComponent(approvalMatch[1]);
+        const body = await readJsonBody(req);
+        const resolver = pendingApprovals.get(approvalId);
+        if (!resolver) {
+          return sendJson(res, 404, { error: 'Approval request expired or not found' });
+        }
+        pendingApprovals.delete(approvalId);
+        resolver(body.decision || 'deny');
+        return sendJson(res, 200, { ok: true });
+      }
+
+      if (req.method === 'POST' && pathname === '/api/chat/stream') {
+        const body = await readJsonBody(req, 36 * 1024 * 1024);
+        const prompt = String(body.prompt || '').trim();
+        const attachments = Array.isArray(body.attachments)
+          ? body.attachments.filter((a) => a && a.data && a.mimeType).slice(0, 3)
+          : [];
+        if (!prompt && !attachments.length) return sendJson(res, 400, { error: 'Prompt or attachment is required' });
+
+        res.writeHead(200, {
+          'Content-Type': 'text/event-stream; charset=utf-8',
+          'Cache-Control': 'no-cache, no-transform',
+          Connection: 'keep-alive',
+        });
+        req.setTimeout(0);
+        res.setTimeout(0);
+
+        const abortController = new AbortController();
+        res.on('close', () => {
+          if (!res.writableEnded) abortController.abort();
+        });
+        const heartbeatTimer = setInterval(() => {
+          if (!res.writableEnded && !abortController.signal.aborted) {
+            writeSse(res, 'ping', { ts: Date.now() });
+          }
+        }, 10_000);
+
+        try {
+          await appEngine.sendMessage({
+            channelId: body.channelId || appStore.state.activeChannelId,
+            prompt,
+            attachments,
+            mode: body.mode || 'direct',
+            overrideMode: body.overrideMode,
+            overrideModel: body.overrideModel,
+            signal: abortController.signal,
+            onEvent: (evt) => writeSse(res, evt.type, evt),
+            requestApproval: ({ id, bot, toolCall, previewDiff }) =>
+              new Promise((resolve) => {
+                const onAbort = () => {
+                  pendingApprovals.delete(id);
+                  resolve('deny');
+                };
+                abortController.signal.addEventListener('abort', onAbort, { once: true });
+                pendingApprovals.set(id, (decision) => {
+                  abortController.signal.removeEventListener('abort', onAbort);
+                  resolve(decision);
+                });
+                writeSse(res, 'approval_request', { id, bot, toolCall, previewDiff });
+              }),
+          });
+          writeSse(res, 'done', { state: getClientState() });
+        } catch (err) {
+          if (!abortController.signal.aborted) {
+            writeSse(res, 'error', { message: err.message });
+          }
+        } finally {
+          clearInterval(heartbeatTimer);
+          res.end();
+        }
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/terminal/exec') {
+        const body = await readJsonBody(req);
+        const command = String(body.command || '').trim();
+        if (!command) return sendJson(res, 400, { error: 'Command is required' });
+
+        if (/^cd(?:\s+.*)?$/.test(command)) {
+          const arg = command.replace(/^cd\s*/, '').trim() || appStore.state.workspaceRoot;
+          const nextDir = path.resolve(terminalCwd, arg);
+          if (!fs.existsSync(nextDir) || !fs.statSync(nextDir).isDirectory()) {
+            return sendJson(res, 400, { error: `cd: no such directory: ${arg}`, cwd: terminalCwd });
+          }
+          terminalCwd = nextDir;
+          return sendJson(res, 200, { exitCode: 0, stdout: '', stderr: '', cwd: terminalCwd, durationMs: 0 });
+        }
+
+        res.writeHead(200, {
+          'Content-Type': 'text/event-stream; charset=utf-8',
+          'Cache-Control': 'no-cache, no-transform',
+          Connection: 'keep-alive',
+        });
+
+        writeSse(res, 'start', { command, cwd: terminalCwd });
+        const result = await executeShellCommand(command, {
+          cwd: terminalCwd,
+          onData: (stream, chunk) => writeSse(res, 'data', { stream, chunk }),
+        });
+        writeSse(res, 'exit', { ...result, cwd: terminalCwd });
+        res.end();
+        return;
+      }
+
+      if (req.method === 'GET' && pathname.startsWith('/assets/')) {
+        const assetRel = pathname.replace(/^\/assets\/+/, '');
+        const assetPath = path.resolve(ASSETS_DIR, assetRel);
+        if (!assetPath.startsWith(ASSETS_DIR) || !fs.existsSync(assetPath) || fs.statSync(assetPath).isDirectory()) {
+          res.writeHead(404);
+          res.end('Not found');
+          return;
+        }
+        const ext = path.extname(assetPath);
+        res.writeHead(200, { 'Content-Type': MIME_TYPES[ext] || 'application/octet-stream' });
+        fs.createReadStream(assetPath).pipe(res);
+        return;
+      }
+
+      if (req.method === 'GET') {
+        const safeRel = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '');
+        const filePath = path.resolve(WEB_DIR, safeRel);
+        if (!filePath.startsWith(WEB_DIR) || !fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
+          res.writeHead(404);
+          res.end('Not found');
+          return;
+        }
+        const ext = path.extname(filePath);
+        res.writeHead(200, { 'Content-Type': MIME_TYPES[ext] || 'application/octet-stream' });
+        fs.createReadStream(filePath).pipe(res);
+        return;
+      }
+
+      sendJson(res, 404, { error: 'Not found' });
+    } catch (err) {
+      if (!res.headersSent) {
+        sendJson(res, 500, { error: err.message });
+      } else {
+        res.end();
+      }
+    }
+  });
+
+  server.requestTimeout = 0;
+  return { server, store: appStore, engine: appEngine };
+}
+
+export function startServer({ port = 4173, host = '127.0.0.1', store } = {}) {
+  const { server, store: appStore, engine } = createAppServer({ store });
+  return new Promise((resolve) => {
+    server.listen(port, host, () => {
+      const addr = server.address();
+      resolve({
+        server,
+        store: appStore,
+        engine,
+        port: typeof addr === 'object' && addr ? addr.port : port,
+        url: `http://${host}:${typeof addr === 'object' && addr ? addr.port : port}`,
+      });
+    });
+  });
+}

@@ -1,0 +1,416 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#121110" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Kestrel" />
+  <title>Kestrel</title>
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="icon" type="image/svg+xml" href="/assets/kestrel.svg" />
+  <link rel="apple-touch-icon" href="/assets/kestrel-192.png" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <div id="mobileBackdrop" class="mobile-backdrop" hidden></div>
+
+    <!-- Left Rail -->
+    <aside id="sidebar" class="sidebar" aria-label="Workspace navigation">
+      <div class="sidebar-top">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true">
+            <svg width="15" height="15" viewBox="0 0 128 128" fill="none">
+              <path d="M32 96V32" stroke="#ECE8DF" stroke-width="14" stroke-linecap="round"/>
+              <path d="M90 32L46 64L92 96" stroke="#D4A359" stroke-width="14" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </span>
+          <span class="brand-name">Kestrel</span>
+        </div>
+        <button id="closeSidebarBtn" class="icon-btn mobile-only" aria-label="Close navigation">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+
+      <button id="switchWorkspaceBtn" type="button" class="workspace-path" title="Switch workspace directory">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+          <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>
+        </svg>
+        <span id="workspacePathLabel" class="mono truncate">…</span>
+        <span class="workspace-edit-hint">Switch</span>
+      </button>
+
+      <div class="sidebar-scroll">
+        <div class="nav-group">
+          <div class="nav-group-head">
+            <span>Projects</span>
+            <button id="newProjectBtn" type="button" class="text-action-btn" aria-label="Add project folder">+ Folder</button>
+          </div>
+          <ul id="projectNavList" class="nav-list"></ul>
+        </div>
+
+        <div class="nav-group">
+          <div class="nav-group-head">
+            <span>Conversations</span>
+            <button id="newChatBtn" type="button" class="text-action-btn" aria-label="New conversation">+ New</button>
+          </div>
+          <ul id="chatNavList" class="nav-list"></ul>
+        </div>
+
+        <div id="agentsNavGroup" class="nav-group">
+          <div class="nav-group-head">
+            <button id="toggleAgentsBtn" type="button" class="nav-collapse-btn" aria-expanded="true" aria-controls="botNavList">
+              <svg class="nav-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <path d="M6 9l6 6 6-6"/>
+              </svg>
+              <span>Agents</span>
+              <span id="agentsCountBadge" class="nav-count-badge mono">0</span>
+            </button>
+            <button id="newBotBtn" type="button" class="text-action-btn" aria-label="Create new agent">+ New</button>
+          </div>
+          <ul id="botNavList" class="nav-list"></ul>
+        </div>
+
+        <div class="nav-group">
+          <div class="nav-group-head">
+            <span>Rooms</span>
+            <button id="newRoomBtn" type="button" class="text-action-btn" aria-label="Create new room">+ New</button>
+          </div>
+          <ul id="roomNavList" class="nav-list"></ul>
+        </div>
+
+        <div class="nav-group">
+          <div class="nav-group-head">
+            <span>Imports</span>
+          </div>
+          <ul id="importNavList" class="nav-list"></ul>
+        </div>
+      </div>
+
+      <div class="sidebar-footer">
+        <button id="openPluginsBtn" type="button" class="keys-btn">
+          <span class="status-dot" id="pluginsStatusDot" aria-hidden="true"></span>
+          <span class="keys-btn-text">
+            <strong>Plugins</strong>
+            <small id="pluginsStatusSub">Add GitHub .git plugin…</small>
+          </span>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+            <path d="M9 18l6-6-6-6"/>
+          </svg>
+        </button>
+        <button id="openKeysBtn" type="button" class="keys-btn">
+          <span class="status-dot" id="keysStatusDot" aria-hidden="true"></span>
+          <span class="keys-btn-text">
+            <strong>API Keys</strong>
+            <small id="keysStatusSub">Checking…</small>
+          </span>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+            <path d="M9 18l6-6-6-6"/>
+          </svg>
+        </button>
+      </div>
+    </aside>
+
+    <!-- Main Workspace -->
+    <main class="main-pane">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button id="openSidebarBtn" class="icon-btn mobile-only" aria-label="Open navigation">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
+          </button>
+          <div class="channel-title-group">
+            <h1 id="channelTitle">Coder</h1>
+            <span id="channelSubtitle" class="channel-sub">Execution and implementation</span>
+          </div>
+        </div>
+
+        <div class="topbar-actions">
+          <div id="roomModeSeg" class="segmented-row room-mode-seg" role="group" aria-label="Room mode" hidden></div>
+
+          <div class="route-picker-wrap">
+            <button
+              id="routeMenuBtn"
+              type="button"
+              class="subtle-btn route-btn"
+              aria-haspopup="listbox"
+              aria-expanded="false"
+            >
+              <span id="routeMenuLabel">Auto</span>
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <path d="M6 9l6 6 6-6"/>
+              </svg>
+            </button>
+          </div>
+
+          <span id="tokenMeter" class="token-meter mono" title="Thread tokens and estimated cost">0 tok  $0.00</span>
+
+          <button id="compactBtn" type="button" class="subtle-btn" title="Summarize older turns to reduce context tokens">
+            Compact
+          </button>
+
+          <button id="toggleTerminalBtn" type="button" class="subtle-btn" title="Toggle terminal drawer (Ctrl+J)">
+            Terminal
+          </button>
+
+          <button id="toggleInspectorBtn" type="button" class="subtle-btn" aria-expanded="false" aria-controls="inspector">
+            Configure
+          </button>
+        </div>
+      </header>
+
+      <div class="workspace-body">
+        <section class="chat-pane" aria-label="Conversation">
+          <div id="summaryBanner" class="summary-banner" hidden>
+            <div class="summary-head">
+              <span>Compacted context</span>
+              <span id="summaryCount" class="mono"></span>
+            </div>
+            <pre id="summaryContent" class="summary-text"></pre>
+          </div>
+
+          <div id="messageList" class="message-list" role="log" aria-live="polite"></div>
+
+          <form id="composerForm" class="composer">
+            <div class="composer-inner">
+              <div id="mentionBar" class="mention-bar" hidden></div>
+              <div class="composer-box">
+                <label for="promptInput" class="sr-only">Message to agent</label>
+                <textarea
+                  id="promptInput"
+                  name="prompt"
+                  rows="1"
+                  placeholder="Write a message or task…"
+                  autocomplete="off"
+                ></textarea>
+                <div id="chatMediaPill" class="triage-pill capable mono" hidden>
+                  <span id="chatMediaLabel"></span>
+                  <button type="button" id="clearChatMediaBtn" class="quiet-chip" style="min-height:22px;padding:0 6px">Clear</button>
+                </div>
+                <div class="composer-footer">
+                  <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                    <label class="quiet-chip" for="chatMediaInput" style="cursor:pointer;display:inline-flex;align-items:center">
+                      Attach Reel / Image
+                      <input id="chatMediaInput" type="file" accept=".png,.jpg,.jpeg,.webp,.gif,.mp4,.webm,.mov,.m4v,.md,.txt,.json" hidden />
+                    </label>
+                    <span class="composer-hint">Enter to send, Shift+Enter for new line</span>
+                  </div>
+                  <div class="composer-btns">
+                    <button id="stopBtn" type="button" class="danger-btn" hidden>Stop</button>
+                    <button id="sendBtn" type="submit" class="primary-btn">Send</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </form>
+        </section>
+
+        <!-- Browser-mode Integrated Terminal Drawer (hidden in GTK desktop mode) -->
+        <section id="terminalDrawer" class="terminal-drawer" aria-label="Workspace terminal">
+          <div id="terminalResizer" class="terminal-resizer" role="separator" aria-orientation="horizontal" aria-label="Resize terminal"></div>
+          <div class="terminal-bar">
+            <div class="terminal-tabs" role="tablist">
+              <button id="tabTerminalBtn" type="button" class="term-tab active" role="tab" aria-selected="true">Shell</button>
+              <button id="tabRouterBtn" type="button" class="term-tab" role="tab" aria-selected="false">Router log</button>
+            </div>
+            <div class="terminal-actions">
+              <span id="terminalCwdLabel" class="mono cwd-badge"></span>
+              <button type="button" class="quiet-chip mono" data-quick-cmd="git status -sb">git status</button>
+              <button type="button" class="quiet-chip mono" data-quick-cmd="npm test">npm test</button>
+              <button id="clearTerminalBtn" type="button" class="quiet-chip">Clear</button>
+            </div>
+          </div>
+
+          <div id="terminalTabPanel" class="terminal-panel">
+            <div id="terminalOutput" class="terminal-output mono" aria-live="polite"></div>
+            <form id="terminalForm" class="terminal-input-row">
+              <span class="terminal-prompt mono" aria-hidden="true">$</span>
+              <label for="terminalInput" class="sr-only">Shell command</label>
+              <input
+                id="terminalInput"
+                name="command"
+                type="text"
+                class="mono"
+                placeholder="Run workspace command…"
+                autocomplete="off"
+                spellcheck="false"
+              />
+              <button type="submit" class="quiet-chip">Run</button>
+            </form>
+          </div>
+
+          <div id="routerTabPanel" class="router-panel" hidden>
+            <div id="routerLogList" class="router-log-list mono"></div>
+          </div>
+        </section>
+      </div>
+    </main>
+
+    <!-- Slide-over Agent Inspector (hidden by default so workspace stays uncluttered) -->
+    <aside id="inspector" class="inspector" aria-label="Agent configuration" hidden>
+      <div class="inspector-header">
+        <h2>Agent settings</h2>
+        <button id="closeInspectorBtn" type="button" class="icon-btn" aria-label="Close settings">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+      <div id="inspectorBody" class="inspector-body"></div>
+      <div class="inspector-footer">
+        <button id="clearThreadBtn" type="button" class="danger-btn">Clear chat</button>
+        <button id="saveBotBtn" type="button" class="primary-btn">Save changes</button>
+      </div>
+    </aside>
+  </div>
+
+  <!-- Custom Popover Menu for Route Picker (rendered outside overflow containers) -->
+  <div id="routePopover" class="popover-menu" role="listbox" aria-label="Model routing selection" hidden></div>
+
+  <!-- API Keys Modal -->
+  <dialog id="keysModal" class="modal" aria-labelledby="keysModalTitle">
+    <form method="dialog" class="modal-card" id="keysModalForm">
+      <div class="modal-head">
+        <h2 id="keysModalTitle">API providers and keys</h2>
+        <button type="button" class="icon-btn" id="closeKeysModalBtn" aria-label="Close modal">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+      <p class="modal-desc">Stored locally in <code class="mono">~/.mausbot/keys.json</code> with mode 0600, or inherited from environment variables.</p>
+      <div id="keysList" class="keys-list"></div>
+    </form>
+  </dialog>
+
+  <!-- Create Agent / Room Modal -->
+  <dialog id="createModal" class="modal" aria-labelledby="createModalTitle">
+    <form class="modal-card" id="createModalForm">
+      <div class="modal-head">
+        <h2 id="createModalTitle">New agent</h2>
+        <button type="button" class="icon-btn" id="closeCreateModalBtn" aria-label="Close modal">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+      <div id="createModeTabs" class="segmented-row" role="tablist" aria-label="Agent creation mode" hidden></div>
+      <div id="createModalFields" class="form-stack"></div>
+      <div id="createModalFooter" class="modal-footer">
+        <button type="button" id="cancelCreateModalBtn" class="subtle-btn">Cancel</button>
+        <button id="createSubmitBtn" type="submit" class="primary-btn">Create</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Add Project Folder Modal -->
+  <dialog id="projectModal" class="modal" aria-labelledby="projectModalTitle">
+    <form class="modal-card" id="projectModalForm">
+      <div class="modal-head">
+        <h2 id="projectModalTitle">Open project folder</h2>
+        <button type="button" class="icon-btn" id="closeProjectModalBtn" aria-label="Close modal">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+      <div class="field-group">
+        <label for="projectNameInput">Project label (optional)</label>
+        <input id="projectNameInput" class="input-control" placeholder="e.g. gridhydro-twin…" autocomplete="off" />
+      </div>
+      <div class="field-group">
+        <label for="projectPathInput">Folder path</label>
+        <div class="key-row-controls">
+          <input id="projectPathInput" class="input-control mono" placeholder="/home/user/projects/my-app…" autocomplete="off" spellcheck="false" required />
+          <button type="button" id="browseProjectFolderBtn" class="subtle-btn">Browse…</button>
+        </div>
+      </div>
+      <div class="field-group">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+          <span class="field-label mono truncate" id="folderBrowserCurrent">~</span>
+          <button type="button" id="folderBrowserUpBtn" class="quiet-chip">↑ Up</button>
+        </div>
+        <div id="folderBrowserList" class="starter-list" style="max-height:150px;overflow-y:auto"></div>
+      </div>
+      <label class="check-pill">
+        <input id="projectCreateMissingCheck" type="checkbox" />
+        <span>Create folder on disk if it doesn’t exist yet</span>
+      </label>
+      <div id="projectError" class="inline-error" hidden></div>
+      <div class="field-group">
+        <span class="field-label">Recent folders</span>
+        <div id="recentProjectPathsList" class="starter-list"></div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" id="cancelProjectModalBtn" class="subtle-btn">Cancel</button>
+        <button type="submit" class="primary-btn">Add project & start chat</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Switch Workspace Modal -->
+  <dialog id="workspaceModal" class="modal" aria-labelledby="workspaceModalTitle">
+    <form class="modal-card" id="workspaceModalForm">
+      <div class="modal-head">
+        <h2 id="workspaceModalTitle">Switch workspace directory</h2>
+        <button type="button" class="icon-btn" id="closeWorkspaceModalBtn" aria-label="Close modal">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+      <div class="field-group">
+        <label for="workspaceDirInput">Directory path</label>
+        <div class="key-row-controls">
+          <input id="workspaceDirInput" class="input-control mono" placeholder="/path/to/project…" autocomplete="off" spellcheck="false" required />
+          <button type="button" id="browseWorkspaceBtn" class="subtle-btn">Browse…</button>
+        </div>
+      </div>
+      <div id="workspaceError" class="inline-error" hidden></div>
+      <div class="field-group">
+        <span class="field-label">Recent workspaces</span>
+        <div id="recentWorkspacesList" class="starter-list"></div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" id="cancelWorkspaceModalBtn" class="subtle-btn">Cancel</button>
+        <button type="submit" class="primary-btn">Open workspace</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Plugins Modal -->
+  <dialog id="pluginsModal" class="modal" aria-labelledby="pluginsModalTitle">
+    <form class="modal-card" id="pluginsModalForm">
+      <div class="modal-head">
+        <h2 id="pluginsModalTitle">Plugins & Dedicated Workers</h2>
+        <button type="button" class="icon-btn" id="closePluginsModalBtn" aria-label="Close modal">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+      <p class="modal-desc">Paste a GitHub <code class="mono">.git</code> repo link, a reel caption / public page URL (auto-clones referenced GitHub repos), local path, <code class="mono">SKILL.md</code>, or upload a downloaded <code class="mono">.mp4</code> reel or screenshot for Gemini analysis.</p>
+      <div class="field-group">
+        <label for="pluginSourceInput">GitHub .git URL, reel caption, local path, or plugin spec</label>
+        <textarea id="pluginSourceInput" class="textarea-control mono" rows="4" placeholder="https://github.com/owner/game-developer-plugin.git&#10;or paste a reel caption / local path (e.g. ~/Downloads/reel.mp4)…"></textarea>
+      </div>
+      <div class="plugin-tools-row">
+        <label class="subtle-btn" for="pluginFileInput" style="cursor:pointer">
+          Load file / reel…
+          <input id="pluginFileInput" type="file" accept=".md,.txt,.json,.yaml,.yml,.png,.jpg,.jpeg,.webp,.gif,.mp4,.webm,.mov,.m4v" hidden />
+        </label>
+        <label class="check-pill" style="flex:1">
+          <input id="pluginJoinRoomsCheck" type="checkbox" checked />
+          <span>Join rooms so @all auto-routes matching tasks</span>
+        </label>
+      </div>
+      <div id="pluginMediaPill" class="triage-pill capable mono" hidden>
+        <span id="pluginMediaLabel"></span>
+        <button type="button" id="clearPluginMediaBtn" class="quiet-chip" style="min-height:22px;padding:0 6px">Clear</button>
+      </div>
+      <div id="pluginError" class="inline-error" hidden></div>
+      <div class="modal-footer">
+        <button type="button" id="openImporterChatBtn" class="subtle-btn" style="margin-right:auto">Open Importer Chat</button>
+        <button type="button" id="cancelPluginsModalBtn" class="subtle-btn">Close</button>
+        <button id="installPluginBtn" type="submit" class="primary-btn">Install plugin</button>
+      </div>
+      <div class="field-group">
+        <span class="field-label">Installed plugins</span>
+        <div id="pluginsList" class="preset-list"></div>
+      </div>
+    </form>
+  </dialog>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

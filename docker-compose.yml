@@ -1,0 +1,33 @@
+services:
+  kestrel:
+    build: .
+    ports:
+      - "4173:4173"
+    environment:
+      HOST: "0.0.0.0"
+      PORT: "4173"
+      KESTREL_HOME: "/data/.kestrel"
+      # Optional bearer token for non-loopback production API access:
+      # Configure via POST /api/governance or UI settings.
+    volumes:
+      - kestrel_data:/data/.kestrel
+      - ./:/workspace
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4173/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  ollama:
+    image: ollama/ollama:latest
+    profiles: ["local-llm"]
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama_models:/root/.ollama
+    restart: unless-stopped
+
+volumes:
+  kestrel_data:
+  ollama_models:

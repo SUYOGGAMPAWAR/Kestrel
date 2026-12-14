@@ -1,0 +1,274 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { Store } from '../src/core/store.js';
+import { buildRagIndex, queryRagIndex } from '../src/core/rag.js';
+import { applyGovernanceToRequest, redactSensitiveText } from '../src/core/governance.js';
+import { runEvaluationSuite } from '../src/core/eval.js';
+import { runToolCall } from '../src/core/tools.js';
+import { invokeModel, createProviderError } from '../src/core/providers.js';
+import { startServer } from '../src/server.js';
+
+function makeTempDirs() {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'kestrel-ent-'));
+  const homeDir = path.join(base, 'home');
+  const workspaceRoot = path.join(base, 'ws');
+  const approvedDocsDir = path.join(base, 'approved-kb');
+  fs.mkdirSync(homeDir, { recursive: true });
+  fs.mkdirSync(workspaceRoot, { recursive: true });
+  fs.mkdirSync(approvedDocsDir, { recursive: true });
+  return { base, homeDir, workspaceRoot, approvedDocsDir };
+}
+
+test('RAG pipeline indexes approved directories and returns grounded path:line citations', async () => {
+  const { base, homeDir, workspaceRoot, approvedDocsDir } = makeTempDirs();
+  try {
+    fs.writeFileSync(
+      path.join(workspaceRoot, 'README.md'),
+      '# Kestrel Core\nLocal agent runtime.\n',
+      'utf8'
+    );
+    fs.writeFileSync(
+      path.join(approvedDocsDir, 'escalation-runbook.md'),
+      '# Escalation Policy\nLine 2 context.\nSev-1 incidents escalate to the SRE commander within 15 minutes.\nAudit logs export via /api/audit/export.\n',
+      'utf8'
+    );
+
+    const store = new Store({ homeDir, workspaceRoot });
+    store.setGovernance({ approvedDataDirs: [approvedDocsDir] });
+
+    const res = await runToolCall(
+      'rag_search',
+      { query: 'Sev-1 SRE commander escalation minutes', topK: 3 },
+      { workspaceRoot, approvedDataDirs: store.getApprovedDataDirs(workspaceRoot), store }
+    );
+
+    assert.equal(res.ok, true);
+    assert.ok(res.results.length >= 1);
+    assert.equal(res.results[0].path, 'escalation-runbook.md');
+    assert.match(res.results[0].citation, /^escalation-runbook\.md:\d+-\d+$/);
+    assert.match(res.results[0].excerpt, /15 minutes/);
+
+    const idx = buildRagIndex(store.getApprovedDataDirs(workspaceRoot));
+    const q = queryRagIndex(idx, 'audit logs export');
+    assert.ok(q.results.some((r) => /\/api\/audit\/export/.test(r.excerpt)));
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test('governance scrubs PII/secrets for cloud calls, preserves local Ollama, enforces local_only, and logs audit trail', async () => {
+  const { base, homeDir, workspaceRoot } = makeTempDirs();
+  let capturedCloudBody = '';
+  let capturedLocalBody = '';
+
+  const mockCloud = http.createServer(async (req, res) => {
+    const chunks = [];
+    for await (const c of req) chunks.push(c);
+    capturedCloudBody = Buffer.concat(chunks).toString('utf8');
+    res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+    res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: 'Cloud scrubbed reply.' } }] })}\n\n`);
+    res.end('data: [DONE]\n\n');
+  });
+
+  const mockOllama = http.createServer(async (req, res) => {
+    const chunks = [];
+    for await (const c of req) chunks.push(c);
+    capturedLocalBody = Buffer.concat(chunks).toString('utf8');
+    res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+    res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: 'Local private reply.' } }] })}\n\n`);
+    res.end('data: [DONE]\n\n');
+  });
+
+  await new Promise((r) => mockCloud.listen(0, '127.0.0.1', r));
+  await new Promise((r) => mockOllama.listen(0, '127.0.0.1', r));
+
+  const { PROVIDERS } = await import('../src/core/catalog.js');
+  const origMistralBase = PROVIDERS.mistral.baseUrl;
+  PROVIDERS.mistral.baseUrl = `http://127.0.0.1:${mockCloud.address().port}`;
+
+  try {
+    const secretSample = 'Email john.doe@corp.io, call 415-555-0142, SSN 123-45-6789, key sk-proj-abcdefghijklmnop99999.';
+    const red = redactSensitiveText(secretSample);
+    assert.equal(red.redactedCount, 4);
+    assert.doesNotMatch(red.text, /john\.doe@corp\.io|415-555-0142|123-45-6789|sk-proj-/);
+
+    const store = new Store({ homeDir, workspaceRoot });
+    store.setApiKey('mistral', 'mistral_test_key');
+    store.setApiKey('ollama', `http://127.0.0.1:${mockOllama.address().port}`);
+
+    // Default privacyMode: redact_cloud -> scrubs cloud payload and increments metric + audit log
+    await invokeModel({
+      store,
+      bot: { handle: 'coder', name: 'Coder' },
+      route: {
+        mode: 'tier',
+        tier: 'balanced',
+        model: { id: 'mistral:mistral-small-latest', rawId: 'mistral-small-latest', provider: 'mistral', tier: 'balanced', inputPer1M: 0, outputPer1M: 0 },
+        simulated: false,
+      },
+      systemPrompt: 'Help user.',
+      summary: '',
+      messages: [{ role: 'user', content: secretSample }],
+      tools: [],
+    });
+
+    assert.doesNotMatch(capturedCloudBody, /john\.doe@corp\.io|123-45-6789|sk-proj-/);
+    assert.match(capturedCloudBody, /\[REDACTED:EMAIL\]/);
+    assert.match(capturedCloudBody, /\[REDACTED:SSN\]/);
+    assert.match(capturedCloudBody, /\[REDACTED:API_KEY\]/);
+    assert.ok(store.state.metrics.piiRedactionsTotal >= 4);
+
+    // Local Ollama receives unredacted private content
+    await invokeModel({
+      store,
+      bot: { handle: 'coder', name: 'Coder' },
+      route: {
+        mode: 'tier',
+        tier: 'balanced',
+        model: { id: 'ollama:qwen2.5:3b', rawId: 'qwen2.5:3b', provider: 'ollama', tier: 'balanced', inputPer1M: 0, outputPer1M: 0 },
+        simulated: false,
+      },
+      systemPrompt: 'Help locally.',
+      summary: '',
+      messages: [{ role: 'user', content: secretSample }],
+      tools: [],
+    });
+    assert.match(capturedLocalBody, /john\.doe@corp\.io/);
+
+    // Backslashes, quotes, and regex literals inside toolResults must scrub cleanly without JSON escape errors
+    const govTool = applyGovernanceToRequest({
+      providerId: 'mistral',
+      messages: [
+        {
+          role: 'tool',
+          toolResults: [
+            {
+              id: 't1',
+              name: 'read_file',
+              result: {
+                ok: true,
+                content: 're.sub(r"\\s+", " ", "mail\\alice@corp.io and \\"+1-415-555-0199\\"")',
+              },
+            },
+          ],
+        },
+      ],
+      governance: { privacyMode: 'redact_cloud' },
+    });
+    assert.match(govTool.messages[0].toolResults[0].result.content, /\[REDACTED:EMAIL\]/);
+    assert.doesNotMatch(govTool.messages[0].toolResults[0].result.content, /alice@corp\.io/);
+
+    // local_only policy blocks external cloud providers cleanly
+    store.setGovernance({ privacyMode: 'local_only' });
+    assert.throws(
+      () =>
+        applyGovernanceToRequest({
+          providerId: 'mistral',
+          messages: [{ role: 'user', content: 'hi' }],
+          governance: store.getGovernance(),
+        }),
+      /local_only/i
+    );
+
+    const audit = store.getAuditLog(20);
+    assert.ok(audit.some((e) => e.type === 'pii_redacted'));
+    assert.ok(audit.some((e) => e.type === 'governance_updated'));
+  } finally {
+    PROVIDERS.mistral.baseUrl = origMistralBase;
+    mockCloud.closeAllConnections?.();
+    mockOllama.closeAllConnections?.();
+    await new Promise((r) => mockCloud.close(r));
+    await new Promise((r) => mockOllama.close(r));
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test('evaluation suite, observability (/health, /metrics), RAG/eval endpoints, and API bearer auth work end-to-end', async () => {
+  const { base, homeDir, workspaceRoot } = makeTempDirs();
+  fs.writeFileSync(path.join(workspaceRoot, 'ARCHITECTURE.md'), '# Billing API\nAll invoices settle in USD within 3 business days.\n', 'utf8');
+
+  const store = new Store({ homeDir, workspaceRoot });
+  const srv = await startServer({ port: 0, store });
+
+  try {
+    assert.equal(srv.server.requestTimeout, 0);
+    const errToolUse = createProviderError('Groq API 400: tool_use_failed', 400, 'tool_use_failed');
+    assert.equal(errToolUse.transient, true);
+    assert.equal(errToolUse.providerWide, false);
+    assert.equal(errToolUse.longCooldown, true);
+
+    // Offline golden eval suite passes 100%
+    const report = await runEvaluationSuite({ store, engine: srv.engine, includeLiveLlm: false });
+    assert.equal(report.passed, report.total);
+    assert.equal(report.passRate, 1);
+
+    // /health and /metrics endpoints
+    const healthRes = await fetch(`${srv.url}/health`);
+    assert.equal(healthRes.status, 200);
+    const health = await healthRes.json();
+    assert.equal(health.status, 'ok');
+    assert.equal(health.evalPassRate, 1);
+
+    const idxRes = await fetch(`${srv.url}/api/rag/index`, { method: 'POST', body: '{}' });
+    assert.equal(idxRes.status, 200);
+    const idxJson = await idxRes.json();
+    assert.ok(idxJson.docCount >= 1);
+
+    const ragSearchRes = await fetch(`${srv.url}/api/rag/search`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query: 'invoices USD business days' }),
+    });
+    const ragJson = await ragSearchRes.json();
+    assert.ok(ragJson.results.some((r) => r.path === 'ARCHITECTURE.md'));
+
+    const evalApiRes = await fetch(`${srv.url}/api/eval/run`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ includeLiveLlm: false }),
+    });
+    assert.equal(evalApiRes.status, 200);
+    const evalJson = await evalApiRes.json();
+    assert.equal(evalJson.report.passRate, 1);
+
+    const metricsRes = await fetch(`${srv.url}/metrics`);
+    const metricsText = await metricsRes.text();
+    assert.match(metricsText, /kestrel_eval_pass_ratio 1/);
+    assert.match(metricsText, /kestrel_rag_chunks_total [1-9]/);
+
+    // PWA manifest, service worker, and icon assets for Android/Windows/Mac installability
+    const manifestRes = await fetch(`${srv.url}/manifest.webmanifest`);
+    assert.equal(manifestRes.status, 200);
+    const manifest = await manifestRes.json();
+    assert.equal(manifest.display, 'standalone');
+    assert.equal((await fetch(`${srv.url}/sw.js`)).status, 200);
+    assert.equal((await fetch(`${srv.url}/assets/kestrel-192.png`)).status, 200);
+
+    // Enable API bearer token auth -> unauthenticated /api/* rejected (401), Bearer token accepted (200)
+    await fetch(`${srv.url}/api/governance`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ apiAuthToken: 'kestrel-secret-token-42' }),
+    });
+
+    const unauth = await fetch(`${srv.url}/api/state`);
+    assert.equal(unauth.status, 401);
+
+    const authed = await fetch(`${srv.url}/api/state`, {
+      headers: { Authorization: 'Bearer kestrel-secret-token-42' },
+    });
+    assert.equal(authed.status, 200);
+    const stateJson = await authed.json();
+    // Never leak raw apiAuthToken in state response
+    assert.equal(stateJson.governance.hasApiAuthToken, true);
+    assert.equal(stateJson.governance.apiAuthToken, undefined);
+  } finally {
+    srv.server.closeAllConnections?.();
+    await new Promise((r) => srv.server.close(r));
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
