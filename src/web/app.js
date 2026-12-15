@@ -38,9 +38,63 @@ const state = {
       return false;
     }
   })(),
+  uiZoom: (() => {
+    try {
+      const saved = Number(localStorage.getItem('kestrel.uiZoom'));
+      return Number.isFinite(saved) && saved >= 70 && saved <= 140 ? Math.round(saved) : 100;
+    } catch {
+      return 100;
+    }
+  })(),
 };
 
 const el = (id) => document.getElementById(id);
+
+let zoomToastTimer = null;
+function applyUiZoom(pct = state.uiZoom) {
+  const clamped = Math.max(70, Math.min(140, Math.round(Number(pct) || 100)));
+  state.uiZoom = clamped;
+  document.documentElement.style.zoom = (clamped / 100).toFixed(2);
+  const slider = el('inspZoomSlider');
+  const readout = el('inspZoomValue');
+  if (slider) slider.value = String(clamped);
+  if (readout) readout.textContent = `${clamped}%`;
+  return clamped;
+}
+
+function showZoomToast(pct) {
+  let toast = el('zoomToast');
+  if (!toast) {
+    toast = document.createElement('div');
+    toast.id = 'zoomToast';
+    toast.className = 'zoom-toast';
+    toast.setAttribute('role', 'status');
+    document.body.appendChild(toast);
+  }
+  toast.textContent = `Zoom ${pct}%`;
+  toast.hidden = false;
+  if (zoomToastTimer) clearTimeout(zoomToastTimer);
+  zoomToastTimer = setTimeout(() => {
+    toast.hidden = true;
+  }, 1100);
+}
+
+function setUiZoom(pct, showToast = false) {
+  const clamped = applyUiZoom(pct);
+  try {
+    localStorage.setItem('kestrel.uiZoom', String(clamped));
+  } catch {
+    // ignore storage errors
+  }
+  if (showToast) showZoomToast(clamped);
+  return clamped;
+}
+
+function stepUiZoom(delta, showToast = true) {
+  return setUiZoom((state.uiZoom || 100) + delta, showToast);
+}
+
+applyUiZoom(state.uiZoom);
 
 async function copyToClipboard(text) {
   const value = String(text ?? '');
@@ -72,39 +126,168 @@ function escapeHtml(str) {
     .replace(/"/g, '&quot;');
 }
 
+function formatInlineMarkdown(rawLine) {
+  const codeTokens = [];
+  const escaped = escapeHtml(rawLine).replace(/`([^`\n]+)`/g, (_m, code) => {
+    const idx = codeTokens.length;
+    codeTokens.push(`<code>${code}</code>`);
+    return `\u0000CODE${idx}\u0000`;
+  });
+
+  let html = escaped
+    .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (_m, label, href) => {
+      return `<a href="${href}" target="_blank" rel="noopener noreferrer">${label}</a>`;
+    })
+    .replace(/\[([^\]]+)\]\(file:\/\/[^\s)]+\)/g, '<span class="md-file-ref">$1</span>')
+    .replace(/\*\*([^*\n]+?)\*\*/g, '<strong>$1</strong>')
+    .replace(/__([^_\n]+?)__/g, '<strong>$1</strong>')
+    .replace(/(^|[^*\\])\*([^*\n]+?)\*(?!\*)/g, '$1<em>$2</em>')
+    .replace(/(^|[\s(>])_([^_\n]+?)_(?=$|[\s).,;:!?<])/g, '$1<em>$2</em>');
+
+  return html.replace(/\u0000CODE(\d+)\u0000/g, (_m, idx) => codeTokens[Number(idx)] || '');
+}
+
+function renderMarkdownTextSegment(segment) {
+  const lines = String(segment || '').split('\n');
+  const out = [];
+  let para = [];
+  let listType = null;
+  let listStart = 1;
+  let listItems = [];
+  let quoteLines = [];
+
+  const flushPara = () => {
+    if (!para.length) return;
+    out.push(`<p>${para.map(formatInlineMarkdown).join('<br />')}</p>`);
+    para = [];
+  };
+  const flushList = () => {
+    if (!listType || !listItems.length) return;
+    const tag = listType === 'ol' ? `<ol${listStart !== 1 ? ` start="${listStart}"` : ''}>` : '<ul>';
+    out.push(`${tag}${listItems.map((item) => `<li>${formatInlineMarkdown(item)}</li>`).join('')}</${listType}>`);
+    listType = null;
+    listStart = 1;
+    listItems = [];
+  };
+  const flushQuote = () => {
+    if (!quoteLines.length) return;
+    out.push(`<blockquote class="md-quote">${quoteLines.map(formatInlineMarkdown).join('<br />')}</blockquote>`);
+    quoteLines = [];
+  };
+
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim();
+    if (!trimmed) {
+      flushPara();
+      flushList();
+      flushQuote();
+      continue;
+    }
+
+    if (/^([-*_])(?:\s*\1){2,}$/.test(trimmed)) {
+      flushPara();
+      flushList();
+      flushQuote();
+      out.push('<hr class="md-hr" />');
+      continue;
+    }
+
+    const headingMatch = trimmed.match(/^(#{1,4})\s+(.+)$/);
+    if (headingMatch) {
+      flushPara();
+      flushList();
+      flushQuote();
+      const level = Math.min(4, Math.max(2, headingMatch[1].length));
+      out.push(`<h${level}>${formatInlineMarkdown(headingMatch[2])}</h${level}>`);
+      continue;
+    }
+
+    const quoteMatch = rawLine.match(/^\s*>\s?(.*)$/);
+    if (quoteMatch) {
+      flushPara();
+      flushList();
+      quoteLines.push(quoteMatch[1]);
+      continue;
+    }
+    flushQuote();
+
+    const ulMatch = rawLine.match(/^\s*[-*•]\s+(.+)$/);
+    if (ulMatch) {
+      flushPara();
+      if (listType !== 'ul') {
+        flushList();
+        listType = 'ul';
+      }
+      listItems.push(ulMatch[1]);
+      continue;
+    }
+
+    const olMatch = rawLine.match(/^\s*(\d+)[.)]\s+(.+)$/);
+    if (olMatch) {
+      flushPara();
+      if (listType !== 'ol') {
+        flushList();
+        listType = 'ol';
+        listStart = Number(olMatch[1]) || 1;
+      }
+      listItems.push(olMatch[2]);
+      continue;
+    }
+
+    flushList();
+    para.push(rawLine);
+  }
+
+  flushPara();
+  flushList();
+  flushQuote();
+  return out.join('');
+}
+
 function renderMarkdown(raw) {
-  const text = String(raw || '');
-  const parts = text.split(/(```[\s\S]*?```)/g);
-  return parts
-    .map((part) => {
-      if (part.startsWith('```') && part.endsWith('```')) {
-        const inner = part.slice(3, -3);
-        const firstNl = inner.indexOf('\n');
-        const lang = firstNl >= 0 ? inner.slice(0, firstNl).trim() : '';
-        const code = firstNl >= 0 ? inner.slice(firstNl + 1) : inner;
+  const text = String(raw || '').replace(/\r\n/g, '\n');
+  const segments = [];
+  const fenceRe = /```([^\n`]*)\n([\s\S]*?)```/g;
+  let lastIdx = 0;
+  let match;
+  while ((match = fenceRe.exec(text)) !== null) {
+    if (match.index > lastIdx) {
+      segments.push({ type: 'text', value: text.slice(lastIdx, match.index) });
+    }
+    segments.push({ type: 'code', lang: match[1].trim(), code: match[2].replace(/\n$/, '') });
+    lastIdx = fenceRe.lastIndex;
+  }
+  const tail = text.slice(lastIdx);
+  const openFenceIdx = tail.indexOf('```');
+  if (openFenceIdx !== -1) {
+    if (openFenceIdx > 0) {
+      segments.push({ type: 'text', value: tail.slice(0, openFenceIdx) });
+    }
+    const afterOpen = tail.slice(openFenceIdx + 3);
+    const nlIdx = afterOpen.indexOf('\n');
+    segments.push({
+      type: 'code',
+      lang: nlIdx >= 0 ? afterOpen.slice(0, nlIdx).trim() : '',
+      code: nlIdx >= 0 ? afterOpen.slice(nlIdx + 1) : afterOpen,
+    });
+  } else if (tail) {
+    segments.push({ type: 'text', value: tail });
+  }
+
+  return segments
+    .map((seg) => {
+      if (seg.type === 'code') {
         return `
           <div class="code-block">
             <div class="code-head">
-              <span>${escapeHtml(lang || 'text')}</span>
-              <button type="button" class="quiet-chip copy-code-btn" data-code="${escapeHtml(code)}">Copy</button>
+              <span>${escapeHtml(seg.lang || 'text')}</span>
+              <button type="button" class="quiet-chip copy-code-btn" data-code="${escapeHtml(seg.code)}">Copy</button>
             </div>
-            <pre><code>${escapeHtml(code)}</code></pre>
+            <pre><code>${escapeHtml(seg.code)}</code></pre>
           </div>
         `;
       }
-      const lines = escapeHtml(part).split('\n');
-      return lines
-        .map((line) => {
-          let html = line
-            .replace(/`([^`]+)`/g, '<code>$1</code>')
-            .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
-            .replace(/_([^_]+)_/g, '<em>$1</em>');
-          if (/^\s*[-*]\s+/.test(html)) {
-            return `<p>• ${html.replace(/^\s*[-*]\s+/, '')}</p>`;
-          }
-          return html.trim() ? `<p>${html}</p>` : '';
-        })
-        .join('');
+      return renderMarkdownTextSegment(seg.value);
     })
     .join('');
 }
@@ -1111,6 +1294,34 @@ function renderSegmentedGroup(container, options, currentVal, onChange) {
   }
 }
 
+function renderZoomSettingsHtml() {
+  const pct = state.uiZoom || 100;
+  return `
+    <div class="field-group">
+      <span class="field-label">Interface & text zoom (saved permanently)</span>
+      <div class="zoom-settings-card">
+        <div class="zoom-settings-row">
+          <button id="inspZoomOutBtn" type="button" class="subtle-btn zoom-step-btn" title="Zoom out (Ctrl+-)" aria-label="Zoom out">−</button>
+          <input id="inspZoomSlider" class="zoom-slider" type="range" min="70" max="140" step="5" value="${pct}" aria-label="Interface zoom percentage" />
+          <button id="inspZoomInBtn" type="button" class="subtle-btn zoom-step-btn" title="Zoom in (Ctrl+Shift++)" aria-label="Zoom in">+</button>
+          <span id="inspZoomValue" class="zoom-readout mono">${pct}%</span>
+          <button id="inspZoomResetBtn" type="button" class="quiet-chip" title="Reset zoom (Ctrl+0)">Reset</button>
+        </div>
+        <p class="zoom-hint">Shortcuts: <code class="mono">Ctrl+Shift++</code> zoom in · <code class="mono">Ctrl+-</code> zoom out · <code class="mono">Ctrl+0</code> reset.</p>
+      </div>
+    </div>
+  `;
+}
+
+function wireZoomSettings(container) {
+  container.querySelector('#inspZoomSlider')?.addEventListener('input', (e) => {
+    setUiZoom(Number(e.target.value), false);
+  });
+  container.querySelector('#inspZoomOutBtn')?.addEventListener('click', () => stepUiZoom(-5, false));
+  container.querySelector('#inspZoomInBtn')?.addEventListener('click', () => stepUiZoom(5, false));
+  container.querySelector('#inspZoomResetBtn')?.addEventListener('click', () => setUiZoom(100, false));
+}
+
 function renderInspector() {
   const ch = activeChannel();
   const container = el('inspectorBody');
@@ -1121,6 +1332,7 @@ function renderInspector() {
     const isChat = ch.kind === 'chat';
     el('inspector').querySelector('h2').textContent = isChat ? 'Conversation settings' : 'Room settings';
     container.innerHTML = `
+      ${renderZoomSettingsHtml()}
       <div class="field-group">
         <label for="inspRoomName">${isChat ? 'Conversation name' : 'Room name'}</label>
         <input id="inspRoomName" class="input-control" value="${escapeHtml(ch.name)}" autocomplete="off" />
@@ -1147,6 +1359,7 @@ function renderInspector() {
         </div>
       </div>
     `;
+    wireZoomSettings(container);
     el('saveBotBtn').textContent = isChat ? 'Save conversation' : 'Save room';
     el('deleteRoomBtn').addEventListener('click', async () => {
       const btn = el('deleteRoomBtn');
@@ -1173,7 +1386,9 @@ function renderInspector() {
 
   const bot = activeBot();
   if (!bot) {
-    container.innerHTML = '<p style="color:var(--text-muted)">No agent selected.</p>';
+    el('inspector').querySelector('h2').textContent = 'Settings';
+    container.innerHTML = `${renderZoomSettingsHtml()}<p style="color:var(--text-muted)">No agent selected.</p>`;
+    wireZoomSettings(container);
     return;
   }
 
@@ -1184,6 +1399,7 @@ function renderInspector() {
 
   const tools = ['list_files', 'find_files', 'grep_search', 'read_file', 'edit_file', 'write_file', 'run_shell', 'fetch_url'];
   container.innerHTML = `
+    ${renderZoomSettingsHtml()}
     <div class="field-group">
       <label for="inspName">Agent name (@${escapeHtml(bot.handle)})</label>
       <input id="inspName" class="input-control" value="${escapeHtml(bot.name)}" autocomplete="off" />
@@ -1236,6 +1452,7 @@ function renderInspector() {
       <div id="inspectorErr" class="inline-error" hidden></div>
     </div>
   `;
+  wireZoomSettings(container);
 
   renderSegmentedGroup(
     el('inspModeSeg'),
@@ -2586,6 +2803,25 @@ function wireEvents() {
     if (e.key === 'Escape') {
       closeRoutePopover();
       if (state.inspectorOpen) setInspectorOpen(false);
+    }
+    if ((e.metaKey || e.ctrlKey) && !e.altKey) {
+      const k = e.key;
+      const code = e.code;
+      if (k === '+' || k === '=' || code === 'Equal' || code === 'NumpadAdd') {
+        e.preventDefault();
+        stepUiZoom(5, true);
+        return;
+      }
+      if (k === '-' || k === '_' || code === 'Minus' || code === 'NumpadSubtract') {
+        e.preventDefault();
+        stepUiZoom(-5, true);
+        return;
+      }
+      if (k === '0' || code === 'Digit0' || code === 'Numpad0') {
+        e.preventDefault();
+        setUiZoom(100, true);
+        return;
+      }
     }
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'j' && !document.body.classList.contains('desktop-mode')) {
       e.preventDefault();
