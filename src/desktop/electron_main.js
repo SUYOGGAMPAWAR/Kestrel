@@ -2,9 +2,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { app, BrowserWindow, Menu, shell } from 'electron';
+import electron from 'electron';
 import { Store } from '../core/store.js';
 import { startServer } from '../server.js';
+
+const { app, BrowserWindow, Menu, shell, dialog } = electron;
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ICON_PATH = path.resolve(__dirname, '../../assets/kestrel-512.png');
@@ -14,10 +16,13 @@ let serverHandle = null;
 
 function resolveInitialWorkspace() {
   const cwd = process.cwd();
+  const tmpDir = os.tmpdir().toLowerCase();
   const isUnusableRoot =
     !cwd ||
     cwd === '/' ||
     cwd === path.parse(cwd).root ||
+    cwd.toLowerCase().startsWith(tmpDir) ||
+    cwd.includes('.asar') ||
     /\\Windows\\System32$/i.test(cwd) ||
     cwd.includes('.app/Contents/');
   if (!isUnusableRoot && fs.existsSync(cwd)) {
@@ -109,15 +114,21 @@ async function createWindow() {
   });
 }
 
-app.whenReady().then(async () => {
-  buildAppMenu();
-  await createWindow();
-  app.on('activate', async () => {
-    if (BrowserWindow.getAllWindows().length === 0) {
-      await createWindow();
-    }
+app.whenReady()
+  .then(async () => {
+    buildAppMenu();
+    await createWindow();
+    app.on('activate', async () => {
+      if (BrowserWindow.getAllWindows().length === 0) {
+        await createWindow();
+      }
+    });
+  })
+  .catch((err) => {
+    console.error('Kestrel startup failed:', err);
+    dialog?.showErrorBox?.('Kestrel failed to start', String(err?.stack || err));
+    app.quit();
   });
-});
 
 app.on('before-quit', () => {
   if (serverHandle?.server) {

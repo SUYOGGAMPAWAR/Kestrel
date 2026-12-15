@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-APP_DIR="/home/suggu/Documents/antigravity/blissful-turing"
+APP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 NODE_BIN="$(command -v node || echo /usr/bin/node)"
 
 if [ ! -x "$NODE_BIN" ]; then
