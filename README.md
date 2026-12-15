@@ -20,6 +20,12 @@ git tag v1.0.0
 git push origin v1.0.0
 ```
 
+#### Code Signing Policy (Windows)
+- Free open-source Windows code signing provided by [SignPath.io](https://signpath.io), certificate by [SignPath Foundation](https://signpath.org).
+- **Signed artifacts:** Windows `.exe` binaries (`Kestrel-Setup-*.exe`, `Kestrel-*-Portable.exe`) built automatically from tagged commits in this public repository via [`.github/workflows/release.yml`](.github/workflows/release.yml).
+- **Team & approval:** Release signing requests require maintainer approval (`SUYOGGAMPAWAR`) before publication; no release binaries are built or signed on personal machines.
+- **Privacy:** Kestrel is local-first and does not collect telemetry (outbound API calls occur only to user-configured LLM/search providers).
+
 ### 1. Linux (Native Desktop App + App Drawer)
 ```bash
 npm start            # Launches GTK4/Adwaita + WebKitGTK + VTE PTY terminal
