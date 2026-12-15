@@ -2,6 +2,9 @@
   "name": "kestrel",
   "version": "1.0.0",
   "description": "Kestrel — Local-first multi-agent desktop workstation with smart routing, debate rooms, and built-in CLI",
+  "author": "SUYOGGAMPAWAR <suyoggampa@gmail.com>",
+  "license": "MIT",
+  "homepage": "https://github.com/SUYOGGAMPAWAR/Kestrel",
   "type": "module",
   "main": "src/desktop/electron_main.js",
   "bin": {
@@ -62,6 +65,7 @@
     },
     "mac": {
       "icon": "assets/kestrel-512.png",
+      "identity": null,
       "category": "public.app-category.developer-tools",
       "target": [
         {
@@ -77,6 +81,7 @@
     },
     "linux": {
       "icon": "assets/kestrel-512.png",
+      "maintainer": "SUYOGGAMPAWAR <suyoggampa@gmail.com>",
       "category": "Development",
       "target": ["AppImage", "deb"],
       "artifactName": "Kestrel-${version}-${arch}.${ext}"

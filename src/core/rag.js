@@ -59,7 +59,7 @@ function collectApprovedFiles(rootDir, maxFiles) {
         if (stat.size === 0 || stat.size > MAX_FILE_BYTES) continue;
         results.push({
           fullPath,
-          relPath: path.relative(resolved, fullPath) || entry.name,
+          relPath: (path.relative(resolved, fullPath) || entry.name).replace(/\\/g, '/'),
           sourceRoot: resolved,
         });
       } catch {

@@ -124,11 +124,11 @@ test('HTTP server serves UI, state API, SSE chat stream, and integrated terminal
     const pwdRes = await fetch(`${url}/api/terminal/exec`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ command: 'pwd' }),
+      body: JSON.stringify({ command: process.platform === 'win32' ? 'cd' : 'pwd' }),
     });
     assert.equal(pwdRes.status, 200);
     const pwdSse = await pwdRes.text();
-    assert.match(pwdSse, new RegExp(subDir.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+    assert.match(pwdSse, new RegExp(subDir.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'));
 
     // 7. SSE Chat Stream + Room Debate Mode SSE
     const chatRes = await fetch(`${url}/api/chat/stream`, {
@@ -307,6 +307,8 @@ test('HTTP server serves UI, state API, SSE chat stream, and integrated terminal
     assert.equal(setJson.failoverTimeoutSec, 10);
     assert.equal(setJson.state.failoverTimeoutSec, 10);
   } finally {
+    server.closeAllConnections?.();
+    mockOllama.closeAllConnections?.();
     await new Promise((resolve) => server.close(resolve));
     await new Promise((resolve) => mockOllama.close(resolve));
     fs.rmSync(base, { recursive: true, force: true });

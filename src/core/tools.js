@@ -133,7 +133,7 @@ export function resolveSafePath(workspaceRoot, targetPath = '.') {
   if (rel.startsWith('..') || path.isAbsolute(rel)) {
     throw new Error(`Path escapes workspace root: ${targetPath}`);
   }
-  return { root, resolved, rel: rel || '.' };
+  return { root, resolved, rel: (rel || '.').replace(/\\/g, '/') };
 }
 
 export function getToolsForBot(bot) {
@@ -151,7 +151,7 @@ function walkWorkspaceFiles(rootDir, currentDir, out = [], limit = 400) {
     if (entry.isDirectory()) {
       walkWorkspaceFiles(rootDir, full, out, limit);
     } else if (entry.isFile()) {
-      out.push(path.relative(rootDir, full));
+      out.push(path.relative(rootDir, full).replace(/\\/g, '/'));
     }
   }
   return out;

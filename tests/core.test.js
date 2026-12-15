@@ -1542,6 +1542,7 @@ test('open-source providers (Groq, Cerebras, OpenRouter :free) discover models a
     assert.equal(unrelated.capable, false);
   } finally {
     PROVIDERS.groq.baseUrl = origGroqBase;
+    mockGroq.closeAllConnections?.();
     await new Promise((resolve) => mockGroq.close(resolve));
     fs.rmSync(base, { recursive: true, force: true });
   }
