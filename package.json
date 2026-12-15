@@ -17,10 +17,10 @@
     "web": "node bin/mausbot.js serve",
     "lan": "node bin/mausbot.js serve --lan",
     "install:app": "bash bin/install-desktop.sh",
-    "dist": "electron-builder",
-    "dist:win": "electron-builder --win --x64",
-    "dist:mac": "electron-builder --mac --arm64 --x64",
-    "dist:linux": "electron-builder --linux --x64",
+    "dist": "electron-builder --publish never",
+    "dist:win": "electron-builder --win --x64 --publish never",
+    "dist:mac": "electron-builder --mac --arm64 --x64 --publish never",
+    "dist:linux": "electron-builder --linux --x64 --publish never",
     "test": "node --test tests/*.test.js"
   },
   "devDependencies": {

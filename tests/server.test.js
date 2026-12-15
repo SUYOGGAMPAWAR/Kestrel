@@ -128,7 +128,10 @@ test('HTTP server serves UI, state API, SSE chat stream, and integrated terminal
     });
     assert.equal(pwdRes.status, 200);
     const pwdSse = await pwdRes.text();
-    assert.match(pwdSse, new RegExp(subDir.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'));
+    const pwdDataLine = pwdSse.split('\n').find((l) => l.startsWith('data:') && l.includes('"cwd"'));
+    assert.ok(pwdDataLine);
+    const pwdPayload = JSON.parse(pwdDataLine.slice(5).trim());
+    assert.equal(pwdPayload.cwd.toLowerCase(), subDir.toLowerCase());
 
     // 7. SSE Chat Stream + Room Debate Mode SSE
     const chatRes = await fetch(`${url}/api/chat/stream`, {
