@@ -124,7 +124,7 @@ test('HTTP server serves UI, state API, SSE chat stream, and integrated terminal
     const pwdRes = await fetch(`${url}/api/terminal/exec`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ command: process.platform === 'win32' ? 'cd' : 'pwd' }),
+      body: JSON.stringify({ command: process.platform === 'win32' ? 'echo %CD%' : 'pwd' }),
     });
     assert.equal(pwdRes.status, 200);
     const pwdSse = await pwdRes.text();
