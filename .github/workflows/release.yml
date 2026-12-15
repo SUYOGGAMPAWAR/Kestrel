@@ -33,35 +33,7 @@ jobs:
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
         run: npm run dist:${{ matrix.platform }}
-      - name: Upload unsigned Windows executables for SignPath
-        id: upload-unsigned-win
-        if: matrix.platform == 'win' && vars.SIGNPATH_ORGANIZATION_ID != ''
-        uses: actions/upload-artifact@v4
-        with:
-          name: kestrel-win-unsigned
-          path: dist/*.exe
-          if-no-files-found: error
-      - name: Sign Windows executables via SignPath Foundation
-        if: matrix.platform == 'win' && vars.SIGNPATH_ORGANIZATION_ID != ''
-        uses: signpath/github-action-submit-signing-request@v3
-        with:
-          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
-          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
-          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG || 'kestrel' }}
-          signing-policy-slug: ${{ vars.SIGNPATH_POLICY_SLUG || 'release-signing' }}
-          artifact-configuration-slug: ${{ vars.SIGNPATH_ARTIFACT_CONFIG_SLUG || 'windows-exe' }}
-          github-artifact-id: ${{ steps.upload-unsigned-win.outputs.artifact-id }}
-          wait-for-completion: true
-          output-artifact-directory: dist-signed
-      - name: Upload signed Windows executables
-        if: matrix.platform == 'win' && vars.SIGNPATH_ORGANIZATION_ID != ''
-        uses: actions/upload-artifact@v4
-        with:
-          name: kestrel-win
-          path: dist-signed/*.exe
-          if-no-files-found: error
       - name: Upload build artifacts
-        if: matrix.platform != 'win' || vars.SIGNPATH_ORGANIZATION_ID == ''
         uses: actions/upload-artifact@v4
         with:
           name: kestrel-${{ matrix.platform }}
@@ -81,15 +53,30 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
-      - name: Remove intermediate unsigned Windows artifacts
-        run: rm -rf artifacts/kestrel-win-unsigned
+      - name: Generate SHA-256 checksums
+        working-directory: artifacts
+        run: |
+          shopt -s nullglob
+          for f in */*.exe */*.dmg */*.zip */*.AppImage */*.deb; do
+            if [ -f "$f" ]; then
+              printf "%s  %s\n" "$(sha256sum "$f" | awk '{print $1}')" "$(basename "$f")"
+            fi
+          done > SHA256SUMS.txt
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           fail_on_unmatched_files: false
+          body: |
+            ## Downloads
+            - **Windows:** `Kestrel-Setup-*.exe` or `Kestrel-*-Portable.exe` *(unsigned: if SmartScreen prompts, click **Run** or **More info → Run anyway**)*
+            - **macOS:** `Kestrel-*-arm64.dmg` (Apple Silicon) or `Kestrel-*-x64.dmg` (Intel) *(unsigned: Right-click → **Open** if Gatekeeper warns)*
+            - **Linux:** `Kestrel-*-x86_64.AppImage` or `.deb`
+
+            Verify any installer against `SHA256SUMS.txt`, or run directly from source with Node.js 20+ via `npm start`.
           files: |
             artifacts/**/*.exe
             artifacts/**/*.dmg
             artifacts/**/*.zip
             artifacts/**/*.AppImage
             artifacts/**/*.deb
+            artifacts/SHA256SUMS.txt
