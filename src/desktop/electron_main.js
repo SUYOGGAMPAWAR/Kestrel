@@ -1,0 +1,133 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { app, BrowserWindow, Menu, shell } from 'electron';
+import { Store } from '../core/store.js';
+import { startServer } from '../server.js';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const ICON_PATH = path.resolve(__dirname, '../../assets/kestrel-512.png');
+
+let mainWindow = null;
+let serverHandle = null;
+
+function resolveInitialWorkspace() {
+  const cwd = process.cwd();
+  const isUnusableRoot =
+    !cwd ||
+    cwd === '/' ||
+    cwd === path.parse(cwd).root ||
+    /\\Windows\\System32$/i.test(cwd) ||
+    cwd.includes('.app/Contents/');
+  if (!isUnusableRoot && fs.existsSync(cwd)) {
+    return cwd;
+  }
+  const defaultWs = path.join(os.homedir(), 'KestrelWorkspace');
+  fs.mkdirSync(defaultWs, { recursive: true });
+  return defaultWs;
+}
+
+function buildAppMenu() {
+  const isMac = process.platform === 'darwin';
+  const template = [
+    ...(isMac
+      ? [
+          {
+            label: app.name,
+            submenu: [
+              { role: 'about' },
+              { type: 'separator' },
+              { role: 'hide' },
+              { role: 'hideOthers' },
+              { role: 'unhide' },
+              { type: 'separator' },
+              { role: 'quit' },
+            ],
+          },
+        ]
+      : []),
+    {
+      label: 'Edit',
+      submenu: [
+        { role: 'undo' },
+        { role: 'redo' },
+        { type: 'separator' },
+        { role: 'cut' },
+        { role: 'copy' },
+        { role: 'paste' },
+        { role: 'selectAll' },
+      ],
+    },
+    {
+      label: 'View',
+      submenu: [
+        { role: 'reload' },
+        { role: 'forceReload' },
+        { role: 'toggleDevTools' },
+        { type: 'separator' },
+        { role: 'resetZoom' },
+        { role: 'zoomIn' },
+        { role: 'zoomOut' },
+        { role: 'togglefullscreen' },
+      ],
+    },
+  ];
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+}
+
+async function createWindow() {
+  const workspaceRoot = resolveInitialWorkspace();
+  const store = new Store({ workspaceRoot });
+  serverHandle = await startServer({ port: 0, host: '127.0.0.1', store });
+
+  mainWindow = new BrowserWindow({
+    width: 1380,
+    height: 880,
+    minWidth: 900,
+    minHeight: 620,
+    title: 'Kestrel',
+    backgroundColor: '#121110',
+    icon: ICON_PATH,
+    autoHideMenuBar: process.platform !== 'darwin',
+    webPreferences: {
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  });
+
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:\/\//i.test(url) && !url.startsWith(serverHandle.url)) {
+      shell.openExternal(url);
+    }
+    return { action: 'deny' };
+  });
+
+  await mainWindow.loadURL(serverHandle.url);
+  mainWindow.on('closed', () => {
+    mainWindow = null;
+  });
+}
+
+app.whenReady().then(async () => {
+  buildAppMenu();
+  await createWindow();
+  app.on('activate', async () => {
+    if (BrowserWindow.getAllWindows().length === 0) {
+      await createWindow();
+    }
+  });
+});
+
+app.on('before-quit', () => {
+  if (serverHandle?.server) {
+    serverHandle.server.closeAllConnections?.();
+    serverHandle.server.close();
+  }
+});
+
+app.on('window-all-closed', () => {
+  if (process.platform !== 'darwin') {
+    app.quit();
+  }
+});

@@ -8,6 +8,18 @@ Works across **Linux** (native GTK4/WebKitGTK app), **Windows & macOS** (standal
 
 ## Multi-Device Setup
 
+### 0. Download Prebuilt Installers (`.exe`, `.dmg`, `.AppImage`, `.deb`)
+- Download ready-to-run installers from the repository's **Releases** page (built automatically by [`.github/workflows/release.yml`](.github/workflows/release.yml) whenever a `v*` tag is pushed or triggered manually in **Actions**):
+  - **Windows:** `Kestrel-Setup-1.0.0.exe` (installer) or `Kestrel-1.0.0-Portable.exe`
+  - **macOS:** `Kestrel-1.0.0-arm64.dmg` (Apple Silicon) or `Kestrel-1.0.0-x64.dmg` (Intel)
+  - **Linux:** `Kestrel-1.0.0-x86_64.AppImage` or `.deb`
+
+To publish a release on GitHub:
+```bash
+git tag v1.0.0
+git push origin v1.0.0
+```
+
 ### 1. Linux (Native Desktop App + App Drawer)
 ```bash
 npm start            # Launches GTK4/Adwaita + WebKitGTK + VTE PTY terminal
