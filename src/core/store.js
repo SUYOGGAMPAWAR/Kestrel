@@ -453,6 +453,27 @@ export class Store {
       idx += 1;
     }
 
+    if (pluginData.pluginType === 'behavior' || !pluginData.agentSpec) {
+      const plugin = {
+        id: pluginId,
+        name: pluginData.name || pluginId,
+        pluginType: 'behavior',
+        domain: pluginData.domain || 'Behavior & Efficiency Rules',
+        summary: pluginData.summary || '',
+        capabilities: [...(pluginData.capabilities || [])],
+        behaviorRules: String(pluginData.behaviorRules || '').trim(),
+        enabled: true,
+        botId: '',
+        botHandle: '',
+        sourceLabel: pluginData.sourceLabel || 'Inline plugin',
+        sourcePreview: pluginData.sourcePreview || '',
+        installedAt: new Date().toISOString(),
+      };
+      this.state.plugins.push(plugin);
+      this.saveState();
+      return { plugin, bot: null };
+    }
+
     const bot = this.createBot({
       ...(pluginData.agentSpec || {}),
       name: pluginData.agentSpec?.name || pluginData.name,
@@ -473,9 +494,11 @@ export class Store {
     const plugin = {
       id: pluginId,
       name: pluginData.name || bot.name,
+      pluginType: 'agent',
       domain: pluginData.domain || bot.role,
       summary: pluginData.summary || '',
       capabilities: [...(bot.capabilities || [])],
+      behaviorRules: '',
       botId: bot.id,
       botHandle: bot.handle,
       sourceLabel: pluginData.sourceLabel || 'Inline plugin',

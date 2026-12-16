@@ -775,10 +775,72 @@ function extractExtraKeywords(text, limit = 8) {
     .map(([k]) => k);
 }
 
+function isBehaviorPluginSource(rawText, sourceLabel = '', meta = {}, matchedProfile = null) {
+  const combined = `${sourceLabel}\n${meta.name || ''}\n${meta.description || ''}\n${meta.role || ''}\n${rawText || ''}`;
+  const strongBehaviorRe = /\b(ponytail|caveman|karpathy|token[- ]?(?:saving|reduction|efficiency|budget|compress)|minimal[- ]?(?:code|diff|change)|no[- ]?overbuild|lazy[- ]?senior|rule[- ]?pack|coding[- ]?(?:guideline|standard|rule)|behavior[- ]?rule|prompt[- ]?compress)\b/i;
+  if (strongBehaviorRe.test(combined)) return true;
+  if (!matchedProfile && /\b(?:rules\/AGENTS\.md|CLAUDE\.md|AGENTS\.md)\b/i.test(combined)) {
+    return /\b(minimum|never|skip|concise|end your reply|smallest complete|no abstraction)\b/i.test(combined);
+  }
+  return false;
+}
+
+function extractConciseBehaviorRules(rawText, meta = {}) {
+  const src = String(meta.body || rawText || '')
+    .replace(/^===.*?===$/gm, '')
+    .replace(/```[\s\S]*?```/g, '')
+    .replace(/[#>*_`]+/g, ' ')
+    .split('\n')
+    .map((l) => l.trim())
+    .filter((l) => l.length >= 18 && !/^https?:\/\//i.test(l));
+  const picked = [];
+  let total = 0;
+  for (const line of src) {
+    if (picked.length >= 5 || total + line.length > 380) break;
+    picked.push(line);
+    total += line.length;
+  }
+  return picked.join(' · ') || String(meta.description || '').trim().slice(0, 320);
+}
+
 export function recognizePluginDeterministically(rawText, sourceLabel = 'Inline plugin') {
   const meta = parseFrontmatterOrMeta(rawText);
   const combined = `${meta.name}\n${meta.description}\n${meta.role}\n${meta.body}`;
   const matchedProfile = DOMAIN_PROFILES.find((p) => p.pattern.test(combined));
+  const isBehavior = isBehaviorPluginSource(rawText, sourceLabel, meta, matchedProfile);
+
+  if (isBehavior) {
+    const fallbackName = String(sourceLabel || '').split('/').pop()?.replace(/\.git$/i, '') || 'Behavior Rules';
+    const pluginName = cleanPluginDisplayName(meta.name, fallbackName);
+    const domain = 'Behavior & Efficiency Rules';
+    const behaviorRules = extractConciseBehaviorRules(rawText, meta);
+    const summary =
+      meta.description ||
+      `Global behavior/efficiency rules from ${pluginName} (applied to existing agents; no separate agent created).`;
+    const capabilities = [
+      ...new Set([
+        ...(meta.capabilities || []).map((c) => c.trim().toLowerCase()),
+        ...extractExtraKeywords(combined, 8),
+        sanitizeHandle(pluginName),
+      ]),
+    ]
+      .filter(Boolean)
+      .slice(0, 16);
+
+    return {
+      id: sanitizeHandle(pluginName),
+      name: pluginName,
+      pluginType: 'behavior',
+      domain,
+      summary: summary.slice(0, 220),
+      capabilities,
+      behaviorRules,
+      sourceLabel,
+      sourcePreview: String(rawText || '').trim().slice(0, 500),
+      agentSpec: null,
+    };
+  }
+
   const baseAgent = deterministicAgentSpec(meta.role || meta.name || meta.description || combined.slice(0, 240));
 
   const pluginName = cleanPluginDisplayName(
@@ -837,9 +899,11 @@ export function recognizePluginDeterministically(rawText, sourceLabel = 'Inline 
   return {
     id: sanitizeHandle(pluginName),
     name: pluginName,
+    pluginType: 'agent',
     domain,
     summary: summary.slice(0, 220),
     capabilities,
+    behaviorRules: '',
     sourceLabel,
     sourcePreview: String(rawText || '').trim().slice(0, 500),
     agentSpec,
@@ -850,14 +914,18 @@ function getRecognitionPrompt(hasMedia = false) {
   return [
     hasMedia
       ? 'Analyze the uploaded reel video or screenshot AND any accompanying caption text. Transcribe visible/spoken plugin names, authors, tools, CLI commands, and exact GitHub repo URLs (github.com/owner/repo). If no explicit github.com URL appears on screen, generate 1-3 short GitHub search queries (tool name, repo slug, author) in searchQueries.'
-      : 'Analyze the provided plugin specification and recognize its primary domain.',
-    'Design ONE dedicated single-purpose agent strictly scoped to that domain.',
-    'Allowed tools: ["list_files", "find_files", "grep_search", "read_file", "edit_file", "write_file", "run_shell", "fetch_url"].',
+      : 'Analyze the provided plugin specification and recognize what it is used for.',
+    'Classify "pluginType" carefully:',
+    '- "behavior": if the plugin defines coding/behavior/style/token-efficiency rules (e.g., token reduction like ponytail/caveman, concise replies, minimal-diff discipline, lint/design guidelines) that should govern EXISTING agents without creating a new agent.',
+    '- "agent": if the plugin provides a distinct domain specialist workflow (e.g., Game Dev, Godot, SEO, Security, Data Engineering) that merits a dedicated specialist worker.',
+    'Allowed tools for "agent" plugins: ["list_files", "find_files", "grep_search", "read_file", "edit_file", "write_file", "run_shell", "fetch_url"].',
     'Return strict JSON only (no markdown fences) with exact keys:',
     '{',
-    '  "pluginName": "Short specialist title, e.g. Game Developer",',
-    '  "domain": "Clear domain name",',
-    '  "summary": "1 sentence summary of what this plugin enables",',
+    '  "pluginName": "Short title, e.g. Ponytail or Game Developer",',
+    '  "pluginType": "agent|behavior",',
+    '  "domain": "Clear domain or rule category name",',
+    '  "summary": "1 sentence summary of what this plugin does",',
+    '  "behaviorRules": "If pluginType is behavior, 2-4 crisp rule sentences (<=350 chars); otherwise empty string",',
     '  "githubUrls": ["https://github.com/owner/repo"],',
     '  "searchQueries": ["tool-or-repo-name author"],',
     '  "extractedInstructions": "Concrete workflow, commands, and rules extracted from the source/reel",',
@@ -1036,31 +1104,46 @@ export async function installPluginFromSource(
       }
 
       const name = cleanPluginDisplayName(parsed.pluginName || parsed.agent?.name, fallback.name);
+      const pluginType =
+        parsed.pluginType === 'behavior' || fallback.pluginType === 'behavior'
+          ? 'behavior'
+          : 'agent';
       const domain = String(parsed.domain || fallback.domain).trim().slice(0, 80) || fallback.domain;
       const capabilities = Array.isArray(parsed.capabilities) && parsed.capabilities.length
         ? [...new Set([...parsed.capabilities.map((c) => String(c).trim().toLowerCase()), ...fallback.capabilities])].slice(0, 24)
         : fallback.capabilities;
 
-      const agentSpec = normalizeAgentSpec(
-        {
-          ...(parsed.agent || {}),
-          name: parsed.agent?.name || name,
-          handle: parsed.agent?.handle || sanitizeHandle(name),
-          systemPrompt:
-            parsed.agent?.systemPrompt ||
-            fallback.agentSpec.systemPrompt,
-          capabilities,
-          domainOnly: true,
-        },
-        `${domain} ${capabilities.join(' ')}`
-      );
+      const behaviorRules =
+        pluginType === 'behavior'
+          ? String(parsed.behaviorRules || fallback.behaviorRules || parsed.extractedInstructions || parsed.summary || '')
+              .replace(/\s+/g, ' ')
+              .trim()
+              .slice(0, 400)
+          : '';
+
+      const agentSpec =
+        pluginType === 'behavior'
+          ? null
+          : normalizeAgentSpec(
+              {
+                ...(parsed.agent || {}),
+                name: parsed.agent?.name || name,
+                handle: parsed.agent?.handle || sanitizeHandle(name),
+                systemPrompt: parsed.agent?.systemPrompt || fallback.agentSpec?.systemPrompt || '',
+                capabilities,
+                domainOnly: true,
+              },
+              `${domain} ${capabilities.join(' ')}`
+            );
 
       pluginData = {
         id: sanitizeHandle(name),
         name,
+        pluginType,
         domain,
         summary: String(parsed.summary || fallback.summary).trim().slice(0, 220),
         capabilities,
+        behaviorRules,
         sourceLabel,
         sourcePreview: fallback.sourcePreview || String(parsed.extractedInstructions || parsed.summary || '').slice(0, 500),
         agentSpec,
@@ -1071,7 +1154,11 @@ export async function installPluginFromSource(
     }
   }
 
-  onStage?.('install', { name: pluginData.name, handle: pluginData.agentSpec?.handle });
+  onStage?.('install', {
+    name: pluginData.name,
+    pluginType: pluginData.pluginType || 'agent',
+    handle: pluginData.agentSpec?.handle || '',
+  });
   const installed = store.installPlugin(pluginData, { joinRooms });
   return {
     ...installed,

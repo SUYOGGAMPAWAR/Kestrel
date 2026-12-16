@@ -1837,3 +1837,41 @@ test('debate mode automatically executes consensus edits via write-capable agent
     fs.rmSync(base, { recursive: true, force: true });
   }
 });
+
+test('normal conversations use 1 best-performing model without co-working and behavior plugins like ponytail apply rules without creating an agent', async () => {
+  const { base, homeDir, workspaceRoot } = makeTempDirs();
+  try {
+    const store = new Store({ homeDir, workspaceRoot });
+    const initialBotCount = store.state.bots.length;
+
+    const behaviorRes = await installPluginFromSource(
+      'Name: Ponytail\nDescription: Token-saving lazy senior dev mode that minimizes code and skips unrequested abstractions.\nRule: Write minimum code, skip boilerplate, end reply with 1-2 lines on what was skipped.',
+      store,
+      { joinRooms: true }
+    );
+    assert.equal(behaviorRes.plugin.pluginType, 'behavior');
+    assert.equal(behaviorRes.bot, null);
+    assert.equal(store.state.bots.length, initialBotCount);
+    assert.ok(behaviorRes.plugin.behaviorRules.length > 0);
+
+    const normalChat = store.createConversation({ name: 'Research Q&A', projectId: null });
+    const engine = new Engine(store);
+    const events = [];
+    const msgs = await engine.sendMessage({
+      channelId: normalChat.id,
+      prompt: 'Research and compare consensus algorithms for distributed KV stores',
+      onEvent: (e) => events.push(e.type),
+    });
+
+    assert.equal(msgs.length, 1);
+    assert.equal(events.includes('capability_triage'), false);
+    assert.equal(events.includes('debate_phase'), false);
+
+    // Removing behavior plugin cleans up without deleting any built-in agent
+    store.removePlugin(behaviorRes.plugin.id);
+    assert.equal(store.state.plugins.length, 0);
+    assert.equal(store.state.bots.length, initialBotCount);
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});

@@ -125,6 +125,42 @@ function normalizeTurnsForBot(messages, botName, trailingDirective = '') {
   return merged;
 }
 
+function selectBestSingleBotForNormalChat(prompt, bots, store, workspaceInfo = '') {
+  if (!Array.isArray(bots) || !bots.length) return null;
+  if (bots.length === 1) return bots[0];
+  const taskType = classifyTaskCategory(prompt, workspaceInfo);
+  const botStats = store?.state?.learning?.botStats || {};
+  const isComplex = String(prompt || '').trim().length > 140 || /\b(research|analy[sz]e|compare|design|explain|deep|architecture|strategy|benchmark)\b/i.test(prompt);
+
+  let best = bots[0];
+  let bestScore = -Infinity;
+  for (const bot of bots) {
+    const peers = bots.filter((p) => p.id !== bot.id);
+    const local = evaluateBotCapabilityLocal(bot, prompt, peers, workspaceInfo);
+    const st = botStats[`${taskType}::${bot.id}`];
+    const rlBonus = st?.pulls ? (st.avgReward - 0.5) * 0.25 : 0;
+    const tierBonus = isComplex
+      ? bot.preferredTier === 'frontier'
+        ? 0.1
+        : bot.preferredTier === 'balanced'
+          ? 0.08
+          : 0.02
+      : bot.preferredTier === 'balanced'
+        ? 0.09
+        : bot.preferredTier === 'fast'
+          ? 0.06
+          : 0.04;
+    const domainPenalty = (bot.pluginId || bot.domainOnly) && !local.capable ? -0.35 : 0;
+    const generalistBonus = ['researcher', 'architect', 'coder'].includes(bot.id) ? 0.06 : 0;
+    const score = (local.capable ? local.confidence : local.confidence * 0.4) + rlBonus + tierBonus + generalistBonus + domainPenalty;
+    if (score > bestScore) {
+      bestScore = score;
+      best = bot;
+    }
+  }
+  return best;
+}
+
 function pickDebateModerator(bots, triage = null) {
   if (triage?.assessments?.length) {
     const scoreById = new Map(triage.assessments.map((a) => [a.botId, a]));
@@ -653,12 +689,21 @@ export class Engine {
           .map((l) => `- [${l.taskType}${l.botHandle ? ` · ${l.botHandle}` : ''}] ${l.summary}`)
           .join('\n')}`
       : '';
+    const activeBehaviorPlugins = (this.store.state.plugins || []).filter(
+      (p) => p.pluginType === 'behavior' && p.enabled !== false && p.behaviorRules
+    );
+    const behaviorBlock = activeBehaviorPlugins.length
+      ? `Active Behavior / Efficiency Plugins:\n${activeBehaviorPlugins
+          .map((p) => `- [${p.name}]: ${p.behaviorRules}`)
+          .join('\n')}`
+      : '';
     const systemPrompt = [
       bot.systemPrompt,
       HIGH_CALIBER_PREAMBLE,
+      behaviorBlock,
       workspaceInfo,
       memoryBlock,
-      channel.kind === 'room' || channel.kind === 'chat'
+      channel.kind === 'room' || (channel.kind === 'chat' && channel.projectId)
         ? `Workspace ${channel.kind === 'room' ? 'room' : 'conversation'}: ${channel.name}. Team peers: ${roomBots.map((b) => `@${b.handle} (${b.role})`).join(', ')}.`
         : '',
     ]
@@ -1323,7 +1368,9 @@ export class Engine {
                 steps[0].status = 'done';
                 steps[1].status = 'done';
                 steps[2].status = 'done';
-                if (info?.handle) {
+                if (info?.pluginType === 'behavior') {
+                  steps[3].label = `Apply ${info.name || 'behavior'} rules globally`;
+                } else if (info?.handle) {
                   steps[3].label = `Create @${info.handle} & enroll in rooms`;
                 }
                 steps[3].status = 'in_progress';
@@ -1337,37 +1384,50 @@ export class Engine {
         pushPlan();
         if (!out.batch && out.results.length === 1) {
           const { plugin, bot, recognizedBy, searchQueryUsed, discoveredRepoUrl } = out.results[0];
-          importedBot = { id: bot.id, handle: bot.handle, name: bot.name };
-          replyText = [
-            `### Imported Plugin: **${plugin.name}**`,
-            `- **Domain recognized:** ${plugin.domain} *(via \`${recognizedBy}\`)*`,
-            `- **Dedicated worker created:** \`@${bot.handle}\` (${bot.name})`,
-            `- **Source:** \`${plugin.sourceLabel}\``,
-            ...(searchQueryUsed ? [`- **Internet / GitHub search query:** \`${searchQueryUsed}\``] : []),
-            ...(discoveredRepoUrl ? [`- **Resolved repo:** ${discoveredRepoUrl}`] : []),
-            `- **Capabilities:** ${(plugin.capabilities || []).join(', ')}`,
-            `- **Tools:** \`[${(bot.tools || []).join(', ')}]\``,
-            '',
-            `> ${plugin.summary}`,
-            '',
-            `\`@${bot.handle}\` now has its own workspace thread and has been added to team rooms so \`@all\` automatically evaluates it for matching tasks.`,
-          ].join('\n');
+          if (bot) {
+            importedBot = { id: bot.id, handle: bot.handle, name: bot.name };
+          }
+          replyText = plugin.pluginType === 'behavior' || !bot
+            ? [
+                `### Imported Behavior Plugin: **${plugin.name}**`,
+                `- **Purpose recognized:** ${plugin.domain} *(via \`${recognizedBy}\`)*`,
+                `- **Agent creation:** Skipped (rules apply globally to existing agents)`,
+                `- **Source:** \`${plugin.sourceLabel}\``,
+                ...(searchQueryUsed ? [`- **Internet / GitHub search query:** \`${searchQueryUsed}\``] : []),
+                ...(discoveredRepoUrl ? [`- **Resolved repo:** ${discoveredRepoUrl}`] : []),
+                ...(plugin.behaviorRules ? [`- **Applied rules:** ${plugin.behaviorRules}`] : []),
+                '',
+                `> ${plugin.summary}`,
+              ].join('\n')
+            : [
+                `### Imported Plugin: **${plugin.name}**`,
+                `- **Domain recognized:** ${plugin.domain} *(via \`${recognizedBy}\`)*`,
+                `- **Dedicated worker created:** \`@${bot.handle}\` (${bot.name})`,
+                `- **Source:** \`${plugin.sourceLabel}\``,
+                ...(searchQueryUsed ? [`- **Internet / GitHub search query:** \`${searchQueryUsed}\``] : []),
+                ...(discoveredRepoUrl ? [`- **Resolved repo:** ${discoveredRepoUrl}`] : []),
+                `- **Capabilities:** ${(plugin.capabilities || []).join(', ')}`,
+                `- **Tools:** \`[${(bot.tools || []).join(', ')}]\``,
+                '',
+                `> ${plugin.summary}`,
+                '',
+                `\`@${bot.handle}\` now has its own workspace thread and has been added to team rooms so \`@all\` automatically evaluates it for matching tasks.`,
+              ].join('\n');
         } else {
-          const lastImported = out.results[out.results.length - 1];
-          if (lastImported?.bot) {
-            importedBot = { id: lastImported.bot.id, handle: lastImported.bot.handle, name: lastImported.bot.name };
+          const lastBotItem = [...out.results].reverse().find((r) => r.bot);
+          if (lastBotItem?.bot) {
+            importedBot = { id: lastBotItem.bot.id, handle: lastBotItem.bot.handle, name: lastBotItem.bot.name };
           }
           replyText = [
             `### Imported ${out.results.length} Plugins`,
-            ...out.results.map(
-              ({ plugin, bot, recognizedBy }) =>
-                `- **${plugin.name}** → \`@${bot.handle}\` (${plugin.domain}, \`${recognizedBy}\`) — [${(plugin.capabilities || []).slice(0, 6).join(', ')}]`
+            ...out.results.map(({ plugin, bot, recognizedBy }) =>
+              plugin.pluginType === 'behavior' || !bot
+                ? `- **${plugin.name}** → Behavior / Rules (${plugin.domain}, \`${recognizedBy}\`) — applied globally`
+                : `- **${plugin.name}** → \`@${bot.handle}\` (${plugin.domain}, \`${recognizedBy}\`) — [${(plugin.capabilities || []).slice(0, 6).join(', ')}]`
             ),
             ...(out.errors?.length
               ? ['', '**Failed / skipped links:**', ...out.errors.map((e) => `- \`${e.source}\`: ${e.error}`)]
               : []),
-            '',
-            `All ${out.results.length} specialist workers now have their own threads and are enrolled in team rooms so \`@all\` evaluates them automatically.`,
           ].join('\n');
         }
       } catch (err) {
@@ -1431,7 +1491,36 @@ export class Engine {
 
     const EXEC_TASK_RE = /\b(implement|build|create|fix|edit|write|patch|refactor|scaffold|test|run|complete|finish|apply|add|make|update|change|ship|port|setup|install|integrate|code|do\s+it|execute)\b/i;
 
-    const isMultiAgent = (channel.kind === 'room' || channel.kind === 'chat') && roomBots.length >= 2;
+    const isNormalSoloConvo = channel.kind === 'chat' && !channel.projectId;
+    if (isNormalSoloConvo && roomBots.length >= 1) {
+      const explicitMatch = hasExplicitBotMention(prompt, roomBots);
+      const chosenBot = explicitMatch
+        ? selectRoomBots(prompt, channel, this.store)[0]
+        : selectBestSingleBotForNormalChat(
+            prompt,
+            roomBots,
+            this.store,
+            getWorkspaceSnapshot(this.store.getChannelWorkspaceRoot(channel))
+          );
+      const { message } = await this.runSingleBotTurn({
+        channel,
+        bot: chosenBot,
+        turnPrompt: prompt,
+        delegatedBy: null,
+        depth: 0,
+        roomBots: [chosenBot],
+        allowDelegation: false,
+        attachments,
+        overrideMode,
+        overrideModel,
+        onEvent,
+        requestApproval,
+        signal,
+      });
+      return [message];
+    }
+
+    const isMultiAgent = (channel.kind === 'room' || (channel.kind === 'chat' && Boolean(channel.projectId))) && roomBots.length >= 2;
     if (mode === 'debate' && isMultiAgent) {
       return this.runDebate({
         channel,

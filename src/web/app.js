@@ -785,17 +785,17 @@ function renderTopbar() {
   if (!d || !ch) return;
 
   const isImporter = ch.kind === 'importer';
-  const isMultiAgent = ch.kind === 'room' || ch.kind === 'chat';
   const project = ch.projectId ? (d.projects || []).find((p) => p.id === ch.projectId) : null;
+  const isMultiAgent = ch.kind === 'room' || (ch.kind === 'chat' && Boolean(project));
   const bot = ch.kind === 'dm' ? d.bots.find((b) => b.id === ch.botIds[0]) : null;
   el('channelTitle').textContent = ch.kind === 'room' ? `#${ch.name}` : ch.name;
   el('channelSubtitle').textContent =
     isImporter
-      ? 'Paste Reel links, GitHub .git repos, captions, or .mp4 / screenshots to spawn workers'
+      ? 'Paste Reel links, GitHub .git repos, captions, or .mp4 / screenshots to install plugins'
       : ch.kind === 'chat'
         ? project
           ? `Project: ${project.path} · ${ch.botIds.length} agents`
-          : `Normal conversation · ${ch.botIds.length} agents`
+          : 'Normal conversation · 1 efficient best-performing model (no co-working)'
         : ch.kind === 'room'
           ? `${ch.botIds.length} agents (${ch.botIds.map((id) => `@${id}`).join(', ')})`
           : bot?.role || 'Agent';
@@ -1000,7 +1000,7 @@ function renderMessages() {
               ? 'Debate mode active: agents give opening positions, critique each other across Round 2, and deliver one verified consensus verdict.'
               : project
                 ? `Scoped to ${project.path}. Every agent inspects each task against peers: non-capable sit out, 1 capable executes solo, and 2+ either collaborate or use ensemble scoring to pick the best agent.`
-                : 'Normal conversation with automatic team caliber routing: every agent compares itself to peers so only capable specialists engage—collaborating or running ensemble scoring to pick the best answer.'
+                : 'Normal conversation: 1 efficient, best-performing model answers directly for research, writing, and Q&A (no multi-agent co-working).'
             : `${bot?.role || 'Agent workspace'}. Agents verify files before making claims and route between Fast, Balanced, and Frontier models automatically.`
       )}</p>
       <div class="starter-list"></div>
@@ -2018,8 +2018,12 @@ function renderPluginsList() {
       (p) => `
       <div class="preset-row">
         <div class="preset-info">
-          <div class="preset-title">${escapeHtml(p.name)} <span class="mono" style="font-size:11px;color:var(--accent)">@${escapeHtml(p.botHandle || p.botId)}</span> · <span style="font-size:11.5px;color:var(--text-muted)">${escapeHtml(p.domain)}</span></div>
-          <div class="preset-desc">${escapeHtml(p.summary || p.sourceLabel)}</div>
+          <div class="preset-title">${escapeHtml(p.name)} ${
+            p.pluginType === 'behavior' || !p.botHandle
+              ? '<span class="mono" style="font-size:11px;color:var(--ok)">behavior / rules</span>'
+              : `<span class="mono" style="font-size:11px;color:var(--accent)">@${escapeHtml(p.botHandle || p.botId)}</span>`
+          } · <span style="font-size:11.5px;color:var(--text-muted)">${escapeHtml(p.domain)}</span></div>
+          <div class="preset-desc">${escapeHtml(p.behaviorRules || p.summary || p.sourceLabel)}</div>
           <div class="cap-pills">${(p.capabilities || []).slice(0, 6).map((c) => `<span class="cap-pill mono">${escapeHtml(c)}</span>`).join('')}</div>
         </div>
         <button type="button" class="danger-btn remove-plugin-btn" data-plugin-id="${escapeHtml(p.id)}">Remove</button>
