@@ -8,7 +8,7 @@ ENV NODE_ENV=production \
 WORKDIR /app
 
 COPY package*.json ./
-RUN npm ci --omit=dev || true
+RUN npm install --omit=dev --no-audit --no-fund
 
 COPY bin ./bin
 COPY src ./src

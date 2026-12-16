@@ -579,8 +579,20 @@ export async function invokeModel({ store, bot, route, systemPrompt, summary, me
   }
 
   const providerId = route.model.provider;
+  const ollamaTarget = providerId === 'ollama' ? store.getOllamaTarget() : null;
+  let isLocalTarget = false;
+  if (ollamaTarget && !ollamaTarget.isCloud) {
+    try {
+      const u = new URL(ollamaTarget.baseUrl);
+      const h = u.hostname.replace(/^\[|\]$/g, '').toLowerCase();
+      isLocalTarget = h === '127.0.0.1' || h === 'localhost' || h === '::1';
+    } catch {
+      isLocalTarget = false;
+    }
+  }
   const gov = applyGovernanceToRequest({
     providerId,
+    isLocalTarget,
     system,
     summary,
     messages: prepared,
@@ -599,7 +611,7 @@ export async function invokeModel({ store, bot, route, systemPrompt, summary, me
   }
 
   if (providerId === 'ollama') {
-    const target = store.getOllamaTarget();
+    const target = ollamaTarget || store.getOllamaTarget();
     return callOpenAiCompatible({
       providerId,
       apiKey: target.apiKey,

@@ -2275,6 +2275,26 @@ function wireEvents() {
     }
   });
 
+  el('promptInput').addEventListener('paste', async (e) => {
+    const items = [...(e.clipboardData?.items || [])];
+    const imgItem = items.find((it) => it.type && it.type.startsWith('image/'));
+    if (!imgItem) return;
+    const file = imgItem.getAsFile();
+    if (!file) return;
+    e.preventDefault();
+    try {
+      const picked = await readPickedFile(file);
+      if (picked.kind === 'media') {
+        state.chatMedia = picked.media;
+        if (el('chatMediaLabel')) el('chatMediaLabel').textContent = `Pasted screenshot (${Math.max(1, Math.round(file.size / 1024))} KB)`;
+        if (el('chatMediaPill')) el('chatMediaPill').hidden = false;
+      }
+    } catch (err) {
+      state.streamError = err.message;
+      renderMessages();
+    }
+  });
+
   el('promptInput').addEventListener('input', (e) => {
     e.target.style.height = 'auto';
     e.target.style.height = `${Math.min(160, e.target.scrollHeight)}px`;

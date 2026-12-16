@@ -6,7 +6,7 @@
 ```bash
 npm install
 npm start            # Launches GTK4/WebKitGTK desktop app + built-in CLI
-npm run serve        # Launches headless web/API server on 127.0.0.1:4173
+npm run web        # Launches headless web/API server on 127.0.0.1:4173
 ```
 
 ### Production Container (Docker Compose)

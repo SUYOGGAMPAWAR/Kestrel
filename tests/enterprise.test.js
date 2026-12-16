@@ -272,3 +272,41 @@ test('evaluation suite, observability (/health, /metrics), RAG/eval endpoints, a
     fs.rmSync(base, { recursive: true, force: true });
   }
 });
+
+test('security hardening: symlink containment, IPv6/CGNAT SSRF, remote Ollama governance, and international PII', async () => {
+  const { resolveSafePath, validatePublicUrl } = await import('../src/core/tools.js');
+  const { applyGovernanceToRequest, redactSensitiveText } = await import('../src/core/governance.js');
+
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'kestrel-sec-'));
+  const ws = path.join(base, 'ws');
+  const outsideFile = path.join(base, 'secret.txt');
+  fs.mkdirSync(ws, { recursive: true });
+  fs.writeFileSync(outsideFile, 'SECRET_OUTSIDE\n', 'utf8');
+  fs.symlinkSync(outsideFile, path.join(ws, 'leak.txt'));
+
+  try {
+    assert.throws(() => resolveSafePath(ws, 'leak.txt'), /symlink/i);
+    assert.equal(validatePublicUrl('http://[::1]:8080/').ok, false);
+    assert.equal(validatePublicUrl('http://[::ffff:127.0.0.1]/').ok, false);
+    assert.equal(validatePublicUrl('http://100.64.0.1/').ok, false);
+
+    assert.throws(
+      () =>
+        applyGovernanceToRequest({
+          providerId: 'ollama',
+          isLocalTarget: false,
+          system: 'test',
+          messages: [{ role: 'user', content: 'hi' }],
+          governance: { privacyMode: 'local_only' },
+        }),
+      (err) => err.governanceBlocked === true && err.status === 403
+    );
+
+    const scrubbed = redactSensitiveText('PAN ABCDE1234F, Aadhaar 1234 5678 9012, Phone +91 9876543210');
+    assert.match(scrubbed.text, /\[REDACTED:PAN\]/);
+    assert.match(scrubbed.text, /\[REDACTED:AADHAAR\]/);
+    assert.match(scrubbed.text, /\[REDACTED:PHONE\]/);
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});

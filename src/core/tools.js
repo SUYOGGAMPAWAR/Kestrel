@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import dns from 'node:dns/promises';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { buildRagIndex, queryRagIndex } from './rag.js';
@@ -126,13 +127,38 @@ export const TOOL_DEFINITIONS = [
   },
 ];
 
+function isInsideRoot(rootDir, targetDir) {
+  const rel = path.relative(rootDir, targetDir);
+  return !rel.startsWith('..') && !path.isAbsolute(rel);
+}
+
 export function resolveSafePath(workspaceRoot, targetPath = '.') {
   const root = path.resolve(workspaceRoot || process.cwd());
   const resolved = path.resolve(root, targetPath || '.');
-  const rel = path.relative(root, resolved);
-  if (rel.startsWith('..') || path.isAbsolute(rel)) {
+  if (!isInsideRoot(root, resolved)) {
     throw new Error(`Path escapes workspace root: ${targetPath}`);
   }
+
+  const realRoot = fs.existsSync(root) ? fs.realpathSync(root) : root;
+  if (fs.existsSync(resolved)) {
+    const realTarget = fs.realpathSync(resolved);
+    if (!isInsideRoot(realRoot, realTarget)) {
+      throw new Error(`Path escapes workspace root via symlink: ${targetPath}`);
+    }
+  } else {
+    let ancestor = path.dirname(resolved);
+    while (ancestor && ancestor !== path.dirname(ancestor) && !fs.existsSync(ancestor)) {
+      ancestor = path.dirname(ancestor);
+    }
+    if (ancestor && fs.existsSync(ancestor)) {
+      const realAncestor = fs.realpathSync(ancestor);
+      if (!isInsideRoot(realRoot, realAncestor)) {
+        throw new Error(`Path escapes workspace root via symlink: ${targetPath}`);
+      }
+    }
+  }
+
+  const rel = path.relative(root, resolved);
   return { root, resolved, rel: (rel || '.').replace(/\\/g, '/') };
 }
 
@@ -232,11 +258,30 @@ export function buildApprovalDiff(toolCall, workspaceRoot) {
 }
 
 export function isPrivateOrLocalHost(hostname) {
-  const host = String(hostname || '').toLowerCase();
-  if (!host || host === 'localhost' || host.endsWith('.local')) return true;
+  let host = String(hostname || '').trim().toLowerCase();
+  if (host.startsWith('[') && host.endsWith(']')) {
+    host = host.slice(1, -1);
+  }
+  if (!host || host === 'localhost' || host.endsWith('.local') || host.endsWith('.internal')) return true;
+
+  // Handle IPv4-mapped IPv6 addresses (e.g. ::ffff:127.0.0.1)
+  if (host.startsWith('::ffff:')) {
+    const mapped = host.slice(7);
+    if (/^\d+\.\d+\.\d+\.\d+$/.test(mapped)) {
+      return isPrivateOrLocalHost(mapped);
+    }
+  }
+
+  // IPv4 private, loopback, link-local, CGNAT (100.64.0.0/10), unspecified, multicast/reserved
   if (/^(127\.|10\.|192\.168\.|169\.254\.|0\.)/.test(host)) return true;
   if (/^172\.(1[6-9]|2\d|3[01])\./.test(host)) return true;
-  if (host === '::1' || host.startsWith('fc') || host.startsWith('fd') || host.startsWith('fe80:')) return true;
+  if (/^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(host)) return true;
+  if (/^(22[4-9]|23\d|24\d|25[0-5])\./.test(host)) return true;
+
+  // IPv6 loopback, unspecified, ULA (fc00::/7), link-local (fe80::/10)
+  if (host === '::1' || host === '::' || host.startsWith('fc') || host.startsWith('fd') || host.startsWith('fe80:') || host.startsWith('ff')) {
+    return true;
+  }
   return false;
 }
 
@@ -308,14 +353,50 @@ export function validatePublicUrl(url) {
   return { ok: true, parsedUrl };
 }
 
-export async function fetchPublicUrl(url, { raw = false } = {}) {
+async function validatePublicUrlWithDns(url) {
   const check = validatePublicUrl(url);
   if (!check.ok) return check;
+  const host = check.parsedUrl.hostname.replace(/^\[|\]$/g, '');
+  if (/^\d+\.\d+\.\d+\.\d+$/.test(host) || host.includes(':')) {
+    return check;
+  }
+  try {
+    const records = await dns.lookup(host, { all: true });
+    for (const rec of records) {
+      if (isPrivateOrLocalHost(rec.address)) {
+        return { ok: false, error: 'Resolved IP address is private or local' };
+      }
+    }
+  } catch {
+    // Allow fetch() to surface DNS resolution errors if lookup fails
+  }
+  return check;
+}
 
+async function safePublicFetch(url, { signal, maxRedirects = 5 } = {}) {
+  let currentUrl = String(url || '');
+  for (let hop = 0; hop <= maxRedirects; hop += 1) {
+    const check = await validatePublicUrlWithDns(currentUrl);
+    if (!check.ok) return check;
+    const res = await fetch(check.parsedUrl.toString(), { signal, redirect: 'manual' });
+    if (res.status >= 300 && res.status < 400) {
+      const loc = res.headers.get('location');
+      if (!loc) return { ok: false, error: `HTTP ${res.status} redirect without Location` };
+      currentUrl = new URL(loc, check.parsedUrl).toString();
+      continue;
+    }
+    return { ok: true, res, finalUrl: res.url || check.parsedUrl.toString() };
+  }
+  return { ok: false, error: 'Too many redirects' };
+}
+
+export async function fetchPublicUrl(url, { raw = false } = {}) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 8000);
   try {
-    const res = await fetch(check.parsedUrl.toString(), { signal: controller.signal });
+    const fetched = await safePublicFetch(url, { signal: controller.signal });
+    if (!fetched.ok) return fetched;
+    const { res, finalUrl } = fetched;
     if (!res.ok) return { ok: false, error: `HTTP ${res.status}` };
     const text = await res.text();
     const isHtml = !raw && /<(?:html|head|meta|title)\b/i.test(text);
@@ -329,7 +410,7 @@ export async function fetchPublicUrl(url, { raw = false } = {}) {
     const content = raw ? text.slice(0, 24000) : `${extracted.prefix}${cleaned}`.slice(0, 16000);
     return {
       ok: true,
-      url: res.url || check.parsedUrl.toString(),
+      url: finalUrl,
       content,
       meta: extracted.meta,
       mediaUrls: extracted.mediaUrls,
@@ -342,13 +423,12 @@ export async function fetchPublicUrl(url, { raw = false } = {}) {
 }
 
 export async function fetchPublicMedia(url, { maxBytes = 20 * 1024 * 1024 } = {}) {
-  const check = validatePublicUrl(url);
-  if (!check.ok) return check;
-
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 15000);
   try {
-    const res = await fetch(check.parsedUrl.toString(), { signal: controller.signal });
+    const fetched = await safePublicFetch(url, { signal: controller.signal });
+    if (!fetched.ok) return fetched;
+    const { res } = fetched;
     if (!res.ok) return { ok: false, error: `HTTP ${res.status}` };
     const contentLen = Number(res.headers.get('content-length') || 0);
     if (contentLen > maxBytes) {
@@ -389,6 +469,7 @@ export function executeShellCommand(command, { cwd, timeoutMs = 60000, onData } 
       : spawn(unixShell, [unixShell.endsWith('bash') ? '-lc' : '-c', command], {
           cwd: cwd || process.cwd(),
           env: process.env,
+          detached: true,
         });
 
     let stdout = '';
@@ -397,7 +478,17 @@ export function executeShellCommand(command, { cwd, timeoutMs = 60000, onData } 
 
     const timer = setTimeout(() => {
       timedOut = true;
-      child.kill('SIGTERM');
+      if (process.platform === 'win32' && child.pid) {
+        spawn('taskkill', ['/pid', String(child.pid), '/t', '/f'], { windowsHide: true });
+      } else if (child.pid) {
+        try {
+          process.kill(-child.pid, 'SIGTERM');
+        } catch {
+          child.kill('SIGTERM');
+        }
+      } else {
+        child.kill('SIGTERM');
+      }
     }, timeoutMs);
 
     child.stdout.on('data', (chunk) => {

@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
@@ -32,20 +33,32 @@ const MIME_TYPES = {
 
 function readJsonBody(req, maxBytes = 2 * 1024 * 1024) {
   return new Promise((resolve, reject) => {
-    let raw = '';
+    const chunks = [];
+    let totalBytes = 0;
+    let tooLarge = false;
     req.on('data', (chunk) => {
-      raw += chunk;
-      if (raw.length > maxBytes) {
-        reject(new Error('Request body too large'));
-        req.destroy();
+      if (tooLarge) return;
+      totalBytes += chunk.length;
+      if (totalBytes > maxBytes) {
+        tooLarge = true;
+        const err = new Error('Request body too large');
+        err.status = 413;
+        reject(err);
+        req.resume();
+        return;
       }
+      chunks.push(chunk);
     });
     req.on('end', () => {
+      if (tooLarge) return;
+      const raw = Buffer.concat(chunks).toString('utf8');
       if (!raw.trim()) return resolve({});
       try {
         resolve(JSON.parse(raw));
       } catch {
-        reject(new Error('Invalid JSON payload'));
+        const err = new Error('Invalid JSON payload');
+        err.status = 400;
+        reject(err);
       }
     });
     req.on('error', reject);
@@ -145,6 +158,7 @@ export function createAppServer({ store, engine } = {}) {
   const appStore = store || new Store();
   const appEngine = engine || new Engine(appStore);
   const pendingApprovals = new Map();
+  const rateLimiter = new Map();
   let terminalCwd = appStore.state.workspaceRoot || process.cwd();
 
   // Auto-discover Ollama / OpenRouter / Groq / Cerebras models in background when configured without models yet
@@ -247,6 +261,20 @@ export function createAppServer({ store, engine } = {}) {
         res.writeHead(200, { 'Content-Type': 'text/plain; version=0.0.4; charset=utf-8' });
         res.end(`${lines.join('\n')}\n`);
         return;
+      }
+
+      if (pathname.startsWith('/api/')) {
+        const ip = req.socket?.remoteAddress || 'unknown';
+        const now = Date.now();
+        let rl = rateLimiter.get(ip);
+        if (!rl || now - rl.windowStart > 60_000) {
+          rl = { windowStart: now, count: 0 };
+          rateLimiter.set(ip, rl);
+        }
+        rl.count += 1;
+        if (rl.count > 240) {
+          return sendJson(res, 429, { error: 'Too many requests. Please slow down.' });
+        }
       }
 
       if (pathname.startsWith('/api/') && !verifyApiRequestAuth(req, appStore.getGovernance())) {
@@ -733,7 +761,7 @@ export function createAppServer({ store, engine } = {}) {
       sendJson(res, 404, { error: 'Not found' });
     } catch (err) {
       if (!res.headersSent) {
-        sendJson(res, 500, { error: err.message });
+        sendJson(res, Number(err.status) || 500, { error: err.message });
       } else {
         res.end();
       }
@@ -746,6 +774,12 @@ export function createAppServer({ store, engine } = {}) {
 
 export function startServer({ port = 4173, host = '127.0.0.1', store } = {}) {
   const { server, store: appStore, engine } = createAppServer({ store });
+  const isLoopback = host === '127.0.0.1' || host === 'localhost' || host === '::1';
+  if (!isLoopback && !appStore.getGovernance().apiAuthToken) {
+    const sessionToken = crypto.randomBytes(24).toString('hex');
+    appStore.setGovernance({ apiAuthToken: sessionToken });
+    console.warn(`[Kestrel Security] Non-loopback bind (${host}) without API token: generated bearer token ${sessionToken}`);
+  }
   return new Promise((resolve) => {
     server.listen(port, host, () => {
       const addr = server.address();

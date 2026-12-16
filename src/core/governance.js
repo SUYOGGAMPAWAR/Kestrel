@@ -14,6 +14,7 @@ export function normalizeGovernanceConfig(raw = {}) {
     approvedDataDirs,
     apiAuthToken: String(raw.apiAuthToken || '').trim(),
     auditEnabled: raw.auditEnabled !== false,
+    blockCloudAttachments: Boolean(raw.blockCloudAttachments),
   };
 }
 
@@ -56,9 +57,15 @@ export function redactSensitiveText(input) {
   );
 
   replaceCount(
-    /\b(?:sk-ant-[A-Za-z0-9_-]{12,}|sk-(?:proj-|svcacct-)?[A-Za-z0-9_-]{16,}|AIza[0-9A-Za-z_-]{25,}|gsk_[A-Za-z0-9]{16,}|nvapi-[A-Za-z0-9_-]{16,}|ghp_[A-Za-z0-9]{20,})\b/g,
+    /\b(?:sk-ant-[A-Za-z0-9_-]{12,}|sk-(?:proj-|svcacct-)?[A-Za-z0-9_-]{16,}|AIza[0-9A-Za-z_-]{25,}|gsk_[A-Za-z0-9]{16,}|nvapi-[A-Za-z0-9_-]{16,}|ghp_[A-Za-z0-9]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16})\b/g,
     'api_key',
     '[REDACTED:API_KEY]'
+  );
+
+  replaceCount(
+    /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g,
+    'jwt',
+    '[REDACTED:JWT]'
   );
 
   replaceCount(
@@ -68,6 +75,9 @@ export function redactSensitiveText(input) {
   );
 
   replaceCount(/\b\d{3}-\d{2}-\d{4}\b/g, 'ssn', '[REDACTED:SSN]');
+  replaceCount(/\b[A-Z]{5}\d{4}[A-Z]\b/g, 'pan', '[REDACTED:PAN]');
+  replaceCount(/\b\d{4}\s\d{4}\s\d{4}\b/g, 'aadhaar', '[REDACTED:AADHAAR]');
+  replaceCount(/(?<![A-Za-z0-9])\+91[\s-]?\d{10}\b/g, 'phone_in', '[REDACTED:PHONE]');
 
   text = text.replace(/(?<!\d)(?:\d[ -]?){12,18}\d(?!\d)/g, (match) => {
     const digits = match.replace(/[^0-9]/g, '');
@@ -92,9 +102,9 @@ export function redactSensitiveText(input) {
   return { text, redactedCount, findings: [...findings] };
 }
 
-export function applyGovernanceToRequest({ providerId, system = '', summary = '', messages = [], governance = {} }) {
+export function applyGovernanceToRequest({ providerId, isLocalTarget, system = '', summary = '', messages = [], governance = {} }) {
   const cfg = normalizeGovernanceConfig(governance);
-  const isLocal = providerId === 'ollama';
+  const isLocal = isLocalTarget !== undefined ? Boolean(isLocalTarget) : providerId === 'ollama';
 
   if (cfg.privacyMode === 'local_only' && !isLocal) {
     const err = new Error(`Blocked by governance policy (local_only): provider "${providerId}" is disabled for external calls.`);
@@ -142,10 +152,16 @@ export function applyGovernanceToRequest({ providerId, system = '', summary = ''
         })),
       };
     }
-    return {
+    const outMsg = {
       ...m,
       content: scrubValue(m.content),
     };
+    if (cfg.blockCloudAttachments && Array.isArray(m.attachments) && m.attachments.length) {
+      totalRedacted += m.attachments.length;
+      allFindings.add('attachment_blocked');
+      delete outMsg.attachments;
+    }
+    return outMsg;
   });
 
   return {
