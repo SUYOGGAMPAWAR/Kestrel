@@ -264,11 +264,20 @@ export function isPrivateOrLocalHost(hostname) {
   }
   if (!host || host === 'localhost' || host.endsWith('.local') || host.endsWith('.internal')) return true;
 
-  // Handle IPv4-mapped IPv6 addresses (e.g. ::ffff:127.0.0.1)
+  // Handle IPv4-mapped IPv6 addresses (e.g. ::ffff:127.0.0.1 or URL-normalized ::ffff:7f00:1)
   if (host.startsWith('::ffff:')) {
     const mapped = host.slice(7);
     if (/^\d+\.\d+\.\d+\.\d+$/.test(mapped)) {
       return isPrivateOrLocalHost(mapped);
+    }
+    const hexParts = mapped.split(':');
+    if (hexParts.length === 2) {
+      const hi = parseInt(hexParts[0], 16);
+      const lo = parseInt(hexParts[1], 16);
+      if (Number.isFinite(hi) && Number.isFinite(lo)) {
+        const ipv4 = `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`;
+        return isPrivateOrLocalHost(ipv4);
+      }
     }
   }
 
