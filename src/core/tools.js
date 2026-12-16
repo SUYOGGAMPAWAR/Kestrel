@@ -5,6 +5,47 @@ import { spawn } from 'node:child_process';
 import { buildRagIndex, queryRagIndex } from './rag.js';
 
 const IGNORE_DIRS = new Set(['.git', 'node_modules', 'target', 'dist', 'build', '.venv', '__pycache__']);
+const editUndoStack = [];
+const editRedoStack = [];
+
+export function getEditHistoryStatus() {
+  return {
+    canUndo: editUndoStack.length > 0,
+    canRedo: editRedoStack.length > 0,
+    undoCount: editUndoStack.length,
+    redoCount: editRedoStack.length,
+  };
+}
+
+function recordFileEdit(entry) {
+  editUndoStack.push(entry);
+  if (editUndoStack.length > 50) editUndoStack.shift();
+  editRedoStack.length = 0;
+}
+
+export function undoLastFileEdit() {
+  const entry = editUndoStack.pop();
+  if (!entry) return { ok: false, error: 'Nothing to undo' };
+  const { resolved, rel } = resolveSafePath(entry.workspaceRoot, entry.path);
+  if (entry.existedBefore) {
+    fs.mkdirSync(path.dirname(resolved), { recursive: true });
+    fs.writeFileSync(resolved, entry.beforeContent, 'utf8');
+  } else if (fs.existsSync(resolved)) {
+    fs.unlinkSync(resolved);
+  }
+  editRedoStack.push(entry);
+  return { ok: true, path: rel, ...getEditHistoryStatus() };
+}
+
+export function redoLastFileEdit() {
+  const entry = editRedoStack.pop();
+  if (!entry) return { ok: false, error: 'Nothing to redo' };
+  const { resolved, rel } = resolveSafePath(entry.workspaceRoot, entry.path);
+  fs.mkdirSync(path.dirname(resolved), { recursive: true });
+  fs.writeFileSync(resolved, entry.afterContent, 'utf8');
+  editUndoStack.push(entry);
+  return { ok: true, path: rel, ...getEditHistoryStatus() };
+}
 
 export const TOOL_DEFINITIONS = [
   {
@@ -669,14 +710,31 @@ export async function runToolCall(name, args = {}, { workspaceRoot, onShellData,
         ? original.split(target).join(replacement)
         : original.replace(target, () => replacement);
       fs.writeFileSync(resolved, updated, 'utf8');
+      recordFileEdit({
+        workspaceRoot,
+        path: rel,
+        existedBefore: true,
+        beforeContent: original,
+        afterContent: updated,
+      });
       return { ok: true, path: rel, replacements: args.replaceAll ? occurrences : 1 };
     }
 
     case 'write_file': {
       const { resolved, rel } = resolveSafePath(workspaceRoot, args.path);
+      const existedBefore = fs.existsSync(resolved);
+      const beforeContent = existedBefore ? fs.readFileSync(resolved, 'utf8') : '';
+      const afterContent = String(args.content ?? '');
       fs.mkdirSync(path.dirname(resolved), { recursive: true });
-      fs.writeFileSync(resolved, String(args.content ?? ''), 'utf8');
-      return { ok: true, path: rel, bytes: Buffer.byteLength(String(args.content ?? ''), 'utf8') };
+      fs.writeFileSync(resolved, afterContent, 'utf8');
+      recordFileEdit({
+        workspaceRoot,
+        path: rel,
+        existedBefore,
+        beforeContent,
+        afterContent,
+      });
+      return { ok: true, path: rel, bytes: Buffer.byteLength(afterContent, 'utf8') };
     }
 
     case 'run_shell': {

@@ -105,6 +105,24 @@ async function createWindow() {
     return { action: 'deny' };
   });
 
+  mainWindow.webContents.on('context-menu', (_event, params) => {
+    const menu = Menu.buildFromTemplate([
+      ...(params.isEditable
+        ? [
+            { role: 'undo' },
+            { role: 'redo' },
+            { type: 'separator' },
+            { role: 'cut' },
+            { role: 'copy' },
+            { role: 'paste' },
+            { type: 'separator' },
+            { role: 'selectAll' },
+          ]
+        : [{ role: 'copy', enabled: Boolean(params.selectionText) }, { role: 'selectAll' }]),
+    ]);
+    menu.popup({ window: mainWindow });
+  });
+
   await mainWindow.loadURL(serverHandle.url);
   mainWindow.on('closed', () => {
     mainWindow = null;

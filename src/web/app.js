@@ -440,6 +440,10 @@ function renderRoutePopover() {
       const res = await api('/api/settings', { method: 'POST', body: JSON.stringify({ failoverTimeoutSec: presetSec }) });
       state.data = res.state;
       el('routeMenuLabel').textContent = routeDisplayLabel();
+
+  const eh = state.data?.editHistory;
+  if (el('undoEditBtn')) el('undoEditBtn').disabled = !eh?.canUndo;
+  if (el('redoEditBtn')) el('redoEditBtn').disabled = !eh?.canRedo;
       renderRoutePopover();
     });
     timeoutRow.appendChild(chip);
@@ -458,6 +462,10 @@ function renderRoutePopover() {
     const res = await api('/api/settings', { method: 'POST', body: JSON.stringify({ failoverTimeoutSec: sec }) });
     state.data = res.state;
     el('routeMenuLabel').textContent = routeDisplayLabel();
+
+  const eh = state.data?.editHistory;
+  if (el('undoEditBtn')) el('undoEditBtn').disabled = !eh?.canUndo;
+  if (el('redoEditBtn')) el('redoEditBtn').disabled = !eh?.canRedo;
     renderRoutePopover();
   });
   timeoutRow.appendChild(customInput);
@@ -506,6 +514,10 @@ function renderRoutePopover() {
 function selectRouteOption(value) {
   state.routeOverride = value;
   el('routeMenuLabel').textContent = routeDisplayLabel();
+
+  const eh = state.data?.editHistory;
+  if (el('undoEditBtn')) el('undoEditBtn').disabled = !eh?.canUndo;
+  if (el('redoEditBtn')) el('redoEditBtn').disabled = !eh?.canRedo;
   closeRoutePopover(true);
 }
 
@@ -818,6 +830,10 @@ function renderTopbar() {
   el('tokenMeter').textContent = `${totalTok.toLocaleString()} tok  $${cost}`;
 
   el('routeMenuLabel').textContent = routeDisplayLabel();
+
+  const eh = state.data?.editHistory;
+  if (el('undoEditBtn')) el('undoEditBtn').disabled = !eh?.canUndo;
+  if (el('redoEditBtn')) el('redoEditBtn').disabled = !eh?.canRedo;
 
   const roomModeSeg = el('roomModeSeg');
   if (isMultiAgent && ch.botIds.length >= 2) {
@@ -2478,6 +2494,19 @@ function wireEvents() {
     renderAll();
   });
 
+  async function runEditHistoryAction(kind) {
+    try {
+      const res = await api(`/api/edits/${kind}`, { method: 'POST' });
+      if (res.state) state.data = { ...res.state, editHistory: { canUndo: res.canUndo, canRedo: res.canRedo } };
+      renderTopbar();
+      appendTerminalLine(`${kind === 'undo' ? 'Undid' : 'Redid'} edit: ${res.path}`, 'term-line-meta');
+    } catch (err) {
+      appendTerminalLine(`${kind} skipped: ${err.message}`, 'term-line-meta');
+    }
+  }
+  el('undoEditBtn')?.addEventListener('click', () => runEditHistoryAction('undo'));
+  el('redoEditBtn')?.addEventListener('click', () => runEditHistoryAction('redo'));
+
   el('clearThreadBtn').addEventListener('click', async () => {
     const btn = el('clearThreadBtn');
     if (btn.dataset.armed !== '1') {
@@ -2844,6 +2873,14 @@ function wireEvents() {
       if (k === '0' || code === 'Digit0' || code === 'Numpad0') {
         e.preventDefault();
         setUiZoom(100, true);
+        return;
+      }
+      const tag = document.activeElement?.tagName;
+      const inEditable = tag === 'INPUT' || tag === 'TEXTAREA' || document.activeElement?.isContentEditable;
+      if (!inEditable && (k.toLowerCase() === 'z' || k.toLowerCase() === 'y')) {
+        e.preventDefault();
+        const isRedo = k.toLowerCase() === 'y' || e.shiftKey;
+        el(isRedo ? 'redoEditBtn' : 'undoEditBtn')?.click();
         return;
       }
     }

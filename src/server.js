@@ -15,7 +15,7 @@ import { installPluginFromSource, installPluginsFromSource } from './core/plugin
 import { verifyProvider } from './core/providers.js';
 import { buildRagIndex, queryRagIndex } from './core/rag.js';
 import { Store } from './core/store.js';
-import { executeShellCommand } from './core/tools.js';
+import { executeShellCommand, getEditHistoryStatus, redoLastFileEdit, undoLastFileEdit } from './core/tools.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const WEB_DIR = path.join(__dirname, 'web');
@@ -282,7 +282,17 @@ export function createAppServer({ store, engine } = {}) {
       }
 
       if (req.method === 'GET' && pathname === '/api/state') {
-        return sendJson(res, 200, getClientState());
+        return sendJson(res, 200, { ...getClientState(), editHistory: getEditHistoryStatus() });
+      }
+
+      if (req.method === 'POST' && pathname === '/api/edits/undo') {
+        const out = undoLastFileEdit();
+        return sendJson(res, out.ok ? 200 : 400, { ...out, state: getClientState() });
+      }
+
+      if (req.method === 'POST' && pathname === '/api/edits/redo') {
+        const out = redoLastFileEdit();
+        return sendJson(res, out.ok ? 200 : 400, { ...out, state: getClientState() });
       }
 
       if (req.method === 'GET' && pathname === '/api/rag/status') {
