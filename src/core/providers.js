@@ -626,8 +626,8 @@ export async function invokeModel({ store, bot, route, systemPrompt, summary, me
     });
   }
 
-  if (providerId === 'custom') {
-    const target = store.getCustomTarget();
+  if (providerId === 'custom' || providerId === 'unsloth') {
+    const target = store.getCustomTarget(providerId);
     if (!target.apiKey) {
       return callSimulated({ bot, route: { ...route, simulated: true }, messages: prepared, onToken });
     }
@@ -680,8 +680,8 @@ export async function verifyProvider(providerId, store) {
   const meta = PROVIDERS[providerId];
   if (!meta) throw new Error(`Unknown provider: ${providerId}`);
 
-  if (providerId === 'custom') {
-    const target = store.getCustomTarget();
+  if (providerId === 'custom' || providerId === 'unsloth') {
+    const target = store.getCustomTarget(providerId);
     if (!target.apiKey) {
       return callSimulated({ bot, route: { ...route, simulated: true }, messages: prepared, onToken });
     }
@@ -811,8 +811,9 @@ export async function verifyProvider(providerId, store) {
       };
     }
 
-    if (providerId === 'custom') {
-      const target = store.getCustomTarget();
+    if (providerId === 'custom' || providerId === 'unsloth') {
+      const target = store.getCustomTarget(providerId);
+      const labelPrefix = providerId === 'unsloth' ? 'Unsloth' : 'Custom';
       const res = await fetch(`${target.baseUrl}/models`, {
         headers: { Authorization: `Bearer ${target.apiKey}` },
         signal: controller.signal,
@@ -821,11 +822,11 @@ export async function verifyProvider(providerId, store) {
       if (res?.ok) {
         const json = await res.json().catch(() => ({}));
         discovered = (json.data || []).slice(0, 14).map((m) => ({
-          id: `custom:${m.id}`,
+          id: `${providerId}:${m.id}`,
           rawId: m.id,
-          provider: 'custom',
+          provider: providerId,
           tier: 'balanced',
-          label: `Custom · ${m.id}`,
+          label: `${labelPrefix} · ${m.id}`,
           inputPer1M: 0,
           outputPer1M: 0,
           contextWindow: Number(m.context_window) || 128000,
@@ -833,11 +834,11 @@ export async function verifyProvider(providerId, store) {
       } else if (target.modelId) {
         discovered = [
           {
-            id: `custom:${target.modelId}`,
+            id: `${providerId}:${target.modelId}`,
             rawId: target.modelId,
-            provider: 'custom',
+            provider: providerId,
             tier: 'balanced',
-            label: `Custom · ${target.modelId}`,
+            label: `${labelPrefix} · ${target.modelId}`,
             inputPer1M: 0,
             outputPer1M: 0,
             contextWindow: 128000,
@@ -845,10 +846,10 @@ export async function verifyProvider(providerId, store) {
         ];
       }
       if (!res?.ok && !target.modelId) {
-        throw new Error('Could not reach /models. Format as https://api.example.com/v1|sk-your-key|model-id');
+        throw new Error(`Could not reach ${target.baseUrl}/models. Format as https://your-endpoint/v1|your-key|model-id`);
       }
-      if (discovered.length) store.setDiscoveredModels('custom', discovered);
-      return { ok: true, providerId, message: `Verified Custom API (${discovered.length} models ready)`, models: discovered };
+      if (discovered.length) store.setDiscoveredModels(providerId, discovered);
+      return { ok: true, providerId, message: `Verified ${labelPrefix} (${discovered.length} models ready)`, models: discovered };
     }
 
     if (providerId === 'groq' || providerId === 'cerebras' || providerId === 'nvidia' || providerId === 'mistral' || providerId === 'zai') {

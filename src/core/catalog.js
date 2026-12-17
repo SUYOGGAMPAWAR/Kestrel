@@ -77,6 +77,13 @@ export const PROVIDERS = {
     baseUrl: 'https://api.openai.com/v1',
     requiresKey: true,
   },
+  unsloth: {
+    id: 'unsloth',
+    name: 'Unsloth (Local / Hosted OpenAI API)',
+    envKey: 'UNSLOTH_API_KEY',
+    baseUrl: 'http://127.0.0.1:8000/v1',
+    requiresKey: true,
+  },
   ollama: {
     id: 'ollama',
     name: 'Ollama (Local / Cloud)',

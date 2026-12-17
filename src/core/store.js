@@ -298,9 +298,10 @@ export class Store {
     return { mode: 'cloud', baseUrl: PROVIDERS.ollama.cloudUrl, apiKey: raw };
   }
 
-  getCustomTarget() {
-    const raw = this.getApiKey('custom').trim();
-    if (!raw) return { baseUrl: PROVIDERS.custom.baseUrl, apiKey: '', modelId: '' };
+  getCustomTarget(providerId = 'custom') {
+    const raw = this.getApiKey(providerId).trim();
+    const defaultBase = PROVIDERS[providerId]?.baseUrl || PROVIDERS.custom.baseUrl;
+    if (!raw) return { baseUrl: defaultBase, apiKey: '', modelId: '' };
     const parts = raw.split('|').map((s) => s.trim());
     if (parts.length >= 2 && /^https?:\/\//i.test(parts[0])) {
       return {
@@ -309,7 +310,10 @@ export class Store {
         modelId: parts[2] || '',
       };
     }
-    return { baseUrl: PROVIDERS.custom.baseUrl, apiKey: raw, modelId: '' };
+    if (/^https?:\/\//i.test(raw)) {
+      return { baseUrl: raw.replace(/\/+$/, ''), apiKey: 'unsloth', modelId: '' };
+    }
+    return { baseUrl: defaultBase, apiKey: raw, modelId: '' };
   }
 
   setApiKey(providerId, value) {
