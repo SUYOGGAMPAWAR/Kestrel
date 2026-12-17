@@ -63,6 +63,20 @@ export const PROVIDERS = {
     baseUrl: 'https://api.cerebras.ai/v1',
     requiresKey: true,
   },
+  zai: {
+    id: 'zai',
+    name: 'Z.AI (GLM Flash · Free Tier)',
+    envKey: 'ZAI_API_KEY',
+    baseUrl: 'https://api.z.ai/api/paas/v4',
+    requiresKey: true,
+  },
+  custom: {
+    id: 'custom',
+    name: 'Custom / Any OpenAI-Compatible API',
+    envKey: 'CUSTOM_API_KEY',
+    baseUrl: 'https://api.openai.com/v1',
+    requiresKey: true,
+  },
   ollama: {
     id: 'ollama',
     name: 'Ollama (Local / Cloud)',
@@ -118,10 +132,13 @@ export const MODEL_CATALOG = [
 
   // Mistral AI (free Experiment plan at console.mistral.ai — no credit card)
   { id: 'mistral:mistral-small-latest', rawId: 'mistral-small-latest', provider: 'mistral', tier: 'balanced', label: 'Mistral · Small Latest', inputPer1M: 0, outputPer1M: 0, contextWindow: 128000 },
+
+  // Z.AI (GLM Flash)
+  { id: 'zai:glm-4.7-flash', rawId: 'glm-4.7-flash', provider: 'zai', tier: 'fast', label: 'Z.AI · GLM-4.7 Flash', inputPer1M: 0, outputPer1M: 0, contextWindow: 128000 },
 ];
 
 export const DEFAULT_TIER_PREFERENCE = {
-  fast: ['gemini-3.5-flash-lite', 'gemini-2.5-flash', 'groq:llama-3.1-8b-instant', 'gpt-4.1-mini', 'claude-haiku-4-5', 'meta-llama/llama-3.3-70b-instruct:free'],
+  fast: ['gemini-3.5-flash-lite', 'gemini-2.5-flash', 'zai:glm-4.7-flash', 'groq:llama-3.1-8b-instant', 'gpt-4.1-mini', 'claude-haiku-4-5', 'meta-llama/llama-3.3-70b-instruct:free'],
   balanced: [
     'gemini-3.8-flash',
     'gemini-4-hydrogen',

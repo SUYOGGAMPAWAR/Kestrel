@@ -298,6 +298,20 @@ export class Store {
     return { mode: 'cloud', baseUrl: PROVIDERS.ollama.cloudUrl, apiKey: raw };
   }
 
+  getCustomTarget() {
+    const raw = this.getApiKey('custom').trim();
+    if (!raw) return { baseUrl: PROVIDERS.custom.baseUrl, apiKey: '', modelId: '' };
+    const parts = raw.split('|').map((s) => s.trim());
+    if (parts.length >= 2 && /^https?:\/\//i.test(parts[0])) {
+      return {
+        baseUrl: parts[0].replace(/\/+$/, ''),
+        apiKey: parts[1] || '',
+        modelId: parts[2] || '',
+      };
+    }
+    return { baseUrl: PROVIDERS.custom.baseUrl, apiKey: raw, modelId: '' };
+  }
+
   setApiKey(providerId, value) {
     if (!PROVIDERS[providerId]) {
       throw new Error(`Unknown provider: ${providerId}`);

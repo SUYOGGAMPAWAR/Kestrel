@@ -626,6 +626,25 @@ export async function invokeModel({ store, bot, route, systemPrompt, summary, me
     });
   }
 
+  if (providerId === 'custom') {
+    const target = store.getCustomTarget();
+    if (!target.apiKey) {
+      return callSimulated({ bot, route: { ...route, simulated: true }, messages: prepared, onToken });
+    }
+    return callOpenAiCompatible({
+      providerId,
+      apiKey: target.apiKey,
+      customBaseUrl: target.baseUrl,
+      modelId: route.model.id,
+      rawModelId: route.model.rawId,
+      system: gov.system,
+      messages: gov.messages,
+      tools,
+      onToken,
+      signal,
+    });
+  }
+
   const apiKey = store.getApiKey(providerId);
   if (!apiKey) {
     return callSimulated({ bot, route: { ...route, simulated: true }, messages: prepared, onToken });
@@ -660,6 +679,25 @@ function classifyOllamaTier(name = '') {
 export async function verifyProvider(providerId, store) {
   const meta = PROVIDERS[providerId];
   if (!meta) throw new Error(`Unknown provider: ${providerId}`);
+
+  if (providerId === 'custom') {
+    const target = store.getCustomTarget();
+    if (!target.apiKey) {
+      return callSimulated({ bot, route: { ...route, simulated: true }, messages: prepared, onToken });
+    }
+    return callOpenAiCompatible({
+      providerId,
+      apiKey: target.apiKey,
+      customBaseUrl: target.baseUrl,
+      modelId: route.model.id,
+      rawModelId: route.model.rawId,
+      system: gov.system,
+      messages: gov.messages,
+      tools,
+      onToken,
+      signal,
+    });
+  }
 
   const apiKey = store.getApiKey(providerId);
   if (meta.requiresKey && !apiKey) {
@@ -773,7 +811,47 @@ export async function verifyProvider(providerId, store) {
       };
     }
 
-    if (providerId === 'groq' || providerId === 'cerebras' || providerId === 'nvidia' || providerId === 'mistral') {
+    if (providerId === 'custom') {
+      const target = store.getCustomTarget();
+      const res = await fetch(`${target.baseUrl}/models`, {
+        headers: { Authorization: `Bearer ${target.apiKey}` },
+        signal: controller.signal,
+      }).catch(() => null);
+      let discovered = [];
+      if (res?.ok) {
+        const json = await res.json().catch(() => ({}));
+        discovered = (json.data || []).slice(0, 14).map((m) => ({
+          id: `custom:${m.id}`,
+          rawId: m.id,
+          provider: 'custom',
+          tier: 'balanced',
+          label: `Custom · ${m.id}`,
+          inputPer1M: 0,
+          outputPer1M: 0,
+          contextWindow: Number(m.context_window) || 128000,
+        }));
+      } else if (target.modelId) {
+        discovered = [
+          {
+            id: `custom:${target.modelId}`,
+            rawId: target.modelId,
+            provider: 'custom',
+            tier: 'balanced',
+            label: `Custom · ${target.modelId}`,
+            inputPer1M: 0,
+            outputPer1M: 0,
+            contextWindow: 128000,
+          },
+        ];
+      }
+      if (!res?.ok && !target.modelId) {
+        throw new Error('Could not reach /models. Format as https://api.example.com/v1|sk-your-key|model-id');
+      }
+      if (discovered.length) store.setDiscoveredModels('custom', discovered);
+      return { ok: true, providerId, message: `Verified Custom API (${discovered.length} models ready)`, models: discovered };
+    }
+
+    if (providerId === 'groq' || providerId === 'cerebras' || providerId === 'nvidia' || providerId === 'mistral' || providerId === 'zai') {
       const res = await fetch(`${meta.baseUrl}/models`, {
         headers: { Authorization: `Bearer ${apiKey}` },
         signal: controller.signal,
