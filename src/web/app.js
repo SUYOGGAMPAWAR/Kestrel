@@ -1,6 +1,7 @@
 const state = {
   data: null,
   streaming: false,
+  streamingChannelId: '',
   abortController: null,
   activeBotStream: null,
   activePlan: null,
@@ -1172,13 +1173,14 @@ function renderMessages() {
     list.appendChild(row);
   }
 
-  if (state.activeTriage) {
+  const showLiveForChannel = !state.streamingChannelId || state.streamingChannelId === ch.id;
+  if (showLiveForChannel && state.activeTriage) {
     const tEl = document.createElement('div');
     tEl.innerHTML = renderTriageCardHtml(state.activeTriage);
     if (tEl.firstElementChild) list.appendChild(tEl.firstElementChild);
   }
 
-  if (state.debatePhaseBanner) {
+  if (showLiveForChannel && state.debatePhaseBanner) {
     const div = document.createElement('div');
     div.className = 'debate-divider';
     div.textContent = state.debatePhaseBanner;
@@ -1581,6 +1583,14 @@ async function switchChannel(channelId) {
   if (res.state) state.data = res.state;
   else state.data.activeChannelId = channelId;
   state.streamError = '';
+  if (!state.streaming) {
+    state.streamingChannelId = '';
+    state.activeTriage = null;
+    state.activePlan = null;
+    state.debatePhaseBanner = '';
+    state.handoffNotes = [];
+    state.activeBotStream = null;
+  }
   closeMobileDrawers();
   renderAll();
 }
@@ -1592,6 +1602,14 @@ async function createConversation(projectId = null) {
   });
   state.data = res.state;
   state.streamError = '';
+  if (!state.streaming) {
+    state.streamingChannelId = '';
+    state.activeTriage = null;
+    state.activePlan = null;
+    state.debatePhaseBanner = '';
+    state.handoffNotes = [];
+    state.activeBotStream = null;
+  }
   closeMobileDrawers();
   renderAll();
   el('promptInput')?.focus();
@@ -1716,6 +1734,7 @@ async function sendPrompt(prompt, attachments = []) {
   }
 
   state.streaming = true;
+  state.streamingChannelId = ch.id;
   state.streamError = '';
   state.activeTriage = null;
   state.debatePhaseBanner = '';
