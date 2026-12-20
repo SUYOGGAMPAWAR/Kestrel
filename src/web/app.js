@@ -1187,7 +1187,7 @@ function renderMessages() {
     list.appendChild(div);
   }
 
-  if (state.activePlan?.steps?.length) {
+  if (showLiveForChannel && state.activePlan?.steps?.length) {
     const planEl = document.createElement('div');
     planEl.className = 'plan-card';
     planEl.innerHTML = `
@@ -1207,14 +1207,16 @@ function renderMessages() {
     list.appendChild(planEl);
   }
 
-  for (const h of state.handoffNotes) {
-    const note = document.createElement('div');
-    note.className = 'handoff-note mono';
-    note.textContent = `Handoff: @${h.from} → @${h.to} (${h.task.slice(0, 80)})`;
-    list.appendChild(note);
+  if (showLiveForChannel) {
+    for (const h of state.handoffNotes) {
+      const note = document.createElement('div');
+      note.className = 'handoff-note mono';
+      note.textContent = `Handoff: @${h.from} → @${h.to} (${h.task.slice(0, 80)})`;
+      list.appendChild(note);
+    }
   }
 
-  if (state.activeBotStream) {
+  if (showLiveForChannel && state.activeBotStream) {
     const s = state.activeBotStream;
     const liveToolsHtml = s.tools?.length
       ? `<div class="live-tool-list">${s.tools
@@ -1255,40 +1257,42 @@ function renderMessages() {
     list.appendChild(row);
   }
 
-  if (state.streamError) {
+  if (showLiveForChannel && state.streamError) {
     const errCard = document.createElement('div');
     errCard.className = 'stream-error-card mono';
     errCard.textContent = `Error: ${state.streamError}`;
     list.appendChild(errCard);
   }
 
-  for (const ap of state.pendingApprovals) {
-    const card = document.createElement('div');
-    card.className = 'tool-card pending';
-    const previewHtml = ap.previewDiff
-      ? `<pre class="tool-args">${ap.previewDiff
-          .split('\n')
-          .map((line) => {
-            const cls = line.startsWith('+') ? 'diff-line-add' : line.startsWith('-') ? 'diff-line-del' : '';
-            return `<span class="${cls}">${escapeHtml(line)}</span>`;
-          })
-          .join('\n')}</pre>`
-      : `<pre class="tool-args">${escapeHtml(JSON.stringify(ap.toolCall.args, null, 2))}</pre>`;
-    card.innerHTML = `
-      <div class="tool-card-head">
-        <strong>Approval required: ${escapeHtml(ap.bot.name)} wants to run <span class="mono">${escapeHtml(ap.toolCall.name)}</span></strong>
-      </div>
-      ${previewHtml}
-      <div class="approval-actions">
-        <button type="button" class="primary-btn" data-decision="once">Allow once</button>
-        <button type="button" class="subtle-btn" data-decision="always">Allow in session</button>
-        <button type="button" class="danger-btn" data-decision="deny">Deny</button>
-      </div>
-    `;
-    card.querySelectorAll('button').forEach((btn) => {
-      btn.addEventListener('click', () => resolveApproval(ap.id, btn.dataset.decision));
-    });
-    list.appendChild(card);
+  if (showLiveForChannel) {
+    for (const ap of state.pendingApprovals) {
+      const card = document.createElement('div');
+      card.className = 'tool-card pending';
+      const previewHtml = ap.previewDiff
+        ? `<pre class="tool-args">${ap.previewDiff
+            .split('\n')
+            .map((line) => {
+              const cls = line.startsWith('+') ? 'diff-line-add' : line.startsWith('-') ? 'diff-line-del' : '';
+              return `<span class="${cls}">${escapeHtml(line)}</span>`;
+            })
+            .join('\n')}</pre>`
+        : `<pre class="tool-args">${escapeHtml(JSON.stringify(ap.toolCall.args, null, 2))}</pre>`;
+      card.innerHTML = `
+        <div class="tool-card-head">
+          <strong>Approval required: ${escapeHtml(ap.bot.name)} wants to run <span class="mono">${escapeHtml(ap.toolCall.name)}</span></strong>
+        </div>
+        ${previewHtml}
+        <div class="approval-actions">
+          <button type="button" class="primary-btn" data-decision="once">Allow once</button>
+          <button type="button" class="subtle-btn" data-decision="always">Allow in session</button>
+          <button type="button" class="danger-btn" data-decision="deny">Deny</button>
+        </div>
+      `;
+      card.querySelectorAll('button').forEach((btn) => {
+        btn.addEventListener('click', () => resolveApproval(ap.id, btn.dataset.decision));
+      });
+      list.appendChild(card);
+    }
   }
 
   list.scrollTop = list.scrollHeight;
@@ -1698,7 +1702,7 @@ function scheduleLiveStreamBodyUpdate() {
   const flush = () => {
     streamBodyRenderScheduled = false;
     const s = state.activeBotStream;
-    if (!s) return;
+    if (!s || (state.streamingChannelId && state.streamingChannelId !== activeChannel()?.id)) return;
     const bodyEl = el('activeBotStreamBody');
     if (!bodyEl) {
       renderMessages();
