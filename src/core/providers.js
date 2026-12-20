@@ -408,8 +408,64 @@ async function callOpenAiCompatible({ providerId, apiKey, customBaseUrl, modelId
     toolCalls.push({ id: entry.id, name: entry.name, args });
   }
 
+  let cleanedText = fullText;
+  if (!toolCalls.length && Array.isArray(tools) && tools.length && /"name"\s*:/.test(fullText)) {
+    const allowedNames = new Set(tools.map((t) => t.name));
+    const stripped = fullText.replace(/```(?:json)?\s*([\s\S]*?)```/gi, '$1');
+    const jsonBlocks = [];
+    let depth = 0;
+    let startIdx = -1;
+    let inStr = false;
+    let esc = false;
+    for (let i = 0; i < stripped.length; i += 1) {
+      const ch = stripped[i];
+      if (inStr) {
+        if (esc) esc = false;
+        else if (ch === '\\') esc = true;
+        else if (ch === '"') inStr = false;
+        continue;
+      }
+      if (ch === '"') {
+        inStr = true;
+        continue;
+      }
+      if (ch === '{') {
+        if (depth === 0) startIdx = i;
+        depth += 1;
+      } else if (ch === '}' && depth > 0) {
+        depth -= 1;
+        if (depth === 0 && startIdx >= 0) {
+          jsonBlocks.push(stripped.slice(startIdx, i + 1));
+          startIdx = -1;
+        }
+      }
+    }
+    let extractedAny = false;
+    for (const block of jsonBlocks) {
+      try {
+        const obj = JSON.parse(block);
+        const fnName = obj?.name || obj?.function?.name;
+        const fnArgs = obj?.arguments ?? obj?.args ?? obj?.function?.arguments ?? {};
+        if (fnName && allowedNames.has(fnName)) {
+          toolCalls.push({
+            id: `call_${crypto.randomBytes(4).toString('hex')}`,
+            name: fnName,
+            args: typeof fnArgs === 'string' ? JSON.parse(fnArgs) : fnArgs,
+          });
+          cleanedText = cleanedText.replace(block, '');
+          extractedAny = true;
+        }
+      } catch {
+        // ignore non-tool JSON
+      }
+    }
+    if (extractedAny) {
+      cleanedText = cleanedText.replace(/```(?:json)?\s*```/gi, '').trim();
+    }
+  }
+
   return {
-    content: fullText,
+    content: cleanedText,
     toolCalls,
     usage: {
       inputTokens,

@@ -315,7 +315,23 @@ export class Engine {
       assessments.push(...batchResults);
     }
 
-    let capableBots = bots.filter((b) => assessments.find((a) => a.botId === b.id)?.capable);
+    let capableBots = bots
+      .filter((b) => assessments.find((a) => a.botId === b.id)?.capable)
+      .sort(
+        (a, b) =>
+          (assessments.find((x) => x.botId === b.id)?.confidence || 0) -
+          (assessments.find((x) => x.botId === a.id)?.confidence || 0)
+      );
+    if (capableBots.length > 4) {
+      const dropped = new Set(capableBots.slice(4).map((b) => b.id));
+      for (const a of assessments) {
+        if (dropped.has(a.botId)) {
+          a.capable = false;
+          a.reason = 'Excluded to keep team focused (top 4 specialists selected)';
+        }
+      }
+      capableBots = capableBots.slice(0, 4);
+    }
     if (!capableBots.length && bots.length) {
       const bestAssessment =
         [...assessments].sort((a, b) => (b.confidence || 0) - (a.confidence || 0))[0] || assessments[0];
@@ -1042,6 +1058,10 @@ export class Engine {
         finalContent = finalContent || 'Completed workspace inspection across unique files; see tool trace above.';
         break;
       }
+    }
+
+    if (/^\s*(?:```(?:json)?\s*)?\{\s*"name"\s*:[\s\S]*"arguments"\s*:/i.test(String(finalContent || ''))) {
+      finalContent = '';
     }
 
     if (!String(finalContent || '').trim() && toolTrace.length > 0 && !signal?.aborted) {
