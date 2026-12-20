@@ -12,7 +12,17 @@ import {
   selectAvailableModelForTier,
   selectCandidateModelsForTier,
 } from './router.js';
-import { TOOL_DEFINITIONS, buildApprovalDiff, getToolsForBot, getWorkspaceSnapshot, runToolCall } from './tools.js';
+import {
+  appendProjectMemory,
+  callMcpStdioServer,
+  initProjectMemory,
+  loadMcpServers,
+  loadProjectMemory,
+  runLifecycleHooks,
+  VALID_EFFORT_LEVELS,
+  VALID_PERMISSION_MODES,
+} from './claude_features.js';
+import { TOOL_DEFINITIONS, buildApprovalDiff, getEditHistoryStatus, getToolsForBot, getWorkspaceSnapshot, runToolCall, undoLastFileEdit } from './tools.js';
 
 const MAX_TOOL_ROUNDS = 20;
 const MAX_HANDOFF_DEPTH = 3;
@@ -187,6 +197,9 @@ export class Engine {
     this.sessionAllowedTools = new Set();
     this.modelCooldowns = new Map();
     this.providerCooldowns = new Map();
+    this.permissionMode = 'ask';
+    this.effort = 'medium';
+    this.checkpoints = new Map();
   }
 
   allowToolForSession(toolName) {
@@ -664,10 +677,45 @@ export class Engine {
     }
 
     const rawBaseTools = getToolsForBot(bot);
-    const baseTools = readOnlyTools
+    const effectiveReadOnly = readOnlyTools || this.permissionMode === 'plan_only';
+    const baseTools = effectiveReadOnly
       ? rawBaseTools.filter((t) => !t.requiresApproval)
       : rawBaseTools;
     const planTool = maxToolRounds > 0 && baseTools.length > 0 ? buildPlanTool() : null;
+    const mcpServers = loadMcpServers(channelWs);
+    const mcpTool =
+      maxToolRounds > 0 && Object.keys(mcpServers).length > 0
+        ? {
+            name: 'run_mcp_tool',
+            description: `Call a configured MCP server tool. Servers: ${Object.keys(mcpServers).join(', ')}.`,
+            requiresApproval: false,
+            parameters: {
+              type: 'object',
+              properties: {
+                server: { type: 'string', description: 'MCP server name' },
+                method: { type: 'string', description: 'JSON-RPC method, e.g. tools/list or tools/call' },
+                params: { type: 'object', description: 'Optional JSON-RPC params' },
+              },
+              required: ['server', 'method'],
+            },
+          }
+        : null;
+    const subagentTool =
+      maxToolRounds > 0 && depth < MAX_HANDOFF_DEPTH
+        ? {
+            name: 'spawn_subagent',
+            description: 'Run an isolated read-only subagent (Explore/Plan) in a clean context window and return its summary.',
+            requiresApproval: false,
+            parameters: {
+              type: 'object',
+              properties: {
+                role: { type: 'string', description: 'Explore, Plan, or Task' },
+                task: { type: 'string', description: 'Self-contained question or search task' },
+              },
+              required: ['task'],
+            },
+          }
+        : null;
     const delegateTool =
       allowDelegation && (channel.kind === 'room' || channel.kind === 'chat') && depth < MAX_HANDOFF_DEPTH
         ? buildDelegationTool(roomBots, bot)
@@ -680,6 +728,8 @@ export class Engine {
         : [
             ...baseTools,
             ...(planTool ? [planTool] : []),
+            ...(subagentTool ? [subagentTool] : []),
+            ...(mcpTool ? [mcpTool] : []),
             ...(delegateTool ? [delegateTool] : []),
           ];
 
@@ -697,10 +747,24 @@ export class Engine {
           .map((p) => `- [${p.name}]: ${p.behaviorRules}`)
           .join('\n')}`
       : '';
+    const projectMemoryBlock = loadProjectMemory(channelWs);
+    const effortNote =
+      this.effort === 'high'
+        ? 'Reasoning effort: HIGH — analyze edge cases thoroughly before acting.'
+        : this.effort === 'low'
+          ? 'Reasoning effort: LOW — keep responses ultra-brief and direct.'
+          : '';
+    const planOnlyNote =
+      this.permissionMode === 'plan_only'
+        ? 'Permission mode: PLAN_ONLY — inspect and output a concrete plan only; do not modify files.'
+        : '';
     const systemPrompt = [
       bot.systemPrompt,
       HIGH_CALIBER_PREAMBLE,
       behaviorBlock,
+      projectMemoryBlock ? `Project Memory (CLAUDE.md / KESTREL.md):\n${projectMemoryBlock}` : '',
+      effortNote,
+      planOnlyNote,
       workspaceInfo,
       memoryBlock,
       channel.kind === 'room' || (channel.kind === 'chat' && channel.projectId)
@@ -815,6 +879,47 @@ export class Engine {
           continue;
         }
 
+        if (tc.name === 'spawn_subagent') {
+          const subRole = String(tc.args?.role || 'Explore').trim();
+          const subTask = String(tc.args?.task || '').trim();
+          if (!subTask) {
+            toolResults.push({ id: tc.id, name: tc.name, result: { ok: false, error: 'task is required' } });
+            continue;
+          }
+          onEvent?.({ type: 'tool_start', botId: bot.id, toolCall: tc });
+          const subRoute = selectAvailableModelForTier('fast', this.store, '', this.modelCooldowns, this.providerCooldowns);
+          let subRes;
+          try {
+            const out = await this.invokeWithFailover({
+              route: { ...subRoute, tier: 'fast', reasons: [`subagent:${subRole}`] },
+              bot: { ...bot, name: `${bot.name} (${subRole})` },
+              systemPrompt: `You are an isolated ${subRole} subagent. Answer concisely with exact file paths/facts.\n\n${workspaceInfo}`,
+              summary: '',
+              messages: [{ role: 'user', content: subTask }],
+              tools: [],
+              signal,
+            });
+            subRes = { ok: true, role: subRole, summary: out.result.content };
+          } catch (subErr) {
+            subRes = { ok: false, error: subErr?.message || String(subErr) };
+          }
+          toolResults.push({ id: tc.id, name: tc.name, result: subRes });
+          toolTrace.push({ name: tc.name, args: tc.args, status: subRes.ok ? 'ok' : 'error', result: subRes });
+          onEvent?.({ type: 'tool_result', botId: bot.id, toolCall: tc, status: subRes.ok ? 'ok' : 'error', result: subRes });
+          continue;
+        }
+
+        if (tc.name === 'run_mcp_tool') {
+          const srvName = String(tc.args?.server || '');
+          const srv = mcpServers[srvName];
+          const mcpRes = srv
+            ? await callMcpStdioServer(srv, String(tc.args?.method || 'tools/list'), tc.args?.params || {})
+            : { ok: false, error: `Unknown MCP server: ${srvName}` };
+          toolResults.push({ id: tc.id, name: tc.name, result: mcpRes });
+          toolTrace.push({ name: tc.name, args: tc.args, status: mcpRes.ok ? 'ok' : 'error', result: mcpRes });
+          continue;
+        }
+
         const def = TOOL_DEFINITIONS.find((t) => t.name === tc.name);
         if (!def || !baseTools.some((bt) => bt.name === tc.name)) {
           const denied = { ok: false, error: `Tool not enabled for ${bot.name}: ${tc.name}` };
@@ -823,7 +928,9 @@ export class Engine {
           continue;
         }
 
-        let approved = !def.requiresApproval || this.sessionAllowedTools.has(tc.name);
+        const autoEditApproved =
+          this.permissionMode === 'auto_edit' && (tc.name === 'edit_file' || tc.name === 'write_file');
+        let approved = !def.requiresApproval || autoEditApproved || this.sessionAllowedTools.has(tc.name);
         if (!approved && requestApproval) {
           const previewDiff = buildApprovalDiff(tc, channelWs);
           const decision = await requestApproval({
@@ -867,7 +974,7 @@ export class Engine {
         }
 
         const sigKey = `${tc.name}::${JSON.stringify(tc.args || {})}`;
-        if (seenToolCalls.has(sigKey)) {
+        if (tc.name !== 'run_shell' && seenToolCalls.has(sigKey)) {
           const dupNote = {
             ok: true,
             cached: true,
@@ -878,13 +985,32 @@ export class Engine {
         }
 
         onEvent?.({ type: 'tool_start', botId: bot.id, toolCall: tc });
-        const execResult = await runToolCall(tc.name, tc.args, {
-          workspaceRoot: channelWs,
-          approvedDataDirs: this.store.getApprovedDataDirs(channelWs),
-          store: this.store,
-          onShellData: (stream, chunk) =>
-            onEvent?.({ type: 'shell_output', botId: bot.id, toolCallId: tc.id, stream, chunk }),
-        });
+        let execResult;
+        try {
+          const preHook = await runLifecycleHooks('PreToolUse', {
+            workspaceRoot: channelWs,
+            toolName: tc.name,
+            toolArgs: tc.args,
+          });
+          if (preHook.blocked) {
+            execResult = { ok: false, error: preHook.reason };
+          } else {
+            execResult = await runToolCall(tc.name, tc.args, {
+              workspaceRoot: channelWs,
+              approvedDataDirs: this.store.getApprovedDataDirs(channelWs),
+              store: this.store,
+              onShellData: (stream, chunk) =>
+                onEvent?.({ type: 'shell_output', botId: bot.id, toolCallId: tc.id, stream, chunk }),
+            });
+            await runLifecycleHooks('PostToolUse', {
+              workspaceRoot: channelWs,
+              toolName: tc.name,
+              toolArgs: tc.args,
+            });
+          }
+        } catch (toolErr) {
+          execResult = { ok: false, error: toolErr?.message || String(toolErr) };
+        }
         seenToolCalls.set(sigKey, true);
         toolResults.push({ id: tc.id, name: tc.name, result: execResult });
         toolTrace.push({
@@ -1486,6 +1612,97 @@ export class Engine {
     if (channel.kind === 'importer') {
       return this.runPluginImportTurn({ channel, prompt, attachments, pluginDeps, onEvent, signal });
     }
+
+    const trimmedCmd = String(prompt || '').trim();
+    if (trimmedCmd.startsWith('/')) {
+      const [cmdRaw, ...restParts] = trimmedCmd.split(/\s+/);
+      const cmd = cmdRaw.toLowerCase();
+      const argText = restParts.join(' ').trim();
+      const channelWs = this.store.getChannelWorkspaceRoot(channel);
+      const replySystem = (text) => {
+        onEvent?.({ type: 'token', botId: 'kestrel', delta: text });
+        const sysMsg = this.store.appendMessage(channel.id, {
+          role: 'assistant',
+          botId: 'kestrel',
+          botName: 'Kestrel',
+          content: text,
+        });
+        onEvent?.({ type: 'bot_done', bot: { id: 'kestrel', name: 'Kestrel' }, message: sysMsg });
+        return [sysMsg];
+      };
+
+      if (cmd === '/init') {
+        const res = initProjectMemory(channelWs);
+        return replySystem(res.created ? `Created \`${res.path}\` in workspace.` : `\`${res.path}\` already exists.`);
+      }
+      if (cmd === '/memory' && argText) {
+        const file = appendProjectMemory(channelWs, argText);
+        return replySystem(`Saved memory note to \`${file}\`.`);
+      }
+      if (cmd === '/permissions') {
+        if (VALID_PERMISSION_MODES.has(argText)) {
+          this.permissionMode = argText;
+          return replySystem(`Permission mode set to \`${argText}\`.`);
+        }
+        return replySystem(`Current permission mode: \`${this.permissionMode}\`. Options: \`ask\`, \`auto_edit\`, \`plan_only\`.`);
+      }
+      if (cmd === '/effort') {
+        if (VALID_EFFORT_LEVELS.has(argText)) {
+          this.effort = argText;
+          return replySystem(`Reasoning effort set to \`${argText}\`.`);
+        }
+        return replySystem(`Current effort: \`${this.effort}\`. Options: \`low\`, \`medium\`, \`high\`.`);
+      }
+      if (cmd === '/cost') {
+        const st = this.store.getThread(channel.id)?.stats || {};
+        return replySystem(`Thread usage: ${(st.inputTokens || 0) + (st.outputTokens || 0)} tokens · $${Number(st.costUsd || 0).toFixed(4)}`);
+      }
+      if (cmd === '/compact') {
+        const comp = await this.compactChannel(channel.id);
+        return replySystem(comp.compacted ? `Compacted ${comp.removedCount} older messages.` : comp.reason);
+      }
+      if (cmd === '/clear') {
+        this.store.clearThread(channel.id);
+        return replySystem('Cleared conversation history.');
+      }
+      if (cmd === '/mcp') {
+        const servers = Object.keys(loadMcpServers(channelWs));
+        return replySystem(servers.length ? `Configured MCP servers: ${servers.map((s) => `\`${s}\``).join(', ')}` : 'No MCP servers configured in `.kestrel/mcp.json` or `.claude/settings.json`.');
+      }
+      if (cmd === '/undo') {
+        const u = undoLastFileEdit();
+        return replySystem(u.ok ? `Undid file edit: \`${u.path}\`` : u.error);
+      }
+      if (cmd === '/rewind') {
+        const stack = this.checkpoints.get(channel.id) || [];
+        const cp = stack.pop();
+        if (!cp) return replySystem('No checkpoints available for this channel.');
+        const thread = this.store.getThread(channel.id);
+        if (thread) {
+          thread.messages = thread.messages.slice(0, cp.messageCount);
+          this.store.saveState();
+        }
+        while (getEditHistoryStatus().undoCount > cp.undoCount) {
+          const u = undoLastFileEdit();
+          if (!u.ok) break;
+        }
+        return replySystem(`Rewound conversation & file edits to checkpoint (${cp.messageCount} messages).`);
+      }
+      if (cmd === '/plan' && argText) {
+        this.permissionMode = 'plan_only';
+        prompt = argText;
+      } else if (cmd === '/review') {
+        prompt = 'Run `git diff` via run_shell and review all uncommitted changes for bugs, security issues, and missing tests.';
+      }
+    }
+
+    const cpStack = this.checkpoints.get(channel.id) || [];
+    cpStack.push({
+      messageCount: Math.max(0, (this.store.getThread(channel.id)?.messages?.length || 1) - 1),
+      undoCount: getEditHistoryStatus().undoCount,
+    });
+    if (cpStack.length > 20) cpStack.shift();
+    this.checkpoints.set(channel.id, cpStack);
 
     const roomBots = (channel.botIds || []).map((id) => this.store.getBot(id)).filter(Boolean);
 

@@ -81,6 +81,8 @@ export function redactSensitiveText(input) {
 
   text = text.replace(/(?<!\d)(?:\d[ -]?){12,18}\d(?!\d)/g, (match) => {
     const digits = match.replace(/[^0-9]/g, '');
+    if (/^1[5-9]\d{11}$/.test(digits)) return match; // Skip 13-digit Unix ms timestamps
+    if (!/[ -]/.test(match) && !/^[3456]/.test(digits)) return match;
     if (!passesLuhn(digits)) return match;
     redactedCount += 1;
     findings.add('payment_card');

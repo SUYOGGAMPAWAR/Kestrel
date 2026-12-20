@@ -193,7 +193,7 @@ export function queryRagIndex(index, query, { topK = 5, pathPrefix = '' } = {}) 
     }
   }
 
-  scored.sort((a, bItem) => bItem.score - aItem.score);
+  scored.sort((a, bItem) => bItem.score - a.score);
   return {
     ok: true,
     query: cleanQuery,

@@ -1875,3 +1875,42 @@ test('normal conversations use 1 best-performing model without co-working and be
     fs.rmSync(base, { recursive: true, force: true });
   }
 });
+
+test('Claude Code features: project memory (/init, CLAUDE.md), slash commands, permission modes, hooks, MCP, and checkpoints', async () => {
+  const { base, homeDir, workspaceRoot } = makeTempDirs();
+  try {
+    const store = new Store({ homeDir, workspaceRoot });
+    const engine = new Engine(store);
+    const chId = 'thread-coder';
+
+    const initMsgs = await engine.sendMessage({ channelId: chId, prompt: '/init' });
+    assert.match(initMsgs[0].content, /Created `KESTREL\.md`/);
+    assert.ok(fs.existsSync(path.join(workspaceRoot, 'KESTREL.md')));
+
+    const permMsgs = await engine.sendMessage({ channelId: chId, prompt: '/permissions plan_only' });
+    assert.match(permMsgs[0].content, /plan_only/);
+    assert.equal(engine.permissionMode, 'plan_only');
+
+    const effortMsgs = await engine.sendMessage({ channelId: chId, prompt: '/effort high' });
+    assert.match(effortMsgs[0].content, /high/);
+    assert.equal(engine.effort, 'high');
+
+    const costMsgs = await engine.sendMessage({ channelId: chId, prompt: '/cost' });
+    assert.match(costMsgs[0].content, /tokens/);
+
+    const mcpMsgs = await engine.sendMessage({ channelId: chId, prompt: '/mcp' });
+    assert.match(mcpMsgs[0].content, /MCP servers/);
+
+    const { runLifecycleHooks } = await import('../src/core/claude_features.js');
+    fs.mkdirSync(path.join(workspaceRoot, '.kestrel'), { recursive: true });
+    fs.writeFileSync(
+      path.join(workspaceRoot, '.kestrel', 'hooks.json'),
+      JSON.stringify({ PreToolUse: [{ matcher: 'write_file', command: 'echo blocked >&2 && exit 2' }] }),
+      'utf8'
+    );
+    const hookRes = await runLifecycleHooks('PreToolUse', { workspaceRoot, toolName: 'write_file' });
+    assert.equal(hookRes.blocked, true);
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});

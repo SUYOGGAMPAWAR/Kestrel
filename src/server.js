@@ -281,6 +281,27 @@ export function createAppServer({ store, engine } = {}) {
         return sendJson(res, 401, { error: 'Unauthorized: valid API token required.' });
       }
 
+      if (pathname.startsWith('/api/') && (req.method === 'POST' || req.method === 'PATCH' || req.method === 'DELETE')) {
+        const origin = req.headers.origin;
+        if (origin) {
+          let originHost = '';
+          try {
+            originHost = new URL(origin).host.toLowerCase();
+          } catch {
+            return sendJson(res, 403, { error: 'Forbidden: invalid Origin header.' });
+          }
+          const reqHost = String(req.headers.host || '').toLowerCase();
+          if (originHost !== reqHost) {
+            return sendJson(res, 403, { error: 'Forbidden: cross-origin API mutation blocked.' });
+          }
+        }
+        const contentLen = Number(req.headers['content-length'] || 0);
+        const ct = String(req.headers['content-type'] || '').toLowerCase();
+        if (contentLen > 0 && !ct.includes('application/json')) {
+          return sendJson(res, 415, { error: 'Unsupported Media Type: application/json required.' });
+        }
+      }
+
       if (req.method === 'GET' && pathname === '/api/state') {
         return sendJson(res, 200, { ...getClientState(), editHistory: getEditHistoryStatus() });
       }

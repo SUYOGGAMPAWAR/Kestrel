@@ -213,7 +213,11 @@ test('evaluation suite, observability (/health, /metrics), RAG/eval endpoints, a
     assert.equal(health.status, 'ok');
     assert.equal(health.evalPassRate, 1);
 
-    const idxRes = await fetch(`${srv.url}/api/rag/index`, { method: 'POST', body: '{}' });
+    const idxRes = await fetch(`${srv.url}/api/rag/index`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}',
+    });
     assert.equal(idxRes.status, 200);
     const idxJson = await idxRes.json();
     assert.ok(idxJson.docCount >= 1);

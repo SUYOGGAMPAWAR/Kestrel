@@ -27,6 +27,13 @@ export function undoLastFileEdit() {
   const entry = editUndoStack.pop();
   if (!entry) return { ok: false, error: 'Nothing to undo' };
   const { resolved, rel } = resolveSafePath(entry.workspaceRoot, entry.path);
+  if (fs.existsSync(resolved)) {
+    const current = fs.readFileSync(resolved, 'utf8');
+    if (current !== entry.afterContent) {
+      editUndoStack.push(entry);
+      return { ok: false, error: `Conflict: ${rel} was modified externally since last agent edit.` };
+    }
+  }
   if (entry.existedBefore) {
     fs.mkdirSync(path.dirname(resolved), { recursive: true });
     fs.writeFileSync(resolved, entry.beforeContent, 'utf8');
@@ -329,7 +336,11 @@ export function isPrivateOrLocalHost(hostname) {
   if (/^(22[4-9]|23\d|24\d|25[0-5])\./.test(host)) return true;
 
   // IPv6 loopback, unspecified, ULA (fc00::/7), link-local (fe80::/10)
-  if (host === '::1' || host === '::' || host.startsWith('fc') || host.startsWith('fd') || host.startsWith('fe80:') || host.startsWith('ff')) {
+  if (
+    host === '::1' ||
+    host === '::' ||
+    (host.includes(':') && (host.startsWith('fc') || host.startsWith('fd') || host.startsWith('fe80:') || host.startsWith('ff')))
+  ) {
     return true;
   }
   return false;
