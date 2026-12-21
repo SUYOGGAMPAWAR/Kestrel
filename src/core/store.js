@@ -632,8 +632,17 @@ export class Store {
       existing.expanded = true;
       if (name && String(name).trim()) existing.name = String(name).trim();
       this.recordWorkspace(resolved);
-      this.saveState();
-      return { project: existing, channel: null };
+      let channel = this.state.channels.find((c) => c.kind === 'chat' && c.projectId === existing.id) || null;
+      if (openInitialChat && !channel) {
+        channel = this.createConversation({ projectId: existing.id, name: 'New chat' });
+      } else if (channel) {
+        this.state.activeChannelId = channel.id;
+        this.saveState();
+      } else {
+        this.saveState();
+      }
+      this.refreshProjectMindMap(existing.path);
+      return { project: existing, channel };
     }
 
     const projectName = String(name || '').trim() || path.basename(resolved) || 'Project';

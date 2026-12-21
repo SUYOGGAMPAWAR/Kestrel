@@ -449,6 +449,27 @@ export function createAppServer({ store, engine } = {}) {
         return sendJson(res, 400, { error: picked.error || 'Could not open folder picker.' });
       }
 
+      if (req.method === 'POST' && pathname === '/api/fs/mkdir') {
+        const body = await readJsonBody(req);
+        const parentRaw = String(body.parentDir || appStore.state.workspaceRoot || os.homedir()).trim();
+        const expandedParent = parentRaw.startsWith('~/')
+          ? path.join(os.homedir(), parentRaw.slice(2))
+          : parentRaw === '~'
+            ? os.homedir()
+            : parentRaw;
+        const folderName = String(body.name || '').trim().replace(/[\\/]+/g, '-');
+        if (!folderName || folderName === '.' || folderName === '..') {
+          return sendJson(res, 400, { error: 'Valid folder name is required.' });
+        }
+        const target = path.resolve(expandedParent, folderName);
+        try {
+          fs.mkdirSync(target, { recursive: true });
+          return sendJson(res, 200, { ok: true, path: target, name: folderName });
+        } catch (err) {
+          return sendJson(res, 400, { error: err.message });
+        }
+      }
+
       if (req.method === 'POST' && pathname === '/api/settings') {
         const body = await readJsonBody(req);
         try {

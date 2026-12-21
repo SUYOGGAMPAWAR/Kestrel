@@ -303,7 +303,7 @@
           </button>
         </div>
       </div>
-      <pre id="toolsModalBody" class="tool-args" style="max-height:60vh;font-size:12px;line-height:1.5"></pre>
+      <div id="toolsModalBody" style="max-height:65vh;overflow:auto;font-size:12.5px;line-height:1.5"></div>
     </div>
   </dialog>
 
@@ -362,7 +362,10 @@
       <div class="field-group">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
           <span class="field-label mono truncate" id="folderBrowserCurrent">~</span>
-          <button type="button" id="folderBrowserUpBtn" class="quiet-chip">↑ Up</button>
+          <div style="display:flex;gap:6px;flex-shrink:0">
+            <button type="button" id="folderBrowserNewBtn" class="quiet-chip">+ New folder</button>
+            <button type="button" id="folderBrowserUpBtn" class="quiet-chip">↑ Up</button>
+          </div>
         </div>
         <div id="folderBrowserList" class="starter-list" style="max-height:150px;overflow-y:auto"></div>
       </div>
