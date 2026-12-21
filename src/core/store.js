@@ -219,6 +219,11 @@ export class Store {
         discoveredModels: Array.isArray(parsed.discoveredModels) ? parsed.discoveredModels : [],
       };
     } catch {
+      try {
+        fs.copyFileSync(this.statePath, `${this.statePath}.corrupt-${Date.now()}.bak`);
+      } catch {
+        // ignore backup error
+      }
       const initial = createDefaultState();
       initial.workspaceRoot = this.defaultWorkspaceRoot;
       initial.recentWorkspaces = [this.defaultWorkspaceRoot];
@@ -233,11 +238,16 @@ export class Store {
     try {
       return JSON.parse(fs.readFileSync(this.keysPath, 'utf8')) || {};
     } catch {
+      try {
+        fs.copyFileSync(this.keysPath, `${this.keysPath}.corrupt-${Date.now()}.bak`);
+      } catch {
+        // ignore backup error
+      }
       return {};
     }
   }
 
-  writeJson(filePath, data, mode = 0o644) {
+  writeJson(filePath, data, mode = 0o600) {
     this.ensureDir();
     const tmpPath = `${filePath}.${crypto.randomBytes(4).toString('hex')}.tmp`;
     fs.writeFileSync(tmpPath, JSON.stringify(data, null, 2), { mode });
@@ -245,7 +255,7 @@ export class Store {
   }
 
   saveState() {
-    this.writeJson(this.statePath, this.state, 0o644);
+    this.writeJson(this.statePath, this.state, 0o600);
   }
 
   saveKeys() {
@@ -294,6 +304,9 @@ export class Store {
     }
     if (/^https?:\/\//i.test(raw)) {
       return { mode: 'local', baseUrl: raw.replace(/\/$/, ''), apiKey: '' };
+    }
+    if (/^[a-z0-9.-]+:\d{2,5}$/i.test(raw)) {
+      return { mode: 'local', baseUrl: `http://${raw.replace(/\/$/, '')}`, apiKey: '' };
     }
     return { mode: 'cloud', baseUrl: PROVIDERS.ollama.cloudUrl, apiKey: raw };
   }

@@ -251,8 +251,10 @@ function collectPluginDirectoryText(dirPath) {
   let total = 0;
 
   const tryRead = (filePath) => {
-    if (total >= MAX_PLUGIN_BYTES || !fs.existsSync(filePath) || !fs.statSync(filePath).isFile()) return;
+    if (total >= MAX_PLUGIN_BYTES || !fs.existsSync(filePath)) return;
     try {
+      if (fs.lstatSync(filePath).isSymbolicLink()) return;
+      if (!fs.statSync(filePath).isFile()) return;
       const content = fs.readFileSync(filePath, 'utf8');
       if (content.includes('\u0000')) return;
       const rel = path.relative(dirPath, filePath) || path.basename(filePath);
@@ -868,7 +870,7 @@ export function recognizePluginDeterministically(rawText, sourceLabel = 'Inline 
     ? meta.tools
     : matchedProfile?.readOnly
       ? ['list_files', 'find_files', 'grep_search', 'read_file', 'fetch_url']
-      : ['list_files', 'find_files', 'grep_search', 'read_file', 'edit_file', 'write_file', 'run_shell', 'fetch_url'];
+      : ['list_files', 'find_files', 'grep_search', 'read_file', 'edit_file', 'write_file', 'fetch_url'];
 
   const excerpt = meta.body.replace(/\s+/g, ' ').trim().slice(0, 1400);
   const systemPrompt = [

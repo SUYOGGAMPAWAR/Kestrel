@@ -946,7 +946,8 @@ export class Engine {
 
         const autoEditApproved =
           this.permissionMode === 'auto_edit' && (tc.name === 'edit_file' || tc.name === 'write_file');
-        let approved = !def.requiresApproval || autoEditApproved || this.sessionAllowedTools.has(tc.name);
+        const scopedApprovalKey = `${channel.id}::${bot.id}::${tc.name}`;
+        let approved = !def.requiresApproval || autoEditApproved || this.sessionAllowedTools.has(scopedApprovalKey);
         if (!approved && requestApproval) {
           const previewDiff = buildApprovalDiff(tc, channelWs);
           const decision = await requestApproval({
@@ -956,7 +957,7 @@ export class Engine {
             previewDiff,
           });
           if (decision === 'always') {
-            this.sessionAllowedTools.add(tc.name);
+            this.sessionAllowedTools.add(scopedApprovalKey);
             approved = true;
           } else if (decision === 'once' || decision === true) {
             approved = true;
@@ -1015,6 +1016,7 @@ export class Engine {
               workspaceRoot: channelWs,
               approvedDataDirs: this.store.getApprovedDataDirs(channelWs),
               store: this.store,
+              signal,
               onShellData: (stream, chunk) =>
                 onEvent?.({ type: 'shell_output', botId: bot.id, toolCallId: tc.id, stream, chunk }),
             });

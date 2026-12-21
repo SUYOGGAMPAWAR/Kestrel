@@ -266,6 +266,11 @@ export function createAppServer({ store, engine } = {}) {
       if (pathname.startsWith('/api/')) {
         const ip = req.socket?.remoteAddress || 'unknown';
         const now = Date.now();
+        if (rateLimiter.size > 500) {
+          for (const [k, v] of rateLimiter.entries()) {
+            if (now - v.windowStart > 60_000) rateLimiter.delete(k);
+          }
+        }
         let rl = rateLimiter.get(ip);
         if (!rl || now - rl.windowStart > 60_000) {
           rl = { windowStart: now, count: 0 };
@@ -303,16 +308,16 @@ export function createAppServer({ store, engine } = {}) {
       }
 
       if (req.method === 'GET' && pathname === '/api/state') {
-        return sendJson(res, 200, { ...getClientState(), editHistory: getEditHistoryStatus() });
+        return sendJson(res, 200, { ...getClientState(), editHistory: getEditHistoryStatus(appStore.state.workspaceRoot) });
       }
 
       if (req.method === 'POST' && pathname === '/api/edits/undo') {
-        const out = undoLastFileEdit();
+        const out = undoLastFileEdit(appStore.state.workspaceRoot);
         return sendJson(res, out.ok ? 200 : 400, { ...out, state: getClientState() });
       }
 
       if (req.method === 'POST' && pathname === '/api/edits/redo') {
-        const out = redoLastFileEdit();
+        const out = redoLastFileEdit(appStore.state.workspaceRoot);
         return sendJson(res, out.ok ? 200 : 400, { ...out, state: getClientState() });
       }
 
@@ -718,7 +723,7 @@ export function createAppServer({ store, engine } = {}) {
                 writeSse(res, 'approval_request', { id, bot, toolCall, previewDiff });
               }),
           });
-          writeSse(res, 'done', { state: getClientState() });
+          writeSse(res, 'done', { state: { ...getClientState(), editHistory: getEditHistoryStatus(appStore.state.workspaceRoot) } });
         } catch (err) {
           if (!abortController.signal.aborted) {
             writeSse(res, 'error', { message: err.message });
@@ -734,6 +739,7 @@ export function createAppServer({ store, engine } = {}) {
         const body = await readJsonBody(req);
         const command = String(body.command || '').trim();
         if (!command) return sendJson(res, 400, { error: 'Command is required' });
+        appStore.recordAudit({ type: 'terminal_exec', actor: 'user', details: { command: command.slice(0, 200), cwd: terminalCwd } });
 
         if (/^cd(?:\s+.*)?$/.test(command)) {
           const arg = command.replace(/^cd\s*/, '').trim() || appStore.state.workspaceRoot;

@@ -514,7 +514,7 @@ async function callAnthropic({ apiKey, modelId, system, messages, tools, onToken
 
   const payload = {
     model: modelId,
-    max_tokens: 4096,
+    max_tokens: 8192,
     stream: true,
     ...(system ? { system } : {}),
     messages: formatted,

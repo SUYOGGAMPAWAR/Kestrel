@@ -5,32 +5,55 @@ import { spawn } from 'node:child_process';
 import { buildRagIndex, queryRagIndex } from './rag.js';
 
 const IGNORE_DIRS = new Set(['.git', 'node_modules', 'target', 'dist', 'build', '.venv', '__pycache__']);
-const editUndoStack = [];
-const editRedoStack = [];
+const editHistoryByRoot = new Map();
 
-export function getEditHistoryStatus() {
+function getRootHistory(workspaceRoot) {
+  const key = path.resolve(workspaceRoot || process.cwd());
+  if (!editHistoryByRoot.has(key)) {
+    editHistoryByRoot.set(key, { undo: [], redo: [] });
+  }
+  return editHistoryByRoot.get(key);
+}
+
+export function getEditHistoryStatus(workspaceRoot) {
+  if (!workspaceRoot) {
+    let undoCount = 0;
+    let redoCount = 0;
+    for (const h of editHistoryByRoot.values()) {
+      undoCount += h.undo.length;
+      redoCount += h.redo.length;
+    }
+    return { canUndo: undoCount > 0, canRedo: redoCount > 0, undoCount, redoCount };
+  }
+  const h = getRootHistory(workspaceRoot);
   return {
-    canUndo: editUndoStack.length > 0,
-    canRedo: editRedoStack.length > 0,
-    undoCount: editUndoStack.length,
-    redoCount: editRedoStack.length,
+    canUndo: h.undo.length > 0,
+    canRedo: h.redo.length > 0,
+    undoCount: h.undo.length,
+    redoCount: h.redo.length,
   };
 }
 
 function recordFileEdit(entry) {
-  editUndoStack.push(entry);
-  if (editUndoStack.length > 50) editUndoStack.shift();
-  editRedoStack.length = 0;
+  const h = getRootHistory(entry.workspaceRoot);
+  h.undo.push(entry);
+  if (h.undo.length > 50) h.undo.shift();
+  h.redo.length = 0;
 }
 
-export function undoLastFileEdit() {
-  const entry = editUndoStack.pop();
+export function undoLastFileEdit(workspaceRoot) {
+  const targetKey = workspaceRoot
+    ? path.resolve(workspaceRoot)
+    : [...editHistoryByRoot.keys()].reverse().find((k) => editHistoryByRoot.get(k).undo.length > 0);
+  if (!targetKey) return { ok: false, error: 'Nothing to undo' };
+  const h = getRootHistory(targetKey);
+  const entry = h.undo.pop();
   if (!entry) return { ok: false, error: 'Nothing to undo' };
   const { resolved, rel } = resolveSafePath(entry.workspaceRoot, entry.path);
   if (fs.existsSync(resolved)) {
     const current = fs.readFileSync(resolved, 'utf8');
     if (current !== entry.afterContent) {
-      editUndoStack.push(entry);
+      h.undo.push(entry);
       return { ok: false, error: `Conflict: ${rel} was modified externally since last agent edit.` };
     }
   }
@@ -40,18 +63,23 @@ export function undoLastFileEdit() {
   } else if (fs.existsSync(resolved)) {
     fs.unlinkSync(resolved);
   }
-  editRedoStack.push(entry);
-  return { ok: true, path: rel, ...getEditHistoryStatus() };
+  h.redo.push(entry);
+  return { ok: true, path: rel, ...getEditHistoryStatus(targetKey) };
 }
 
-export function redoLastFileEdit() {
-  const entry = editRedoStack.pop();
+export function redoLastFileEdit(workspaceRoot) {
+  const targetKey = workspaceRoot
+    ? path.resolve(workspaceRoot)
+    : [...editHistoryByRoot.keys()].reverse().find((k) => editHistoryByRoot.get(k).redo.length > 0);
+  if (!targetKey) return { ok: false, error: 'Nothing to redo' };
+  const h = getRootHistory(targetKey);
+  const entry = h.redo.pop();
   if (!entry) return { ok: false, error: 'Nothing to redo' };
   const { resolved, rel } = resolveSafePath(entry.workspaceRoot, entry.path);
   fs.mkdirSync(path.dirname(resolved), { recursive: true });
   fs.writeFileSync(resolved, entry.afterContent, 'utf8');
-  editUndoStack.push(entry);
-  return { ok: true, path: rel, ...getEditHistoryStatus() };
+  h.undo.push(entry);
+  return { ok: true, path: rel, ...getEditHistoryStatus(targetKey) };
 }
 
 export const TOOL_DEFINITIONS = [
@@ -506,7 +534,7 @@ export async function fetchPublicMedia(url, { maxBytes = 20 * 1024 * 1024 } = {}
     return {
       ok: true,
       mimeType,
-      name: path.basename(check.parsedUrl.pathname) || 'reel-media',
+      name: path.basename(new URL(fetched.finalUrl).pathname) || 'reel-media',
       data: buf.toString('base64'),
     };
   } catch (err) {
@@ -516,7 +544,7 @@ export async function fetchPublicMedia(url, { maxBytes = 20 * 1024 * 1024 } = {}
   }
 }
 
-export function executeShellCommand(command, { cwd, timeoutMs = 60000, onData } = {}) {
+export function executeShellCommand(command, { cwd, timeoutMs = 60000, onData, signal } = {}) {
   return new Promise((resolve) => {
     const start = Date.now();
     const isWin = process.platform === 'win32';
@@ -537,8 +565,7 @@ export function executeShellCommand(command, { cwd, timeoutMs = 60000, onData } 
     let stderr = '';
     let timedOut = false;
 
-    const timer = setTimeout(() => {
-      timedOut = true;
+    const killTree = () => {
       if (process.platform === 'win32' && child.pid) {
         spawn('taskkill', ['/pid', String(child.pid), '/t', '/f'], { windowsHide: true });
       } else if (child.pid) {
@@ -550,6 +577,15 @@ export function executeShellCommand(command, { cwd, timeoutMs = 60000, onData } 
       } else {
         child.kill('SIGTERM');
       }
+    };
+
+    const onAbort = () => killTree();
+    if (signal?.aborted) killTree();
+    else signal?.addEventListener('abort', onAbort, { once: true });
+
+    const timer = setTimeout(() => {
+      timedOut = true;
+      killTree();
     }, timeoutMs);
 
     child.stdout.on('data', (chunk) => {
@@ -590,7 +626,7 @@ export function executeShellCommand(command, { cwd, timeoutMs = 60000, onData } 
   });
 }
 
-export async function runToolCall(name, args = {}, { workspaceRoot, onShellData, approvedDataDirs, store } = {}) {
+export async function runToolCall(name, args = {}, { workspaceRoot, onShellData, approvedDataDirs, store, signal } = {}) {
   switch (name) {
     case 'list_files': {
       const { resolved, rel } = resolveSafePath(workspaceRoot, args.dir || '.');
@@ -752,6 +788,7 @@ export async function runToolCall(name, args = {}, { workspaceRoot, onShellData,
       const result = await executeShellCommand(String(args.command || ''), {
         cwd: workspaceRoot,
         onData: onShellData,
+        signal,
       });
       return { ok: result.exitCode === 0, ...result };
     }
