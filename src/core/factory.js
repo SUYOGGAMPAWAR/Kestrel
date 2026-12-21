@@ -38,7 +38,7 @@ export function deterministicAgentSpec(brief) {
   const routingMode = isSecurity || isArchitect ? 'tier' : 'auto';
 
   const tools = ['list_files', 'find_files', 'grep_search', 'read_file', 'fetch_url'];
-  if (needsWrite && !isSecurity) tools.push('edit_file', 'write_file');
+  if (needsWrite && !isSecurity) tools.push('edit_file', 'write_file', 'create_document');
   if (needsShell || needsWrite) tools.push('run_shell');
 
   // Extract concise name from brief

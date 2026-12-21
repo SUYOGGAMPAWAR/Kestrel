@@ -319,8 +319,42 @@ test('security hardening: symlink containment, IPv6/CGNAT SSRF, remote Ollama go
     fs.writeFileSync(modB, "export function helper() { return 1; }\n", 'utf8');
     const map1 = buildProjectMindMap(ws);
     assert.ok(map1.nodeCount >= 2);
+    assert.ok(Array.isArray(map1.groups) && map1.groups.length >= 1);
     assert.ok(map1.edges.some((e) => e.from === 'a.js' && e.to === 'b.js'));
     assert.match(map1.summaryText, /Project Architecture Map/);
+
+    const homeMap = buildProjectMindMap(os.homedir());
+    assert.equal(homeMap.isHomeDir, true);
+    assert.equal(homeMap.nodeCount, 0);
+
+    // Document creation (PDF, PPTX, DOCX)
+    const { runToolCall } = await import('../src/core/tools.js');
+    const pdfRes = await runToolCall(
+      'create_document',
+      {
+        path: 'out/report.pdf',
+        title: 'Kestrel Report',
+        subtitle: 'Architecture & Security',
+        sections: [{ heading: 'Summary', body: 'All checks passed.', bullets: ['PDF export works'] }],
+      },
+      { workspaceRoot: ws }
+    );
+    assert.equal(pdfRes.ok, true);
+    assert.equal(pdfRes.format, 'pdf');
+    assert.ok(fs.readFileSync(path.join(ws, 'out/report.pdf')).subarray(0, 5).toString('utf8') === '%PDF-');
+
+    const pptRes = await runToolCall(
+      'create_document',
+      {
+        path: 'out/deck.pptx',
+        title: 'Kestrel Deck',
+        sections: [{ heading: 'Slide 1', bullets: ['Point A', 'Point B'] }],
+      },
+      { workspaceRoot: ws }
+    );
+    assert.equal(pptRes.ok, true);
+    assert.equal(pptRes.format, 'pptx');
+    assert.equal(fs.readFileSync(path.join(ws, 'out/deck.pptx')).subarray(0, 2).toString('utf8'), 'PK');
   } finally {
     fs.rmSync(base, { recursive: true, force: true });
   }

@@ -3,6 +3,7 @@ import dns from 'node:dns/promises';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { buildRagIndex, queryRagIndex } from './rag.js';
+import { createDocumentFile } from './docgen.js';
 
 const IGNORE_DIRS = new Set(['.git', 'node_modules', 'target', 'dist', 'build', '.venv', '__pycache__']);
 const editHistoryByRoot = new Map();
@@ -161,6 +162,34 @@ export const TOOL_DEFINITIONS = [
         content: { type: 'string', description: 'Full file content to write' },
       },
       required: ['path', 'content'],
+    },
+  },
+  {
+    name: 'create_document',
+    description: 'Create a formatted PDF, PowerPoint (.pptx), Word (.docx), CSV, HTML, or Markdown document in the workspace. Requires approval.',
+    requiresApproval: true,
+    parameters: {
+      type: 'object',
+      properties: {
+        path: { type: 'string', description: 'Workspace-relative output path (e.g. docs/report.pdf or deck.pptx)' },
+        format: { type: 'string', description: 'pdf, pptx, docx, csv, html, or md (inferred from extension if omitted)' },
+        title: { type: 'string', description: 'Document or presentation title' },
+        subtitle: { type: 'string', description: 'Optional subtitle or author/date line' },
+        sections: {
+          type: 'array',
+          description: 'Array of sections or slides: [{ heading, body, bullets, table }]',
+          items: {
+            type: 'object',
+            properties: {
+              heading: { type: 'string' },
+              body: { type: 'string' },
+              bullets: { type: 'array', items: { type: 'string' } },
+              table: { type: 'array' },
+            },
+          },
+        },
+      },
+      required: ['path', 'title', 'sections'],
     },
   },
   {
@@ -782,6 +811,12 @@ export async function runToolCall(name, args = {}, { workspaceRoot, onShellData,
         afterContent,
       });
       return { ok: true, path: rel, bytes: Buffer.byteLength(afterContent, 'utf8') };
+    }
+
+    case 'create_document': {
+      const { resolved, rel } = resolveSafePath(workspaceRoot, args.path);
+      const out = createDocumentFile(resolved, args);
+      return { ok: true, path: rel, ...out };
     }
 
     case 'run_shell': {

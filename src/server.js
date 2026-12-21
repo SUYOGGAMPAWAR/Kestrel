@@ -322,13 +322,15 @@ export function createAppServer({ store, engine } = {}) {
       }
 
       if (req.method === 'GET' && pathname === '/api/mindmap') {
-        const ws = urlObj.searchParams.get('path') || appStore.state.workspaceRoot;
+        const activeCh = appStore.getActiveChannel();
+        const ws = url.searchParams.get('path') || appStore.getChannelWorkspaceRoot(activeCh);
         return sendJson(res, 200, { mindmap: appStore.getProjectMindMap(ws) });
       }
 
       if (req.method === 'POST' && pathname === '/api/mindmap/rebuild') {
         const body = await readJsonBody(req);
-        const ws = body.path || appStore.state.workspaceRoot;
+        const activeCh = appStore.getActiveChannel();
+        const ws = body.path || appStore.getChannelWorkspaceRoot(activeCh);
         return sendJson(res, 200, { mindmap: appStore.refreshProjectMindMap(ws) });
       }
 

@@ -1901,6 +1901,10 @@ async function sendPrompt(prompt, attachments = []) {
         state.debatePhaseBanner = '';
         state.data.threads[ch.id].messages.push(payload.message);
         renderMessages();
+      } else if (event === 'mindmap_updated') {
+        if (el('toolsModal')?.open && toolsModalMode === 'map') {
+          openToolsModal('map', false);
+        }
       } else if (event === 'done') {
         state.data = payload.state;
         state.activePlan = null;
@@ -2439,6 +2443,91 @@ function wireEvents() {
   });
 
   let toolsModalMode = 'map';
+  function renderMindMapVisual(m) {
+    if (!m || m.isHomeDir || !m.nodeCount) {
+      return `<div style="padding:12px;color:var(--text-muted);font-size:13px;line-height:1.5">${escapeHtml(
+        m?.summaryText || 'No project files indexed yet. Open or create a Project folder in the sidebar.'
+      )}</div>`;
+    }
+    const groups = (m.groups || []).slice(0, 8);
+    const rowStep = 44;
+    const totalRows = Math.max(
+      1,
+      groups.reduce((acc, g) => acc + Math.max(1, Math.min(3, (g.files || []).length)), 0)
+    );
+    const svgH = Math.max(260, totalRows * rowStep + 40);
+    const svgW = 860;
+    const rootX = 20;
+    const rootY = Math.round(svgH / 2) - 20;
+    const grpX = 250;
+    const fileX = 520;
+
+    let cursorY = 24;
+    const paths = [];
+    const nodesSvg = [];
+    nodesSvg.push(
+      `<rect x="${rootX}" y="${rootY}" width="170" height="40" rx="6" fill="#1e2430" stroke="#7ba6c9" stroke-width="1.5"/>` +
+        `<text x="${rootX + 85}" y="${rootY + 24}" text-anchor="middle" fill="#e2e8f0" font-size="12" font-weight="600">${escapeHtml(
+          (m.projectName || 'Project').slice(0, 22)
+        )}</text>`
+    );
+
+    for (const grp of groups) {
+      const files = (grp.files || []).slice(0, 3);
+      const span = Math.max(1, files.length) * rowStep;
+      const grpY = cursorY + Math.round(span / 2) - 18;
+      const rMidX = rootX + 170;
+      const rMidY = rootY + 20;
+      const gInX = grpX;
+      const gInY = grpY + 18;
+      paths.push(
+        `<path d="M ${rMidX} ${rMidY} C ${(rMidX + gInX) / 2} ${rMidY}, ${(rMidX + gInX) / 2} ${gInY}, ${gInX} ${gInY}" fill="none" stroke="#475569" stroke-width="1.3"/>`
+      );
+      nodesSvg.push(
+        `<rect x="${grpX}" y="${grpY}" width="210" height="36" rx="5" fill="#181c24" stroke="#475569" stroke-width="1.2"/>` +
+          `<text x="${grpX + 105}" y="${grpY + 22}" text-anchor="middle" fill="#cbd5e1" font-size="11.5">${escapeHtml(
+            `${grp.name.slice(0, 24)} (${grp.count})`
+          )}</text>`
+      );
+
+      files.forEach((f, idx) => {
+        const fy = cursorY + idx * rowStep + 4;
+        const gOutX = grpX + 210;
+        const fInY = fy + 15;
+        paths.push(
+          `<path d="M ${gOutX} ${gInY} C ${(gOutX + fileX) / 2} ${gInY}, ${(gOutX + fileX) / 2} ${fInY}, ${fileX} ${fInY}" fill="none" stroke="#334155" stroke-width="1.1"/>`
+        );
+        const label = f.exports?.length ? `${f.name} [${f.exports[0]}]` : f.name;
+        nodesSvg.push(
+          `<rect x="${fileX}" y="${fy}" width="315" height="30" rx="4" fill="#12151c" stroke="#334155" stroke-width="1"/>` +
+            `<text x="${fileX + 10}" y="${fy + 19}" fill="#94a3b8" font-size="11" font-family="monospace">${escapeHtml(
+              label.slice(0, 42)
+            )}</text>`
+        );
+      });
+      cursorY += span;
+    }
+
+    return `
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;font-size:12px;color:var(--text-muted)">
+        <span class="mono">${escapeHtml(m.root)}</span>
+        <span>${m.nodeCount} files · ${m.edgeCount} links · updated ${escapeHtml(new Date(m.updatedAt).toLocaleTimeString())}</span>
+      </div>
+      <div style="overflow:auto;border:1px solid var(--border);border-radius:8px;background:#0d1017;padding:8px">
+        <svg viewBox="0 0 ${svgW} ${svgH}" width="100%" style="min-width:680px;height:auto;display:block">
+          ${paths.join('')}
+          ${nodesSvg.join('')}
+        </svg>
+      </div>
+      <details style="margin-top:10px">
+        <summary style="cursor:pointer;font-size:12px;color:var(--text-muted)">Mermaid & Text Summary</summary>
+        <pre class="mono" style="margin-top:8px;font-size:11.5px;white-space:pre-wrap;color:var(--text-secondary)">${escapeHtml(
+          `${m.summaryText}\n\n--- Mermaid ---\n${m.mermaid}`
+        )}</pre>
+      </details>
+    `;
+  }
+
   async function openToolsModal(mode, forceRebuild = false) {
     toolsModalMode = mode;
     el('toolsModalTitle').textContent = mode === 'map' ? 'Project Architecture Mind Map' : 'Git Status & Diff';
@@ -2449,10 +2538,7 @@ function wireEvents() {
         const res = forceRebuild
           ? await api('/api/mindmap/rebuild', { method: 'POST', body: '{}' })
           : await api('/api/mindmap');
-        const m = res.mindmap;
-        el('toolsModalBody').textContent = m
-          ? `${m.summaryText}\n\n--- Mermaid ---\n${m.mermaid}`
-          : 'No project files indexed yet.';
+        el('toolsModalBody').innerHTML = renderMindMapVisual(res.mindmap);
       } else {
         const [st, df] = await Promise.all([api('/api/git/status'), api('/api/git/diff')]);
         el('toolsModalBody').textContent = `${st.output || '(clean)'}\n\n${df.diff || '(no unstaged diff)'}`;

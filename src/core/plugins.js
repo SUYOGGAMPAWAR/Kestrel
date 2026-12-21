@@ -1106,10 +1106,13 @@ export async function installPluginFromSource(
       }
 
       const name = cleanPluginDisplayName(parsed.pluginName || parsed.agent?.name, fallback.name);
+      const isGraphifySkill = /\b(graphify|mind.?map|knowledge.?graph)\b/i.test(`${name} ${sourceLabel} ${rawText.slice(0, 600)}`);
       const pluginType =
-        parsed.pluginType === 'behavior' || fallback.pluginType === 'behavior'
-          ? 'behavior'
-          : 'agent';
+        isGraphifySkill
+          ? 'agent'
+          : parsed.pluginType === 'behavior' || fallback.pluginType === 'behavior'
+            ? 'behavior'
+            : 'agent';
       const domain = String(parsed.domain || fallback.domain).trim().slice(0, 80) || fallback.domain;
       const capabilities = Array.isArray(parsed.capabilities) && parsed.capabilities.length
         ? [...new Set([...parsed.capabilities.map((c) => String(c).trim().toLowerCase()), ...fallback.capabilities])].slice(0, 24)
@@ -1162,6 +1165,11 @@ export async function installPluginFromSource(
     handle: pluginData.agentSpec?.handle || '',
   });
   const installed = store.installPlugin(pluginData, { joinRooms });
+  if (/\b(graphify|mind.?map|knowledge.?graph)\b/i.test(`${pluginData.name} ${pluginData.sourceLabel || ''}`)) {
+    const activeCh = store.getActiveChannel?.();
+    const activeWs = store.getChannelWorkspaceRoot?.(activeCh) || store.state?.workspaceRoot;
+    if (activeWs) store.refreshProjectMindMap?.(activeWs);
+  }
   return {
     ...installed,
     recognizedBy,

@@ -12,7 +12,7 @@ export const HIGH_CALIBER_PREAMBLE = [
 ].join('\n');
 
 const READ_TOOLS = ['list_files', 'find_files', 'grep_search', 'read_file', 'rag_search', 'fetch_url'];
-const EXEC_TOOLS = ['list_files', 'find_files', 'grep_search', 'read_file', 'rag_search', 'edit_file', 'write_file', 'run_shell', 'fetch_url'];
+const EXEC_TOOLS = ['list_files', 'find_files', 'grep_search', 'read_file', 'rag_search', 'edit_file', 'write_file', 'create_document', 'run_shell', 'fetch_url'];
 
 export const DEFAULT_BOT_DEFS = [
   {

@@ -1023,8 +1023,17 @@ export class Engine {
               onShellData: (stream, chunk) =>
                 onEvent?.({ type: 'shell_output', botId: bot.id, toolCallId: tc.id, stream, chunk }),
             });
-            if (execResult?.ok && (tc.name === 'edit_file' || tc.name === 'write_file')) {
-              this.store.refreshProjectMindMap?.(channelWs);
+            if (execResult?.ok && (tc.name === 'edit_file' || tc.name === 'write_file' || tc.name === 'create_document')) {
+              const updatedMap = this.store.refreshProjectMindMap?.(channelWs);
+              if (updatedMap) {
+                onEvent?.({
+                  type: 'mindmap_updated',
+                  workspaceRoot: channelWs,
+                  nodeCount: updatedMap.nodeCount,
+                  edgeCount: updatedMap.edgeCount,
+                  updatedAt: updatedMap.updatedAt,
+                });
+              }
             }
             await runLifecycleHooks('PostToolUse', {
               workspaceRoot: channelWs,

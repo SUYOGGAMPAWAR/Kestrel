@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 
 const SKIP_DIRS = new Set(['.git', 'node_modules', 'dist', 'build', 'target', '.venv', '__pycache__', '.kestrel', 'graphify-out']);
@@ -34,6 +35,24 @@ function extractFileMetadata(fullPath, relPath) {
 
 export function buildProjectMindMap(workspaceRoot, maxFiles = 220) {
   const root = path.resolve(workspaceRoot || process.cwd());
+  const homeDir = path.resolve(os.homedir());
+  const projectName = path.basename(root) || 'Workspace';
+  if (root === homeDir || root === path.parse(root).root) {
+    return {
+      root,
+      projectName,
+      isHomeDir: true,
+      updatedAt: new Date().toISOString(),
+      nodeCount: 0,
+      edgeCount: 0,
+      groups: [],
+      nodes: [],
+      edges: [],
+      summaryText:
+        `Current workspace (${root}) is your home/root directory, not a specific project.\nSelect or create a Project folder in the sidebar to build a focused project mind map.`,
+      mermaid: '',
+    };
+  }
   const nodes = [];
   const fileIndex = new Set();
 
@@ -111,11 +130,27 @@ export function buildProjectMindMap(workspaceRoot, maxFiles = 220) {
     mermaidLines.push(`  ${fromId}["${e.from}"] --> ${toId}["${e.to}"]`);
   }
 
+  const groups = [...byGroup.entries()]
+    .sort((a, b) => b[1].length - a[1].length)
+    .slice(0, 10)
+    .map(([name, items]) => ({
+      name,
+      count: items.length,
+      files: items.slice(0, 6).map((i) => ({
+        id: i.id,
+        name: path.basename(i.id),
+        exports: i.exports.slice(0, 3),
+      })),
+    }));
+
   return {
     root,
+    projectName,
+    isHomeDir: false,
     updatedAt: new Date().toISOString(),
     nodeCount: nodes.length,
     edgeCount: edges.length,
+    groups,
     nodes,
     edges,
     summaryText: summaryLines.join('\n').slice(0, 2400),
