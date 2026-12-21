@@ -2977,26 +2977,50 @@ function wireEvents() {
       loadFolderBrowser(parent);
     }
   });
-  el('folderBrowserNewBtn')?.addEventListener('click', async () => {
+  el('folderBrowserNewBtn')?.addEventListener('click', () => {
+    const row = el('folderNewRow');
+    const inp = el('newFolderNameInput');
+    if (!row || !inp) return;
+    row.hidden = !row.hidden;
+    if (!row.hidden) {
+      inp.value = '';
+      inp.focus();
+    }
+  });
+  el('cancelNewFolderBtn')?.addEventListener('click', () => {
+    if (el('folderNewRow')) el('folderNewRow').hidden = true;
+  });
+  el('createNewFolderBtn')?.addEventListener('click', async () => {
     const parentDir = el('folderBrowserCurrent')?.textContent || el('projectPathInput')?.value.trim() || state.data.workspaceRoot;
-    const folderName = window.prompt(`Create new folder inside:\n${parentDir}`, '');
-    if (!folderName || !folderName.trim()) return;
+    const folderName = el('newFolderNameInput')?.value.trim();
+    if (!folderName) {
+      el('projectError').textContent = 'Enter a folder name.';
+      el('projectError').hidden = false;
+      return;
+    }
     el('projectError').hidden = true;
     try {
       const res = await api('/api/fs/mkdir', {
         method: 'POST',
-        body: JSON.stringify({ parentDir, name: folderName.trim() }),
+        body: JSON.stringify({ parentDir, name: folderName }),
       });
       if (res.ok && res.path) {
         el('projectPathInput').value = res.path;
         if (!el('projectNameInput').value.trim()) {
           el('projectNameInput').value = res.name;
         }
+        if (el('folderNewRow')) el('folderNewRow').hidden = true;
         await loadFolderBrowser(res.path);
       }
     } catch (err) {
       el('projectError').textContent = err.message;
       el('projectError').hidden = false;
+    }
+  });
+  el('newFolderNameInput')?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      el('createNewFolderBtn')?.click();
     }
   });
   el('browseProjectFolderBtn')?.addEventListener('click', async () => {

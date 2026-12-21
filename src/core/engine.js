@@ -1715,7 +1715,9 @@ export class Engine {
         const map = this.store.refreshProjectMindMap?.(channelWs);
         return replySystem(
           map
-            ? `${map.summaryText}\n\n\`\`\`mermaid\n${map.mermaid}\n\`\`\``
+            ? map.mermaid
+              ? `${map.summaryText}\n\n\`\`\`mermaid\n${map.mermaid}\n\`\`\``
+              : map.summaryText
             : 'No workspace files found to map.'
         );
       }

@@ -603,6 +603,8 @@ button {
 }
 
 .summary-banner {
+  flex-shrink: 0;
+  overflow: hidden;
   margin: 12px auto 0;
   max-width: 780px;
   width: calc(100% - 40px);
@@ -622,6 +624,7 @@ button {
 }
 
 .summary-text {
+  display: block;
   margin: 0;
   white-space: pre-wrap;
   font-family: var(--font-sans);
