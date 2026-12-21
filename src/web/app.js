@@ -1318,6 +1318,7 @@ function renderSegmentedGroup(container, options, currentVal, onChange) {
 
 function renderZoomSettingsHtml() {
   const pct = state.uiZoom || 100;
+  const budgetUsd = Number(state.data?.governance?.dailyUsdBudget || 0);
   return `
     <div class="field-group">
       <span class="field-label">Interface & text zoom (saved permanently)</span>
@@ -1332,6 +1333,13 @@ function renderZoomSettingsHtml() {
         <p class="zoom-hint">Shortcuts: <code class="mono">Ctrl+Shift++</code> zoom in · <code class="mono">Ctrl+-</code> zoom out · <code class="mono">Ctrl+0</code> reset.</p>
       </div>
     </div>
+    <div class="field-group">
+      <label for="inspBudgetUsd">Daily spend guardrail (USD, 0 = off)</label>
+      <div class="zoom-settings-row">
+        <input id="inspBudgetUsd" class="input-control mono" type="number" min="0" step="0.25" value="${budgetUsd}" />
+        <button id="inspSaveBudgetBtn" type="button" class="subtle-btn">Apply</button>
+      </div>
+    </div>
   `;
 }
 
@@ -1342,6 +1350,19 @@ function wireZoomSettings(container) {
   container.querySelector('#inspZoomOutBtn')?.addEventListener('click', () => stepUiZoom(-5, false));
   container.querySelector('#inspZoomInBtn')?.addEventListener('click', () => stepUiZoom(5, false));
   container.querySelector('#inspZoomResetBtn')?.addEventListener('click', () => setUiZoom(100, false));
+  container.querySelector('#inspSaveBudgetBtn')?.addEventListener('click', async () => {
+    const val = Math.max(0, Number(container.querySelector('#inspBudgetUsd')?.value || 0));
+    const res = await api('/api/governance', {
+      method: 'POST',
+      body: JSON.stringify({ dailyUsdBudget: val }),
+    });
+    if (res.governance) state.data.governance = res.governance;
+    const btn = container.querySelector('#inspSaveBudgetBtn');
+    if (btn) {
+      btn.textContent = 'Saved';
+      setTimeout(() => { btn.textContent = 'Apply'; }, 1000);
+    }
+  });
 }
 
 function renderInspector() {
@@ -2308,11 +2329,142 @@ function wireEvents() {
   });
 
   el('promptInput').addEventListener('keydown', (e) => {
+    const slashEl = el('slashMenu');
+    if (slashEl && !slashEl.hidden) {
+      if (e.key === 'Escape') {
+        slashEl.hidden = true;
+        return;
+      }
+      if (e.key === 'Tab') {
+        const first = slashEl.querySelector('.popover-option');
+        if (first) {
+          e.preventDefault();
+          el('promptInput').value = `${first.dataset.cmd} `;
+          slashEl.hidden = true;
+          return;
+        }
+      }
+    }
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
+      if (slashEl) slashEl.hidden = true;
       el('composerForm').requestSubmit();
     }
   });
+
+  const SLASH_COMMANDS = [
+    { cmd: '/init', desc: 'Generate KESTREL.md project memory' },
+    { cmd: '/plan', desc: 'Read-only planning mode for next task' },
+    { cmd: '/review', desc: 'Review git diff for bugs & security' },
+    { cmd: '/graph', desc: 'Show & rebuild project architecture mind map' },
+    { cmd: '/permissions', desc: 'Set ask | auto_edit | plan_only' },
+    { cmd: '/effort', desc: 'Set reasoning effort: low | medium | high' },
+    { cmd: '/budget', desc: 'Set daily USD spend guardrail' },
+    { cmd: '/mcp', desc: 'List configured MCP servers' },
+    { cmd: '/undo', desc: 'Undo last workspace file edit' },
+    { cmd: '/rewind', desc: 'Rewind turn & file edits to checkpoint' },
+    { cmd: '/compact', desc: 'Summarize older conversation turns' },
+    { cmd: '/cost', desc: 'Show thread token & cost usage' },
+    { cmd: '/clear', desc: 'Clear current conversation' },
+  ];
+
+  el('promptInput').addEventListener('input', () => {
+    const slashEl = el('slashMenu');
+    if (!slashEl) return;
+    const val = el('promptInput').value;
+    if (!val.startsWith('/') || val.includes(' ') || val.includes('\n')) {
+      slashEl.hidden = true;
+      return;
+    }
+    const q = val.toLowerCase();
+    const matches = SLASH_COMMANDS.filter((c) => c.cmd.startsWith(q));
+    if (!matches.length) {
+      slashEl.hidden = true;
+      return;
+    }
+    slashEl.innerHTML = matches
+      .map(
+        (m) =>
+          `<button type="button" class="popover-option" data-cmd="${escapeHtml(m.cmd)}"><span class="mono">${escapeHtml(m.cmd)}</span><span class="popover-option-meta">${escapeHtml(m.desc)}</span></button>`
+      )
+      .join('');
+    slashEl.querySelectorAll('.popover-option').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        el('promptInput').value = `${btn.dataset.cmd} `;
+        slashEl.hidden = true;
+        el('promptInput').focus();
+      });
+    });
+    slashEl.hidden = false;
+  });
+
+  document.querySelectorAll('[data-workflow]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      el('promptInput').value = btn.dataset.workflow || '';
+      el('promptInput').focus();
+    });
+  });
+
+  let speechRec = null;
+  el('voiceBtn')?.addEventListener('click', () => {
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SR) {
+      state.streamError = 'Voice dictation is not supported in this browser/WebView.';
+      renderMessages();
+      return;
+    }
+    if (speechRec) {
+      speechRec.stop();
+      return;
+    }
+    speechRec = new SR();
+    speechRec.lang = 'en-US';
+    speechRec.interimResults = false;
+    el('voiceBtn').classList.add('recording');
+    el('voiceBtn').textContent = 'Stop Mic';
+    speechRec.onresult = (evt) => {
+      const transcript = evt.results?.[0]?.[0]?.transcript || '';
+      if (transcript) {
+        const inp = el('promptInput');
+        inp.value = `${inp.value ? `${inp.value.trimEnd()} ` : ''}${transcript}`;
+      }
+    };
+    speechRec.onerror = () => {};
+    speechRec.onend = () => {
+      speechRec = null;
+      el('voiceBtn')?.classList.remove('recording');
+      if (el('voiceBtn')) el('voiceBtn').textContent = 'Mic';
+    };
+    speechRec.start();
+  });
+
+  let toolsModalMode = 'map';
+  async function openToolsModal(mode, forceRebuild = false) {
+    toolsModalMode = mode;
+    el('toolsModalTitle').textContent = mode === 'map' ? 'Project Architecture Mind Map' : 'Git Status & Diff';
+    el('toolsModalBody').textContent = 'Loading…';
+    if (!el('toolsModal').open) el('toolsModal').showModal();
+    try {
+      if (mode === 'map') {
+        const res = forceRebuild
+          ? await api('/api/mindmap/rebuild', { method: 'POST', body: '{}' })
+          : await api('/api/mindmap');
+        const m = res.mindmap;
+        el('toolsModalBody').textContent = m
+          ? `${m.summaryText}\n\n--- Mermaid ---\n${m.mermaid}`
+          : 'No project files indexed yet.';
+      } else {
+        const [st, df] = await Promise.all([api('/api/git/status'), api('/api/git/diff')]);
+        el('toolsModalBody').textContent = `${st.output || '(clean)'}\n\n${df.diff || '(no unstaged diff)'}`;
+      }
+    } catch (err) {
+      el('toolsModalBody').textContent = `Error: ${err.message}`;
+    }
+  }
+  el('openMindMapBtn')?.addEventListener('click', () => openToolsModal('map', false));
+  el('openGitDiffBtn')?.addEventListener('click', () => openToolsModal('git', false));
+  el('toolsModalRefreshBtn')?.addEventListener('click', () => openToolsModal(toolsModalMode, true));
+  el('closeToolsModalBtn')?.addEventListener('click', () => el('toolsModal').close());
 
   el('promptInput').addEventListener('paste', async (e) => {
     const items = [...(e.clipboardData?.items || [])];

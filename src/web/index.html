@@ -147,6 +147,14 @@
 
           <span id="tokenMeter" class="token-meter mono" title="Thread tokens and estimated cost">0 tok  $0.00</span>
 
+          <button id="openMindMapBtn" type="button" class="subtle-btn" title="Project architecture mind map (/graph)">
+            Map
+          </button>
+
+          <button id="openGitDiffBtn" type="button" class="subtle-btn" title="Git status & diff (/review)">
+            Git
+          </button>
+
           <button id="undoEditBtn" type="button" class="subtle-btn" title="Undo last file edit (Ctrl+Z)" disabled>
             Undo
           </button>
@@ -184,6 +192,13 @@
           <form id="composerForm" class="composer">
             <div class="composer-inner">
               <div id="mentionBar" class="mention-bar" hidden></div>
+              <div id="workflowBar" class="mention-bar">
+                <button type="button" class="quiet-chip" data-workflow="/review">Review Diff</button>
+                <button type="button" class="quiet-chip" data-workflow="Write unit tests for the recent changes and run npm test">Write Tests</button>
+                <button type="button" class="quiet-chip" data-workflow="Audit the active project for security, SSRF, and auth edge cases">Security Audit</button>
+                <button type="button" class="quiet-chip" data-workflow="/graph">Architecture Map</button>
+              </div>
+              <div id="slashMenu" class="popover-menu slash-menu" role="listbox" aria-label="Slash commands" hidden></div>
               <div class="composer-box">
                 <label for="promptInput" class="sr-only">Message to agent</label>
                 <textarea
@@ -203,7 +218,8 @@
                       Attach File / Image
                       <input id="chatMediaInput" type="file" accept=".png,.jpg,.jpeg,.webp,.gif,.mp4,.webm,.mov,.m4v,.md,.txt,.json,.js,.ts,.py,.yml,.yaml,.csv,.log,.html,.css" hidden />
                     </label>
-                    <span class="composer-hint">Enter to send, Shift+Enter for new line</span>
+                    <button id="voiceBtn" type="button" class="quiet-chip" title="Voice dictation">Mic</button>
+                    <span class="composer-hint">Enter to send, / for commands</span>
                   </div>
                   <div class="composer-btns">
                     <button id="stopBtn" type="button" class="danger-btn" hidden>Stop</button>
@@ -274,6 +290,22 @@
 
   <!-- Custom Popover Menu for Route Picker (rendered outside overflow containers) -->
   <div id="routePopover" class="popover-menu" role="listbox" aria-label="Model routing selection" hidden></div>
+
+  <!-- Architecture Mind Map / Git Diff Modal -->
+  <dialog id="toolsModal" class="modal" aria-labelledby="toolsModalTitle">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h2 id="toolsModalTitle">Workspace Inspector</h2>
+        <div style="display:flex;gap:8px;align-items:center">
+          <button type="button" class="subtle-btn" id="toolsModalRefreshBtn">Refresh</button>
+          <button type="button" class="icon-btn" id="closeToolsModalBtn" aria-label="Close modal">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg>
+          </button>
+        </div>
+      </div>
+      <pre id="toolsModalBody" class="tool-args" style="max-height:60vh;font-size:12px;line-height:1.5"></pre>
+    </div>
+  </dialog>
 
   <!-- API Keys Modal -->
   <dialog id="keysModal" class="modal" aria-labelledby="keysModalTitle">

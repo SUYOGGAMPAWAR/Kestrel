@@ -1857,3 +1857,15 @@ body.desktop-mode #toggleTerminalBtn {
   pointer-events: none;
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
 }
+
+.slash-menu {
+  position: static;
+  margin-bottom: 6px;
+  max-height: 210px;
+  overflow-y: auto;
+}
+
+#voiceBtn.recording {
+  border-color: var(--danger);
+  color: var(--danger);
+}

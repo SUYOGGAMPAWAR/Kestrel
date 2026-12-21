@@ -15,6 +15,8 @@ export function normalizeGovernanceConfig(raw = {}) {
     apiAuthToken: String(raw.apiAuthToken || '').trim(),
     auditEnabled: raw.auditEnabled !== false,
     blockCloudAttachments: Boolean(raw.blockCloudAttachments),
+    dailyTokenBudget: Math.max(0, Number(raw.dailyTokenBudget) || 0),
+    dailyUsdBudget: Math.max(0, Number(raw.dailyUsdBudget) || 0),
   };
 }
 

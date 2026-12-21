@@ -310,6 +310,17 @@ test('security hardening: symlink containment, IPv6/CGNAT SSRF, remote Ollama go
     assert.match(scrubbed.text, /\[REDACTED:PAN\]/);
     assert.match(scrubbed.text, /\[REDACTED:AADHAAR\]/);
     assert.match(scrubbed.text, /\[REDACTED:PHONE\]/);
+
+    // Project architecture mind map builds on project creation and updates on file writes
+    const { buildProjectMindMap } = await import('../src/core/mindmap.js');
+    const modA = path.join(ws, 'a.js');
+    const modB = path.join(ws, 'b.js');
+    fs.writeFileSync(modA, "import { helper } from './b.js';\nexport function runA() { return helper(); }\n", 'utf8');
+    fs.writeFileSync(modB, "export function helper() { return 1; }\n", 'utf8');
+    const map1 = buildProjectMindMap(ws);
+    assert.ok(map1.nodeCount >= 2);
+    assert.ok(map1.edges.some((e) => e.from === 'a.js' && e.to === 'b.js'));
+    assert.match(map1.summaryText, /Project Architecture Map/);
   } finally {
     fs.rmSync(base, { recursive: true, force: true });
   }

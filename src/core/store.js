@@ -6,6 +6,8 @@ import { PROVIDERS } from './catalog.js';
 import { DEFAULT_BOT_DEFS, PRESET_AGENTS } from './presets.js';
 import { sanitizeHandle } from './factory.js';
 import { appendAuditRecord, normalizeGovernanceConfig, readAuditRecords } from './governance.js';
+import { buildProjectMindMap } from './mindmap.js';
+import { SqliteMirror } from './sqlite_store.js';
 
 export function resolveHomeDir(customHome) {
   if (customHome) return customHome;
@@ -104,6 +106,8 @@ export class Store {
     this.ragIndexPath = path.join(this.homeDir, 'rag-index.json');
     this.defaultWorkspaceRoot = workspaceRoot || process.cwd();
     this.ensureDir();
+    this.sqlite = new SqliteMirror(this.homeDir);
+    this.sqlite.init().catch(() => {});
     this.state = this.loadState();
     if (workspaceRoot) {
       this.recordWorkspace(workspaceRoot);
@@ -256,6 +260,27 @@ export class Store {
 
   saveState() {
     this.writeJson(this.statePath, this.state, 0o600);
+    this.sqlite?.saveStateSnapshot?.(this.state);
+  }
+
+  getProjectMindMap(workspaceRoot) {
+    const key = path.resolve(workspaceRoot || this.state.workspaceRoot || process.cwd());
+    if (!this.state.mindmaps) this.state.mindmaps = {};
+    if (!this.state.mindmaps[key] && fs.existsSync(key)) {
+      return this.refreshProjectMindMap(key);
+    }
+    return this.state.mindmaps[key] || null;
+  }
+
+  refreshProjectMindMap(workspaceRoot) {
+    const key = path.resolve(workspaceRoot || this.state.workspaceRoot || process.cwd());
+    if (!fs.existsSync(key)) return null;
+    if (!this.state.mindmaps) this.state.mindmaps = {};
+    const mapData = buildProjectMindMap(key);
+    this.state.mindmaps[key] = mapData;
+    this.sqlite?.saveMindMap?.(key, mapData);
+    this.saveState();
+    return mapData;
   }
 
   saveKeys() {
@@ -628,6 +653,7 @@ export class Store {
     } else {
       this.saveState();
     }
+    this.refreshProjectMindMap(project.path);
     return { project, channel };
   }
 

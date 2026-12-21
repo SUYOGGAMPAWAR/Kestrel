@@ -321,6 +321,27 @@ export function createAppServer({ store, engine } = {}) {
         return sendJson(res, out.ok ? 200 : 400, { ...out, state: getClientState() });
       }
 
+      if (req.method === 'GET' && pathname === '/api/mindmap') {
+        const ws = urlObj.searchParams.get('path') || appStore.state.workspaceRoot;
+        return sendJson(res, 200, { mindmap: appStore.getProjectMindMap(ws) });
+      }
+
+      if (req.method === 'POST' && pathname === '/api/mindmap/rebuild') {
+        const body = await readJsonBody(req);
+        const ws = body.path || appStore.state.workspaceRoot;
+        return sendJson(res, 200, { mindmap: appStore.refreshProjectMindMap(ws) });
+      }
+
+      if (req.method === 'GET' && pathname === '/api/git/status') {
+        const resGit = await executeShellCommand('git status --short -b', { cwd: appStore.state.workspaceRoot, timeoutMs: 8000 });
+        return sendJson(res, 200, { ok: resGit.exitCode === 0, output: resGit.stdout || resGit.stderr });
+      }
+
+      if (req.method === 'GET' && pathname === '/api/git/diff') {
+        const resDiff = await executeShellCommand('git diff --no-color', { cwd: appStore.state.workspaceRoot, timeoutMs: 8000 });
+        return sendJson(res, 200, { ok: resDiff.exitCode === 0, diff: (resDiff.stdout || '').slice(0, 48000) });
+      }
+
       if (req.method === 'GET' && pathname === '/api/rag/status') {
         const idx = appStore.getRagIndex();
         return sendJson(res, 200, {

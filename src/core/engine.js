@@ -764,6 +764,8 @@ export class Engine {
           .join('\n')}`
       : '';
     const projectMemoryBlock = loadProjectMemory(channelWs);
+    const mindMap = this.store.getProjectMindMap?.(channelWs);
+    const mindMapBlock = mindMap?.summaryText || '';
     const effortNote =
       this.effort === 'high'
         ? 'Reasoning effort: HIGH — analyze edge cases thoroughly before acting.'
@@ -779,6 +781,7 @@ export class Engine {
       HIGH_CALIBER_PREAMBLE,
       behaviorBlock,
       projectMemoryBlock ? `Project Memory (CLAUDE.md / KESTREL.md):\n${projectMemoryBlock}` : '',
+      mindMapBlock,
       effortNote,
       planOnlyNote,
       workspaceInfo,
@@ -1020,6 +1023,9 @@ export class Engine {
               onShellData: (stream, chunk) =>
                 onEvent?.({ type: 'shell_output', botId: bot.id, toolCallId: tc.id, stream, chunk }),
             });
+            if (execResult?.ok && (tc.name === 'edit_file' || tc.name === 'write_file')) {
+              this.store.refreshProjectMindMap?.(channelWs);
+            }
             await runLifecycleHooks('PostToolUse', {
               workspaceRoot: channelWs,
               toolName: tc.name,
@@ -1692,8 +1698,30 @@ export class Engine {
         return replySystem(servers.length ? `Configured MCP servers: ${servers.map((s) => `\`${s}\``).join(', ')}` : 'No MCP servers configured in `.kestrel/mcp.json` or `.claude/settings.json`.');
       }
       if (cmd === '/undo') {
-        const u = undoLastFileEdit();
+        const u = undoLastFileEdit(channelWs);
+        if (u.ok) this.store.refreshProjectMindMap?.(channelWs);
         return replySystem(u.ok ? `Undid file edit: \`${u.path}\`` : u.error);
+      }
+      if (cmd === '/graph') {
+        const map = this.store.refreshProjectMindMap?.(channelWs);
+        return replySystem(
+          map
+            ? `${map.summaryText}\n\n\`\`\`mermaid\n${map.mermaid}\n\`\`\``
+            : 'No workspace files found to map.'
+        );
+      }
+      if (cmd === '/budget') {
+        const usd = Number(argText);
+        if (argText === 'off' || argText === '0') {
+          this.store.setGovernance({ dailyUsdBudget: 0 });
+          return replySystem('Spend budget guardrail disabled.');
+        }
+        if (Number.isFinite(usd) && usd > 0) {
+          this.store.setGovernance({ dailyUsdBudget: usd });
+          return replySystem(`Spend budget guardrail set to $${usd.toFixed(2)}.`);
+        }
+        const cur = this.store.getGovernance()?.dailyUsdBudget || 0;
+        return replySystem(cur > 0 ? `Current spend guardrail: $${cur.toFixed(2)}` : 'No spend guardrail set. Use `/budget 1.00` or `/budget off`.');
       }
       if (cmd === '/rewind') {
         const stack = this.checkpoints.get(channel.id) || [];
