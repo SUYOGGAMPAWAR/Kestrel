@@ -11,7 +11,7 @@ async function getSqliteModule() {
 export class SqliteMirror {
   constructor(homeDir) {
     this.dbPath = path.join(homeDir, 'kestrel.db');
-    this.db = null;
+    this.DatabaseSync = null;
     this.ready = false;
   }
 
@@ -19,10 +19,18 @@ export class SqliteMirror {
     if (this.ready) return true;
     const mod = await getSqliteModule();
     if (!mod?.DatabaseSync) return false;
+    this.DatabaseSync = mod.DatabaseSync;
+    this.ready = this.withDb(() => true);
+    return this.ready;
+  }
+
+  withDb(fn) {
+    if (!this.DatabaseSync) return false;
+    let db = null;
     try {
-      this.db = new mod.DatabaseSync(this.dbPath);
-      this.db.exec(`
-        PRAGMA journal_mode = WAL;
+      db = new this.DatabaseSync(this.dbPath);
+      db.exec(`
+        PRAGMA journal_mode = DELETE;
         CREATE TABLE IF NOT EXISTS kv_state (
           key TEXT PRIMARY KEY,
           value TEXT NOT NULL,
@@ -34,37 +42,35 @@ export class SqliteMirror {
           updated_at TEXT NOT NULL
         );
       `);
-      this.ready = true;
-      return true;
+      return fn(db);
     } catch {
-      this.db = null;
       return false;
+    } finally {
+      try { db?.close?.(); } catch {}
     }
   }
 
+  close() {
+    // Handles are closed after each operation to prevent Windows EBUSY locks.
+  }
+
   saveStateSnapshot(state) {
-    if (!this.db) return false;
-    try {
-      const stmt = this.db.prepare(
+    return this.withDb((db) => {
+      const stmt = db.prepare(
         'INSERT OR REPLACE INTO kv_state (key, value, updated_at) VALUES (?, ?, ?)'
       );
       stmt.run('app_state', JSON.stringify(state), new Date().toISOString());
       return true;
-    } catch {
-      return false;
-    }
+    });
   }
 
   saveMindMap(root, mapData) {
-    if (!this.db) return false;
-    try {
-      const stmt = this.db.prepare(
+    return this.withDb((db) => {
+      const stmt = db.prepare(
         'INSERT OR REPLACE INTO mindmaps (root, payload, updated_at) VALUES (?, ?, ?)'
       );
       stmt.run(String(root), JSON.stringify(mapData), new Date().toISOString());
       return true;
-    } catch {
-      return false;
-    }
+    });
   }
 }

@@ -47,7 +47,14 @@ export function buildProjectMindMap(workspaceRoot, maxFiles = 220) {
     }
     for (const entry of entries) {
       if (nodes.length >= maxFiles) break;
-      if (SKIP_DIRS.has(entry.name) || entry.isSymbolicLink()) continue;
+      if (
+        entry.name.startsWith('.') ||
+        SKIP_DIRS.has(entry.name) ||
+        entry.name === 'AppData' ||
+        entry.name === 'Library' ||
+        entry.name === 'Caches' ||
+        entry.isSymbolicLink()
+      ) continue;
       const full = path.join(dir, entry.name);
       if (entry.isDirectory()) {
         walk(full);
