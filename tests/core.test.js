@@ -1908,7 +1908,7 @@ test('Claude Code features: project memory (/init, CLAUDE.md), slash commands, p
       JSON.stringify({ PreToolUse: [{ matcher: 'write_file', command: 'echo blocked >&2 && exit 2' }] }),
       'utf8'
     );
-    const hookRes = await runLifecycleHooks('PreToolUse', { workspaceRoot, toolName: 'write_file' });
+    const hookRes = await runLifecycleHooks('PreToolUse', { workspaceRoot, toolName: 'write_file', trusted: true });
     assert.equal(hookRes.blocked, true);
   } finally {
     fs.rmSync(base, { recursive: true, force: true });
