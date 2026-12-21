@@ -834,6 +834,16 @@ export function createAppServer({ store, engine } = {}) {
           return;
         }
         const ext = path.extname(filePath);
+        if (safeRel === 'index.html') {
+          const token = appStore.getGovernance().apiAuthToken || '';
+          let html = fs.readFileSync(filePath, 'utf8');
+          if (token) {
+            html = html.replace('</head>', `  <meta name="kestrel-token" content="${token}" />\n</head>`);
+          }
+          res.writeHead(200, { 'Content-Type': MIME_TYPES[ext] || 'text/html; charset=utf-8' });
+          res.end(html);
+          return;
+        }
         res.writeHead(200, { 'Content-Type': MIME_TYPES[ext] || 'application/octet-stream' });
         fs.createReadStream(filePath).pipe(res);
         return;
@@ -855,11 +865,9 @@ export function createAppServer({ store, engine } = {}) {
 
 export function startServer({ port = 4173, host = '127.0.0.1', store } = {}) {
   const { server, store: appStore, engine } = createAppServer({ store });
-  const isLoopback = host === '127.0.0.1' || host === 'localhost' || host === '::1';
-  if (!isLoopback && !appStore.getGovernance().apiAuthToken) {
+  if (!appStore.getGovernance().apiAuthToken) {
     const sessionToken = crypto.randomBytes(24).toString('hex');
     appStore.setGovernance({ apiAuthToken: sessionToken });
-    console.warn(`[Kestrel Security] Non-loopback bind (${host}) without API token: generated bearer token ${sessionToken}`);
   }
   return new Promise((resolve) => {
     server.listen(port, host, () => {

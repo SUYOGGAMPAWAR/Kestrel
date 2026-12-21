@@ -17,6 +17,15 @@ test('HTTP server serves UI, state API, SSE chat stream, and integrated terminal
 
   const store = new Store({ homeDir, workspaceRoot });
   const { server, url } = await startServer({ port: 0, host: '127.0.0.1', store });
+  const authToken = store.getGovernance().apiAuthToken;
+  assert.ok(authToken);
+  const fetch = (u, opts = {}) =>
+    globalThis.fetch(
+      u,
+      String(u).startsWith(`${url}/api/`)
+        ? { ...opts, headers: { Authorization: `Bearer ${authToken}`, ...(opts.headers || {}) } }
+        : opts
+    );
 
   // Mock local Ollama server for verification & discovery test
   const mockOllama = http.createServer((req, res) => {
@@ -32,11 +41,14 @@ test('HTTP server serves UI, state API, SSE chat stream, and integrated terminal
   const ollamaPort = mockOllama.address().port;
 
   try {
-    // 1. HTML UI
+    // 1. HTML UI + default bearer token enforcement
+    const unauthState = await globalThis.fetch(`${url}/api/state`);
+    assert.equal(unauthState.status, 401);
     const htmlRes = await fetch(`${url}/`);
     assert.equal(htmlRes.status, 200);
     const html = await htmlRes.text();
     assert.match(html, /Kestrel/);
+    assert.match(html, /name="kestrel-token"/);
 
     // 2. State API includes presets and recentWorkspaces
     const stateRes = await fetch(`${url}/api/state`);

@@ -295,9 +295,13 @@ function renderMarkdown(raw) {
 
 function getStoredApiToken() {
   try {
-    return localStorage.getItem('kestrel.apiToken') || '';
+    return (
+      localStorage.getItem('kestrel.apiToken') ||
+      document.querySelector('meta[name="kestrel-token"]')?.getAttribute('content') ||
+      ''
+    );
   } catch {
-    return '';
+    return document.querySelector('meta[name="kestrel-token"]')?.getAttribute('content') || '';
   }
 }
 
@@ -2473,6 +2477,7 @@ function wireEvents() {
     { cmd: '/effort', desc: 'Set reasoning effort: low | medium | high' },
     { cmd: '/budget', desc: 'Set daily USD spend guardrail' },
     { cmd: '/mcp', desc: 'List configured MCP servers' },
+    { cmd: '/trust', desc: 'Trust workspace .kestrel/.claude hooks & MCP' },
     { cmd: '/undo', desc: 'Undo last workspace file edit' },
     { cmd: '/rewind', desc: 'Rewind turn & file edits to checkpoint' },
     { cmd: '/compact', desc: 'Summarize older conversation turns' },

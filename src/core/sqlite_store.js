@@ -1,9 +1,16 @@
 import path from 'node:path';
 
 let sqliteModPromise = null;
+let warnedSqlite = false;
 async function getSqliteModule() {
   if (!sqliteModPromise) {
-    sqliteModPromise = import('node:sqlite').catch(() => null);
+    sqliteModPromise = import('node:sqlite').catch((err) => {
+      if (!warnedSqlite) {
+        warnedSqlite = true;
+        console.warn(`[Kestrel] SQLite mirror disabled (requires Node >=22.5.0): ${err?.message || err}`);
+      }
+      return null;
+    });
   }
   return sqliteModPromise;
 }

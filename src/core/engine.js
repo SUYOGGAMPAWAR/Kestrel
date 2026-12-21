@@ -698,7 +698,8 @@ export class Engine {
       ? rawBaseTools.filter((t) => !t.requiresApproval)
       : rawBaseTools;
     const planTool = maxToolRounds > 0 && baseTools.length > 0 ? buildPlanTool() : null;
-    const mcpServers = loadMcpServers(channelWs);
+    const workspaceTrusted = this.store.isWorkspaceTrusted?.(channelWs) ?? false;
+    const mcpServers = loadMcpServers(channelWs, { trusted: workspaceTrusted });
     const mcpTool =
       maxToolRounds > 0 && Object.keys(mcpServers).length > 0
         ? {
@@ -1011,6 +1012,7 @@ export class Engine {
             workspaceRoot: channelWs,
             toolName: tc.name,
             toolArgs: tc.args,
+            trusted: workspaceTrusted,
           });
           if (preHook.blocked) {
             execResult = { ok: false, error: preHook.reason };
@@ -1039,6 +1041,7 @@ export class Engine {
               workspaceRoot: channelWs,
               toolName: tc.name,
               toolArgs: tc.args,
+              trusted: workspaceTrusted,
             });
           }
         } catch (toolErr) {
@@ -1703,8 +1706,16 @@ export class Engine {
         return replySystem('Cleared conversation history.');
       }
       if (cmd === '/mcp') {
-        const servers = Object.keys(loadMcpServers(channelWs));
+        const trusted = this.store.isWorkspaceTrusted?.(channelWs) ?? false;
+        const servers = Object.keys(loadMcpServers(channelWs, { trusted }));
+        if (!trusted) {
+          return replySystem('Workspace is untrusted for `.kestrel/` / `.claude/` hooks & MCP servers. Run `/trust` to enable them for this folder.');
+        }
         return replySystem(servers.length ? `Configured MCP servers: ${servers.map((s) => `\`${s}\``).join(', ')}` : 'No MCP servers configured in `.kestrel/mcp.json` or `.claude/settings.json`.');
+      }
+      if (cmd === '/trust') {
+        const trustedPath = this.store.trustWorkspace?.(channelWs) || channelWs;
+        return replySystem(`Trusted workspace \`${trustedPath}\` for \`.kestrel/\` and \`.claude/\` hooks/MCP servers.`);
       }
       if (cmd === '/undo') {
         const u = undoLastFileEdit(channelWs);

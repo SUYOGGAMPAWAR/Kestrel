@@ -1074,6 +1074,24 @@ export class Store {
     return [...new Set([primary, ...extras])];
   }
 
+  isWorkspaceTrusted(workspaceRoot = '') {
+    const target = path.resolve(workspaceRoot || this.state.workspaceRoot || this.defaultWorkspaceRoot);
+    if (target === path.resolve(this.defaultWorkspaceRoot)) return true;
+    const list = Array.isArray(this.state.trustedWorkspaces) ? this.state.trustedWorkspaces : [];
+    return list.some((p) => path.resolve(p) === target);
+  }
+
+  trustWorkspace(workspaceRoot = '') {
+    const target = path.resolve(workspaceRoot || this.state.workspaceRoot || this.defaultWorkspaceRoot);
+    if (!Array.isArray(this.state.trustedWorkspaces)) this.state.trustedWorkspaces = [];
+    if (!this.state.trustedWorkspaces.some((p) => path.resolve(p) === target)) {
+      this.state.trustedWorkspaces.push(target);
+      this.saveState();
+      this.recordAudit({ type: 'workspace_trusted', details: { path: target } });
+    }
+    return target;
+  }
+
   getRagIndex() {
     if (!fs.existsSync(this.ragIndexPath)) return null;
     try {

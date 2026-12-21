@@ -88,7 +88,8 @@ export function loadWorkspaceHooks(workspaceRoot) {
   return {};
 }
 
-export async function runLifecycleHooks(eventName, { workspaceRoot, toolName = '', toolArgs = {} } = {}) {
+export async function runLifecycleHooks(eventName, { workspaceRoot, toolName = '', toolArgs = {}, trusted = false } = {}) {
+  if (!trusted) return { blocked: false, outputs: [], skippedUntrusted: true };
   const hooks = loadWorkspaceHooks(workspaceRoot);
   const entries = Array.isArray(hooks?.[eventName]) ? hooks[eventName] : [];
   if (!entries.length) return { blocked: false, outputs: [] };
@@ -112,8 +113,8 @@ export async function runLifecycleHooks(eventName, { workspaceRoot, toolName = '
   return { blocked: false, outputs };
 }
 
-export function loadMcpServers(workspaceRoot) {
-  if (!workspaceRoot) return {};
+export function loadMcpServers(workspaceRoot, { trusted = false } = {}) {
+  if (!workspaceRoot || !trusted) return {};
   const root = path.resolve(workspaceRoot);
   for (const rel of [path.join('.kestrel', 'mcp.json'), path.join('.claude', 'settings.json')]) {
     const full = path.join(root, rel);

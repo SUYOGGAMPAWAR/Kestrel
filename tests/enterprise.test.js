@@ -193,6 +193,9 @@ test('evaluation suite, observability (/health, /metrics), RAG/eval endpoints, a
 
   const store = new Store({ homeDir, workspaceRoot });
   const srv = await startServer({ port: 0, store });
+  const defaultToken = store.getGovernance().apiAuthToken;
+  assert.ok(defaultToken);
+  const authHeaders = { 'Content-Type': 'application/json', Authorization: `Bearer ${defaultToken}` };
 
   try {
     assert.equal(srv.server.requestTimeout, 0);
@@ -213,9 +216,12 @@ test('evaluation suite, observability (/health, /metrics), RAG/eval endpoints, a
     assert.equal(health.status, 'ok');
     assert.equal(health.evalPassRate, 1);
 
+    const unauthDefault = await fetch(`${srv.url}/api/state`);
+    assert.equal(unauthDefault.status, 401);
+
     const idxRes = await fetch(`${srv.url}/api/rag/index`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authHeaders,
       body: '{}',
     });
     assert.equal(idxRes.status, 200);
@@ -224,7 +230,7 @@ test('evaluation suite, observability (/health, /metrics), RAG/eval endpoints, a
 
     const ragSearchRes = await fetch(`${srv.url}/api/rag/search`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authHeaders,
       body: JSON.stringify({ query: 'invoices USD business days' }),
     });
     const ragJson = await ragSearchRes.json();
@@ -232,7 +238,7 @@ test('evaluation suite, observability (/health, /metrics), RAG/eval endpoints, a
 
     const evalApiRes = await fetch(`${srv.url}/api/eval/run`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authHeaders,
       body: JSON.stringify({ includeLiveLlm: false }),
     });
     assert.equal(evalApiRes.status, 200);
@@ -252,10 +258,10 @@ test('evaluation suite, observability (/health, /metrics), RAG/eval endpoints, a
     assert.equal((await fetch(`${srv.url}/sw.js`)).status, 200);
     assert.equal((await fetch(`${srv.url}/assets/kestrel-192.png`)).status, 200);
 
-    // Enable API bearer token auth -> unauthenticated /api/* rejected (401), Bearer token accepted (200)
+    // Update API bearer token auth -> unauthenticated /api/* rejected (401), Bearer token accepted (200)
     await fetch(`${srv.url}/api/governance`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authHeaders,
       body: JSON.stringify({ apiAuthToken: 'kestrel-secret-token-42' }),
     });
 
@@ -355,6 +361,16 @@ test('security hardening: symlink containment, IPv6/CGNAT SSRF, remote Ollama go
     assert.equal(pptRes.ok, true);
     assert.equal(pptRes.format, 'pptx');
     assert.equal(fs.readFileSync(path.join(ws, 'out/deck.pptx')).subarray(0, 2).toString('utf8'), 'PK');
+
+    // Untrusted workspace hooks & MCP guard
+    const { runLifecycleHooks, loadMcpServers } = await import('../src/core/claude_features.js');
+    fs.mkdirSync(path.join(ws, '.kestrel'), { recursive: true });
+    fs.writeFileSync(path.join(ws, '.kestrel', 'hooks.json'), JSON.stringify({ PreToolUse: [{ command: 'echo ran' }] }));
+    fs.writeFileSync(path.join(ws, '.kestrel', 'mcp.json'), JSON.stringify({ mcpServers: { demo: { command: 'node' } } }));
+    const hookSkip = await runLifecycleHooks('PreToolUse', { workspaceRoot: ws, toolName: 'write_file', trusted: false });
+    assert.equal(hookSkip.skippedUntrusted, true);
+    assert.deepEqual(loadMcpServers(ws, { trusted: false }), {});
+    assert.ok(loadMcpServers(ws, { trusted: true }).demo);
   } finally {
     fs.rmSync(base, { recursive: true, force: true });
   }
