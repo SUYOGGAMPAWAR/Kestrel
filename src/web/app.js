@@ -894,7 +894,7 @@ function renderTopbar() {
         } catch {
           // ignore storage errors
         }
-        renderChannelHeader();
+        renderTopbar();
       });
       mentionBar.appendChild(toggleBtn);
     }
