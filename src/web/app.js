@@ -1093,19 +1093,34 @@ function renderMessages() {
 
     let toolsHtml = '';
     if (Array.isArray(m.toolTrace) && m.toolTrace.length) {
-      toolsHtml = m.toolTrace
+      const okCount = m.toolTrace.filter((t) => t.status === 'ok').length;
+      const errCount = m.toolTrace.length - okCount;
+      const toolNames = [...new Set(m.toolTrace.map((t) => t.name))].slice(0, 4).join(', ');
+      const statusSummary = errCount ? `${okCount} ok, ${errCount} err` : `${okCount} ok`;
+      const itemsHtml = m.toolTrace
         .map(
           (t) => `
-          <details class="tool-card">
-            <summary class="tool-card-head">
-              <span class="mono"><strong>${escapeHtml(t.name)}</strong> (${escapeHtml(t.status)})</span>
-              <span class="mono" style="color:var(--text-muted)">${escapeHtml(JSON.stringify(t.args).slice(0, 60))}</span>
+          <details class="tool-step-row">
+            <summary class="tool-step-head">
+              <span class="mono tool-step-status ${escapeHtml(t.status)}">${escapeHtml(t.name)} (${escapeHtml(t.status)})</span>
+              <span class="mono tool-step-args">${escapeHtml(JSON.stringify(t.args).slice(0, 72))}</span>
             </summary>
             <pre class="tool-args">${escapeHtml(JSON.stringify(t.result, null, 2))}</pre>
           </details>
         `
         )
         .join('');
+      toolsHtml = `
+        <details class="tool-bundle">
+          <summary class="tool-bundle-pill mono">
+            <span class="tool-bundle-dot" aria-hidden="true"></span>
+            <span>${m.toolTrace.length} ${m.toolTrace.length === 1 ? 'step' : 'steps'} · ${escapeHtml(statusSummary)}</span>
+            <span class="tool-bundle-names">${escapeHtml(toolNames)}${m.toolTrace.length > 4 ? '…' : ''}</span>
+            <span class="tool-bundle-chev" aria-hidden="true">▾</span>
+          </summary>
+          <div class="tool-bundle-list">${itemsHtml}</div>
+        </details>
+      `;
     }
 
     const dot =
@@ -1222,13 +1237,18 @@ function renderMessages() {
 
   if (showLiveForChannel && state.activeBotStream) {
     const s = state.activeBotStream;
+    const runningTool = [...(s.tools || [])].reverse().find((t) => t.status === 'running');
+    const doneTools = (s.tools || []).filter((t) => t.status !== 'running').length;
     const liveToolsHtml = s.tools?.length
-      ? `<div class="live-tool-list">${s.tools
-          .map(
-            (t) =>
-              `<span class="live-tool-chip ${escapeHtml(t.status)} mono">${escapeHtml(t.name)} (${escapeHtml(t.status)})</span>`
-          )
-          .join('')}</div>`
+      ? `<div class="live-activity-pill mono">
+          <span class="live-pulse-dot" aria-hidden="true"></span>
+          <span>${
+            runningTool
+              ? `Running ${escapeHtml(runningTool.name)}…`
+              : `Completed ${doneTools} ${doneTools === 1 ? 'step' : 'steps'}`
+          }</span>
+          <span style="color:var(--text-muted)">(${doneTools}/${s.tools.length})</span>
+        </div>`
       : '';
     const failoversHtml = s.failovers?.length
       ? `<div class="live-tool-list">${s.failovers
@@ -1723,6 +1743,14 @@ async function resolveApproval(id, decision) {
 }
 
 let streamBodyRenderScheduled = false;
+let messagesRenderRaf = 0;
+function scheduleMessagesRender() {
+  if (messagesRenderRaf) return;
+  messagesRenderRaf = requestAnimationFrame(() => {
+    messagesRenderRaf = 0;
+    renderMessages();
+  });
+}
 function scheduleLiveStreamBodyUpdate() {
   if (streamBodyRenderScheduled) return;
   streamBodyRenderScheduled = true;
@@ -1829,17 +1857,17 @@ async function sendPrompt(prompt, attachments = []) {
         renderMessages();
       } else if (event === 'debate_phase') {
         state.debatePhaseBanner = payload.title || '';
-        renderMessages();
+        scheduleMessagesRender();
       } else if (event === 'plan_update') {
         state.activePlan = { goal: payload.goal, steps: payload.steps || [] };
-        renderMessages();
+        scheduleMessagesRender();
       } else if (event === 'handoff') {
         state.handoffNotes.push({
           from: payload.fromBot?.handle || 'agent',
           to: payload.toBot?.handle || 'agent',
           task: payload.task || '',
         });
-        renderMessages();
+        scheduleMessagesRender();
       } else if (event === 'bot_start') {
         state.activeBotStream = {
           bot: payload.bot,
@@ -1850,13 +1878,13 @@ async function sendPrompt(prompt, attachments = []) {
           failovers: [],
           tools: [],
         };
-        renderMessages();
+        scheduleMessagesRender();
       } else if (event === 'bot_status') {
         if (state.activeBotStream && payload.botId === state.activeBotStream.bot?.id) {
           state.activeBotStream.statusText = payload.status || '';
           state.activeBotStream.statusStartedAt = Date.now();
           if (payload.model) state.activeBotStream.route = { ...state.activeBotStream.route, model: payload.model };
-          renderMessages();
+          scheduleMessagesRender();
         }
       } else if (event === 'route_failover') {
         if (state.activeBotStream && payload.toModel) {
@@ -1868,7 +1896,7 @@ async function sendPrompt(prompt, attachments = []) {
             ...(state.activeBotStream.failovers || []),
             `${payload.fromModel?.id} (${payload.reason}) → ${payload.toModel?.id}`,
           ].slice(-4);
-          renderMessages();
+          scheduleMessagesRender();
         }
         appendTerminalLine(`Failover: ${payload.fromModel?.id} (${payload.reason}) -> ${payload.toModel?.id}`, 'term-line-meta');
       } else if (event === 'token') {
@@ -1887,7 +1915,7 @@ async function sendPrompt(prompt, attachments = []) {
             args: payload.toolCall.args,
             status: 'running',
           });
-          renderMessages();
+          scheduleMessagesRender();
         }
         appendTerminalLine(`[${payload.botId}] $ ${payload.toolCall.name} ${JSON.stringify(payload.toolCall.args)}`, 'term-line-cmd');
       } else if (event === 'tool_result') {
@@ -1896,7 +1924,7 @@ async function sendPrompt(prompt, attachments = []) {
             t.id && payload.toolCall?.id ? t.id === payload.toolCall.id : t.name === payload.toolCall?.name && t.status === 'running'
           );
           if (match) match.status = payload.status || 'ok';
-          renderMessages();
+          scheduleMessagesRender();
         }
       } else if (event === 'shell_output') {
         appendTerminalLine(payload.chunk.replace(/\n$/, ''), payload.stream === 'stderr' ? 'term-line-err' : '');
