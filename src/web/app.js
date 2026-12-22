@@ -1771,12 +1771,48 @@ function scheduleLiveStreamBodyUpdate() {
   setTimeout(() => requestAnimationFrame(flush), 50);
 }
 
+let completionToastTimer = null;
+function showCompletionToast(title, detail = '') {
+  let toast = el('completionToast');
+  if (!toast) {
+    toast = document.createElement('div');
+    toast.id = 'completionToast';
+    toast.className = 'completion-toast';
+    toast.setAttribute('role', 'status');
+    toast.addEventListener('click', () => {
+      toast.hidden = true;
+    });
+    document.body.appendChild(toast);
+  }
+  toast.innerHTML = `
+    <span class="completion-toast-icon" aria-hidden="true">✓</span>
+    <span class="completion-toast-body">
+      <strong>${escapeHtml(title)}</strong>
+      ${detail ? `<small class="mono">${escapeHtml(detail)}</small>` : ''}
+    </span>
+  `;
+  toast.hidden = false;
+  if (completionToastTimer) clearTimeout(completionToastTimer);
+  completionToastTimer = setTimeout(() => {
+    toast.hidden = true;
+  }, 4200);
+
+  if (document.hidden && typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+    try {
+      new Notification(title, { body: detail || 'Response completed.' });
+    } catch {
+      // ignore notification errors
+    }
+  }
+}
+
 async function sendPrompt(prompt, attachments = []) {
   const cleanPrompt = String(prompt || '').trim();
   const outgoingAttachments = attachments?.length ? attachments : state.chatMedia ? [state.chatMedia] : [];
   if ((!cleanPrompt && !outgoingAttachments.length) || state.streaming) return;
   const ch = activeChannel();
   if (!ch) return;
+  const reqStartedAt = Date.now();
 
   state.chatMedia = null;
   if (el('chatMediaInput')) el('chatMediaInput').value = '';
@@ -1946,6 +1982,8 @@ async function sendPrompt(prompt, attachments = []) {
         state.debatePhaseBanner = '';
         state.handoffNotes = [];
         renderAll();
+        const elapsedSec = Math.max(0.1, (Date.now() - reqStartedAt) / 1000).toFixed(1);
+        showCompletionToast('Request completed', `${ch.name || 'Chat'} · ${elapsedSec}s`);
       } else if (event === 'error') {
         state.streamError = payload.message || 'Model request failed.';
         appendTerminalLine(`Error: ${payload.message}`, 'term-line-err');
