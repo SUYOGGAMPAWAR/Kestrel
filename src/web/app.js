@@ -1684,6 +1684,8 @@ async function loadFolderBrowser(dirPath) {
 function openProjectModal() {
   el('projectNameInput').value = '';
   el('projectPathInput').value = state.data.workspaceRoot || '';
+  delete el('projectPathInput').dataset.manualEdit;
+  delete el('projectPathInput').dataset.autoBase;
   el('projectCreateMissingCheck').checked = true;
   el('projectError').hidden = true;
   const list = el('recentProjectPathsList');
@@ -2974,6 +2976,19 @@ function wireEvents() {
   });
 
   el('newProjectBtn')?.addEventListener('click', openProjectModal);
+  el('projectNameInput')?.addEventListener('input', () => {
+    const label = el('projectNameInput').value.trim().replace(/[\\/]+/g, '-');
+    const baseDir = (el('folderBrowserCurrent')?.textContent || state.data.workspaceRoot || '').replace(/\/+$/, '');
+    const curPath = el('projectPathInput').value.trim().replace(/\/+$/, '');
+    const autoBase = el('projectPathInput').dataset.autoBase || baseDir;
+    if (!el('projectPathInput').dataset.manualEdit || curPath === baseDir || curPath.startsWith(`${autoBase}/`)) {
+      el('projectPathInput').dataset.autoBase = baseDir;
+      el('projectPathInput').value = label ? `${baseDir}/${label}` : baseDir;
+    }
+  });
+  el('projectPathInput')?.addEventListener('input', () => {
+    el('projectPathInput').dataset.manualEdit = '1';
+  });
   el('newChatBtn')?.addEventListener('click', () => createConversation(null));
   el('folderBrowserUpBtn')?.addEventListener('click', () => {
     const parent = el('folderBrowserUpBtn')?.dataset.parent;

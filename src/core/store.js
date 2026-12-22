@@ -615,7 +615,11 @@ export class Store {
     const raw = String(dirPath || '').trim();
     if (!raw) throw new Error('Project directory path is required.');
     const expanded = raw.startsWith('~/') ? path.join(os.homedir(), raw.slice(2)) : raw === '~' ? os.homedir() : raw;
-    const resolved = path.resolve(expanded);
+    let resolved = path.resolve(expanded);
+    const cleanLabel = String(name || '').trim();
+    if (resolved === path.resolve(os.homedir()) && cleanLabel) {
+      resolved = path.join(resolved, cleanLabel.replace(/[\\/]+/g, '-'));
+    }
     if (!fs.existsSync(resolved)) {
       if (createIfMissing) {
         fs.mkdirSync(resolved, { recursive: true });
