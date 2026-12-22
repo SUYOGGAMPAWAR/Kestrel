@@ -17,11 +17,12 @@ jobs:
         include:
           - os: windows-latest
             platform: win
-          - os: macos-latest
+          - os: macos-13
             platform: mac
           - os: ubuntu-latest
             platform: linux
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -72,7 +73,7 @@ jobs:
             - **macOS:** `Kestrel-*-arm64.dmg` (Apple Silicon) or `Kestrel-*-x64.dmg` (Intel) *(unsigned: Right-click → **Open** if Gatekeeper warns)*
             - **Linux:** `Kestrel-*-x86_64.AppImage` or `.deb`
 
-            Verify any installer against `SHA256SUMS.txt`, or run directly from source with Node.js 20+ via `npm start`.
+            Verify any installer against `SHA256SUMS.txt`, or run directly from source with Node.js 22.5+ via `npm start`.
           files: |
             artifacts/**/*.exe
             artifacts/**/*.dmg
