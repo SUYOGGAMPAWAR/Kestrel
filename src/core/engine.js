@@ -27,6 +27,15 @@ import { TOOL_DEFINITIONS, buildApprovalDiff, getEditHistoryStatus, getToolsForB
 const MAX_TOOL_ROUNDS = 20;
 const MAX_HANDOFF_DEPTH = 3;
 
+const ERROR_TRACE_RE = /(?:Traceback \(most recent call last\)|ERROR:|Exception:|SyntaxError:|ModuleNotFoundError:|ImportError:|TypeError:|ReferenceError:|AssertionError|npm ERR!|exit code [1-9]|command failed|multiple top-level packages|fatal:)/i;
+
+const DEBUG_RESPONDER_RULES = [
+  'The user pasted an error or traceback. You MUST:',
+  '1. Name the exact error from their output.',
+  '2. Explain the root cause in 1 plain-English sentence.',
+  '3. Provide the concrete code/config fix FIRST—NEVER repeat the exact command that just failed without changing something first.',
+].join('\n');
+
 const RESPONDER_RULES = [
   'You are the only one talking to the user.',
   '- Answer the user\'s actual question in the first sentence.',
@@ -185,8 +194,12 @@ function selectBestSingleBotForNormalChat(prompt, bots, store, workspaceInfo = '
         : bot.preferredTier === 'fast'
           ? 0.06
           : 0.04;
-    const domainPenalty = (bot.pluginId || bot.domainOnly) && !local.capable ? -0.35 : 0;
-    const generalistBonus = ['researcher', 'architect', 'coder'].includes(bot.id) ? 0.06 : 0;
+    const domainText = `${bot.name || ''} ${bot.role || ''} ${(bot.capabilities || []).join(' ')}`.toLowerCase();
+    const promptPlusWs = `${prompt} ${workspaceInfo}`.toLowerCase();
+    const nicheDomainMatch = domainText.match(/\b(flutter|dart|swift|ios|android|unity|unreal|godot|blender|roblox|seo|bilibili|wechat)\b/);
+    const domainMismatch = nicheDomainMatch && !new RegExp(`\\b${nicheDomainMatch[1]}\\b`, 'i').test(promptPlusWs);
+    const domainPenalty = domainMismatch ? -0.65 : (bot.pluginId || bot.domainOnly) && !local.capable ? -0.35 : 0;
+    const generalistBonus = ['coder', 'architect', 'scout', 'researcher'].includes(bot.id) ? 0.08 : 0;
     const score = (local.capable ? local.confidence : local.confidence * 0.4) + rlBonus + tierBonus + generalistBonus + domainPenalty;
     if (score > bestScore) {
       bestScore = score;
@@ -552,6 +565,12 @@ export class Engine {
           invokePromise.catch(() => {});
           const result = await Promise.race([invokePromise, timeoutPromise]);
           if (result && !result.toolCalls?.length) {
+            if (!String(result.content || '').trim()) {
+              const emptyErr = new Error(`${cand.model.id} returned an empty response`);
+              emptyErr.transient = true;
+              emptyErr.status = 502;
+              throw emptyErr;
+            }
             if (isMalformedModelOutput(result.content)) {
               const malErr = new Error(`${cand.model.id} returned malformed tool/model output`);
               malErr.transient = true;
@@ -1870,16 +1889,14 @@ export class Engine {
 
     // Single-voice intent routing in Direct mode (no voting/debate/delegation noise)
     if (isMultiAgent && mode !== 'debate' && !/@all\b/i.test(prompt) && !hasExplicitBotMention(prompt, roomBots)) {
-      const isExecTask = EXEC_TASK_RE.test(prompt);
+      const isDebugTrace = ERROR_TRACE_RE.test(prompt);
+      const isExecTask = isDebugTrace || EXEC_TASK_RE.test(prompt);
+      const wsSnap = getWorkspaceSnapshot(this.store.getChannelWorkspaceRoot(channel));
       const chosenBot = isExecTask
-        ? roomBots.find((b) => Array.isArray(b.tools) && (b.tools.includes('write_file') || b.tools.includes('edit_file'))) ||
+        ? roomBots.find((b) => b.id === 'coder' || b.handle === 'coder') ||
+          roomBots.find((b) => Array.isArray(b.tools) && (b.tools.includes('write_file') || b.tools.includes('edit_file'))) ||
           roomBots[0]
-        : selectBestSingleBotForNormalChat(
-            prompt,
-            roomBots,
-            this.store,
-            getWorkspaceSnapshot(this.store.getChannelWorkspaceRoot(channel))
-          );
+        : selectBestSingleBotForNormalChat(prompt, roomBots, this.store, wsSnap);
       const { message } = await this.runSingleBotTurn({
         channel,
         bot: chosenBot,
@@ -1888,7 +1905,7 @@ export class Engine {
         depth: 0,
         roomBots: [chosenBot],
         allowDelegation: false,
-        trailingDirective: RESPONDER_RULES,
+        trailingDirective: isDebugTrace ? `${RESPONDER_RULES}\n\n${DEBUG_RESPONDER_RULES}` : RESPONDER_RULES,
         attachments,
         overrideMode,
         overrideModel,
