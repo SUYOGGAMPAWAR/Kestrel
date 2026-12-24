@@ -551,11 +551,11 @@ function closeRoutePopover(restoreFocus = false) {
 
 function renderChatItemRow(ch) {
   const row = document.createElement('div');
-  row.className = 'chat-nav-row';
+  row.className = 'chat-nav-row swipe-row';
 
   const btn = document.createElement('button');
   btn.type = 'button';
-  btn.className = `nav-item-btn${ch.id === state.data.activeChannelId ? ' active' : ''}`;
+  btn.className = `nav-item-btn swipe-row-content${ch.id === state.data.activeChannelId ? ' active' : ''}`;
   btn.innerHTML = `
     <span class="nav-item-left">
       <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
@@ -568,13 +568,19 @@ function renderChatItemRow(ch) {
 
   const del = document.createElement('button');
   del.type = 'button';
-  del.className = 'nav-mini-btn danger';
+  del.className = 'nav-mini-btn danger swipe-row-actions';
   del.title = 'Delete conversation';
   del.setAttribute('aria-label', `Delete ${ch.name}`);
   del.textContent = '×';
   del.addEventListener('click', async (e) => {
     e.stopPropagation();
-    const res = await api(`/api/chats/${encodeURIComponent(ch.id)}`, { method: 'DELETE' });
+    const target = row.closest('li') || row;
+    target.style.maxHeight = `${target.offsetHeight || 44}px`;
+    target.classList.add('row-collapsing');
+    const [res] = await Promise.all([
+      api(`/api/chats/${encodeURIComponent(ch.id)}`, { method: 'DELETE' }),
+      new Promise((r) => setTimeout(r, 190)),
+    ]);
     state.data = res.state;
     renderAll();
   });
@@ -600,16 +606,46 @@ function renderSidebar() {
     }
     for (const proj of projects) {
       const li = document.createElement('li');
-      li.className = 'project-folder';
+      li.className = 'project-folder drag-lift';
+      li.draggable = true;
+      li.dataset.projId = proj.id;
+      li.addEventListener('dragstart', (e) => {
+        li.classList.add('dragging');
+        e.dataTransfer?.setData('text/plain', proj.id);
+      });
+      li.addEventListener('dragend', () => {
+        li.classList.remove('dragging');
+        projectList.querySelectorAll('.drag-part-target').forEach((n) => n.classList.remove('drag-part-target'));
+      });
+      li.addEventListener('dragover', (e) => {
+        e.preventDefault();
+        if (!li.classList.contains('dragging')) li.classList.add('drag-part-target');
+      });
+      li.addEventListener('dragleave', () => {
+        li.classList.remove('drag-part-target');
+      });
+      li.addEventListener('drop', (e) => {
+        e.preventDefault();
+        li.classList.remove('drag-part-target');
+        const fromId = e.dataTransfer?.getData('text/plain');
+        if (!fromId || fromId === proj.id) return;
+        const fromIdx = d.projects.findIndex((p) => p.id === fromId);
+        const toIdx = d.projects.findIndex((p) => p.id === proj.id);
+        if (fromIdx >= 0 && toIdx >= 0) {
+          const [moved] = d.projects.splice(fromIdx, 1);
+          d.projects.splice(toIdx, 0, moved);
+          renderSidebar();
+        }
+      });
 
       const expanded = proj.expanded !== false;
       const projRow = document.createElement('div');
-      projRow.className = 'project-folder-row';
+      projRow.className = 'project-folder-row swipe-row';
       projRow.title = proj.path;
 
       const toggleBtn = document.createElement('button');
       toggleBtn.type = 'button';
-      toggleBtn.className = 'project-toggle-btn';
+      toggleBtn.className = 'project-toggle-btn swipe-row-content';
       toggleBtn.innerHTML = `
         <span class="mono" style="font-size:10px;color:var(--text-muted)">${expanded ? '▾' : '▸'}</span>
         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
@@ -627,7 +663,7 @@ function renderSidebar() {
       });
 
       const actions = document.createElement('div');
-      actions.className = 'project-actions';
+      actions.className = 'project-actions swipe-row-actions';
 
       const addChatBtn = document.createElement('button');
       addChatBtn.type = 'button';
@@ -648,7 +684,12 @@ function renderSidebar() {
       delProjBtn.textContent = '×';
       delProjBtn.addEventListener('click', async (e) => {
         e.stopPropagation();
-        const res = await api(`/api/projects/${encodeURIComponent(proj.id)}`, { method: 'DELETE' });
+        li.style.maxHeight = `${li.offsetHeight || 64}px`;
+        li.classList.add('row-collapsing');
+        const [res] = await Promise.all([
+          api(`/api/projects/${encodeURIComponent(proj.id)}`, { method: 'DELETE' }),
+          new Promise((r) => setTimeout(r, 190)),
+        ]);
         state.data = res.state;
         renderAll();
       });
@@ -812,6 +853,23 @@ function renderTopbar() {
     decodeTextTransition(titleEl, titleStr);
   } else if (titleEl) {
     titleEl.textContent = titleStr;
+  }
+  const fanEl = el('channelAgentFan');
+  if (fanEl) {
+    if (isMultiAgent && ch.botIds.length > 1) {
+      fanEl.hidden = false;
+      fanEl.innerHTML = ch.botIds
+        .slice(0, 7)
+        .map((id) => {
+          const b = d.bots.find((x) => x.id === id);
+          if (!b) return '';
+          return `<span class="bot-dot" style="background:${escapeHtml(b.accent || '#D4A359')}" title="@${escapeHtml(b.handle)} — ${escapeHtml(b.name)}"></span>`;
+        })
+        .join('');
+    } else {
+      fanEl.hidden = true;
+      fanEl.innerHTML = '';
+    }
   }
   el('channelSubtitle').textContent =
     isImporter
