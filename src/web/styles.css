@@ -2269,6 +2269,67 @@ body.desktop-mode #toggleTerminalBtn {
   }
 }
 
+/* UI/UX Craft Laws: Pulse to confirm, Mask reveal, Blur icon crossfade, Stage focus, Overscroll */
+.message-list,
+.sidebar-scroll {
+  overscroll-behavior-y: contain;
+}
+
+.pulse-confirm {
+  animation: kestrelPulseConfirm 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes kestrelPulseConfirm {
+  0% {
+    box-shadow: 0 0 0 0 rgba(127, 176, 105, 0.55);
+    transform: scale(1);
+  }
+  45% {
+    box-shadow: 0 0 0 7px rgba(127, 176, 105, 0);
+    transform: scale(1.03);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(127, 176, 105, 0);
+    transform: scale(1);
+  }
+}
+
+.nav-chevron,
+.tool-bundle-chev {
+  transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1), filter 160ms ease, opacity 160ms ease;
+}
+
+.popover-menu:not([hidden]),
+.tool-bundle[open] .tool-bundle-list {
+  animation: kestrelMaskReveal 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes kestrelMaskReveal {
+  from {
+    opacity: 0;
+    clip-path: inset(0 0 18% 0 round var(--radius));
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    clip-path: inset(0 0 0 0 round var(--radius));
+    transform: translateY(0);
+  }
+}
+
+.composer-box:focus-within {
+  border-color: var(--border-strong);
+  box-shadow: 0 0 0 1px rgba(212, 163, 89, 0.18);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pulse-confirm,
+  .popover-menu:not([hidden]),
+  .tool-bundle[open] .tool-bundle-list {
+    animation: none;
+  }
+}
+
 .completion-toast {
   position: fixed;
   right: 20px;

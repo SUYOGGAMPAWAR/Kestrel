@@ -97,11 +97,20 @@ function stepUiZoom(delta, showToast = true) {
 
 applyUiZoom(state.uiZoom);
 
-async function copyToClipboard(text) {
+function pulseConfirmBtn(btn) {
+  if (!btn || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+  btn.classList.remove('pulse-confirm');
+  void btn.offsetWidth;
+  btn.classList.add('pulse-confirm');
+  setTimeout(() => btn.classList.remove('pulse-confirm'), 450);
+}
+
+async function copyToClipboard(text, triggerBtn = null) {
   const value = String(text ?? '');
   try {
     if (navigator.clipboard?.writeText) {
       await navigator.clipboard.writeText(value);
+      if (triggerBtn) pulseConfirmBtn(triggerBtn);
       return true;
     }
   } catch {
@@ -116,6 +125,7 @@ async function copyToClipboard(text) {
   ta.select();
   const ok = document.execCommand('copy');
   document.body.removeChild(ta);
+  if (ok && triggerBtn) pulseConfirmBtn(triggerBtn);
   return ok;
 }
 
@@ -2776,7 +2786,7 @@ function wireEvents() {
   el('messageList').addEventListener('click', async (e) => {
     const codeBtn = e.target.closest('.copy-code-btn');
     if (codeBtn) {
-      await copyToClipboard(codeBtn.dataset.code || '');
+      await copyToClipboard(codeBtn.dataset.code || '', codeBtn);
       codeBtn.textContent = 'Copied';
       setTimeout(() => {
         codeBtn.textContent = 'Copy';

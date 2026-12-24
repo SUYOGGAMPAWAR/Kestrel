@@ -18,6 +18,11 @@ export const CRAFT_TRANSITIONS_SPEC = [
   '- **Checkmark draw**: SVG circle closes and tick draws via `stroke-dashoffset`.',
   '- **Carousel depth**: side cards scale down and blur while center card stays sharp.',
   '- **Delete collapse**: row folds/collapses height smoothly before removal.',
+  '- **Pulse to confirm**: brief pulse ring on Save/Copy/Submit success.',
+  '- **Expand same element & Mask reveal**: grow/unmask (`clip-path`) into detail views rather than hard swaps.',
+  '- **Crossfade icons with blur**: icon state changes use subtle scale + blur.',
+  '- **Stage the focus & Rubber-band scroll**: dim/blur background around modals/menus; `overscroll-behavior: contain`.',
+  '- **Fitts, Hick, Doherty & Frequency of use**: ≥44px primary targets, fewer visible choices, <400ms feedback, and minimal motion on high-frequency controls.',
   '- Always respect `@media (prefers-reduced-motion: reduce)`.',
 ].join('\n');
 
