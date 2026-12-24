@@ -1147,11 +1147,22 @@ test('projects, normal conversations, automatic peer-aware triage, independent R
 
     const engine = new Engine(store);
 
-    // 2. Sending a task WITHOUT @all in a conversation/room automatically runs peer-aware triage & independent Round 1 ensemble
+    // 2. Direct mode without @all uses 1 responder (no triage/debate noise), while @all runs peer-aware triage & Round 1 ensemble
+    const directTriageEvents = [];
+    const directMsgs = await engine.sendMessage({
+      channelId: projChat.id,
+      prompt: 'How is this project structured?',
+      onEvent: (e) => {
+        if (e.type === 'capability_triage') directTriageEvents.push(e);
+      },
+    });
+    assert.equal(directTriageEvents.length, 0);
+    assert.equal(directMsgs.length, 1);
+
     const triageEvents = [];
     const msgs = await engine.sendMessage({
       channelId: projChat.id,
-      prompt: 'Design and implement a high-throughput sensor buffer',
+      prompt: '@all Design and implement a high-throughput sensor buffer',
       onEvent: (e) => {
         if (e.type === 'capability_triage') triageEvents.push(e);
       },
@@ -1160,7 +1171,7 @@ test('projects, normal conversations, automatic peer-aware triage, independent R
     assert.deepEqual(triageEvents[0].capableBotIds.sort(), ['architect', 'coder']);
     assert.deepEqual(triageEvents[0].skippedBotIds, ['scout']);
     assert.equal(msgs.length, 5);
-    assert.match(projChat.name, /^Design and implement a high-throughput/); // Auto-titled from first message!
+    assert.match(projChat.name, /^How is this project structured\?/); // Auto-titled from first message!
 
     // Peer roster was shown during triage
     const triageCalls = capturedPayloads.filter((p) =>

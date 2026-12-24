@@ -336,6 +336,23 @@ class KestrelWindow(Adw.ApplicationWindow):
         key_ctrl.connect("key-pressed", on_key)
         self.add_controller(key_ctrl)
 
+        def on_webview_title(_wv, _pspec):
+            title = self.webview.get_title() or ""
+            if "[locked]" in title:
+                self.term_box.set_visible(False)
+                self.toggle_term_btn.set_sensitive(False)
+            elif "[modal]" in title:
+                self.toggle_term_btn.set_sensitive(False)
+                self.term_box.set_opacity(0.22)
+                self.term_box.set_sensitive(False)
+            else:
+                self.toggle_term_btn.set_sensitive(True)
+                self.term_box.set_opacity(1.0)
+                self.term_box.set_sensitive(True)
+                self.term_box.set_visible(self.toggle_term_btn.get_active())
+
+        self.webview.connect("notify::title", on_webview_title)
+
 
 class KestrelDesktopApp(Adw.Application):
     def __init__(self, url: str, cwd: str, cli_argv: list[str]):

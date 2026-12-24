@@ -1027,10 +1027,40 @@ function renderMessages() {
               'Run git status via the shell tool and summarize uncommitted changes',
             ];
 
+    const rawName = authState?.user?.firstName || authState?.user?.name?.split(/\s+/)[0] || '';
+    const firstName = rawName ? rawName.charAt(0).toUpperCase() + rawName.slice(1) : '';
+    const hr = new Date().getHours();
+    const dayPart = hr < 12 ? 'morning' : hr < 17 ? 'afternoon' : 'evening';
+    const greetings = firstName
+      ? [
+          `Hi, ${firstName} — what are we doing today?`,
+          `Good ${dayPart}, ${firstName}. What are we building today?`,
+          `Hey ${firstName}, ready to ship something great?`,
+          `Welcome back, ${firstName}. Drop a repo, spec, or question.`,
+          `Hi ${firstName} — let's turn an idea into working code.`,
+          `What's on the radar today, ${firstName}?`,
+        ]
+      : [];
+    const quotables = [
+      'Make it work, make it right, make it fast.',
+      'Small verified steps beat giant unverified rewrites.',
+      'Simple systems scale; clever ones page you at 3 AM.',
+      'Read the code first, edit surgically, verify with tests.',
+    ];
+    let hash = 0;
+    for (let i = 0; i < ch.id.length; i += 1) hash = (hash * 31 + ch.id.charCodeAt(i)) >>> 0;
+    const greetingHeadline =
+      ch.kind === 'chat' && greetings.length
+        ? greetings[hash % greetings.length]
+        : ch.kind === 'room'
+          ? `#${ch.name}`
+          : ch.name;
+    const quotableLine = quotables[hash % quotables.length];
+
     const empty = document.createElement('div');
     empty.className = 'empty-state';
     empty.innerHTML = `
-      <h2>${escapeHtml(ch.kind === 'room' ? `#${ch.name}` : ch.name)}</h2>
+      <h2>${escapeHtml(greetingHeadline)}</h2>
       <p>${escapeHtml(
         ch.kind === 'importer'
           ? 'Paste a GitHub .git link, paste a reel caption/mention, or attach a downloaded .mp4 reel / screenshot below. Kestrel observes the reel, searches GitHub on the internet, clones it, and creates a dedicated specialist agent.'
@@ -1038,9 +1068,9 @@ function renderMessages() {
             ? state.roomMode === 'debate'
               ? 'Debate mode active: agents give opening positions, critique each other across Round 2, and deliver one verified consensus verdict.'
               : project
-                ? `Scoped to ${project.path}. Every agent inspects each task against peers: non-capable sit out, 1 capable executes solo, and 2+ either collaborate or use ensemble scoring to pick the best agent.`
-                : 'Normal conversation: 1 efficient, best-performing model answers directly for research, writing, and Q&A (no multi-agent co-working).'
-            : `${bot?.role || 'Agent workspace'}. Agents verify files before making claims and route between Fast, Balanced, and Frontier models automatically.`
+                ? `Scoped to ${project.path} — "${quotableLine}"`
+                : `"${quotableLine}" — 1 efficient responder ready for research, writing, and Q&A.`
+            : `${bot?.role || 'Agent workspace'}. "${quotableLine}"`
       )}</p>
       <div class="starter-list"></div>
     `;
@@ -3379,7 +3409,11 @@ function updateAccountUi() {
     dot?.classList.remove('ready');
     if (sub) sub.textContent = 'Not signed in';
   }
-  if (el('accountUserEmail')) el('accountUserEmail').textContent = user ? `${user.email} (${user.provider})` : 'Not signed in';
+  if (el('accountUserEmail')) {
+    el('accountUserEmail').textContent = user
+      ? `${user.name}${user.age ? ` (${user.age})` : ''} · ${user.email}`
+      : 'Not signed in';
+  }
   const enabled = Boolean(user?.totpEnabled);
   if (el('totpBadge')) {
     el('totpBadge').textContent = enabled ? 'Enabled' : 'Disabled';
@@ -3391,18 +3425,33 @@ function updateAccountUi() {
 
 function setAuthMode(mode) {
   authState.mode = mode;
-  el('authTabRegister')?.classList.toggle('active', mode === 'register');
-  el('authTabLogin')?.classList.toggle('active', mode === 'login');
+  const isReg = mode === 'register';
+  el('authTabRegister')?.classList.toggle('active', isReg);
+  el('authTabLogin')?.classList.toggle('active', !isReg);
+  if (el('authRegisterFields')) el('authRegisterFields').hidden = !isReg;
+  if (el('authConfirmPasswordGroup')) el('authConfirmPasswordGroup').hidden = !isReg;
+  if (el('authFirstNameInput')) el('authFirstNameInput').required = isReg;
+  if (el('authLastNameInput')) el('authLastNameInput').required = isReg;
+  if (el('authAgeInput')) el('authAgeInput').required = isReg;
+  if (el('authConfirmPasswordInput')) el('authConfirmPasswordInput').required = isReg;
+  if (el('authPasswordInput')) el('authPasswordInput').autocomplete = isReg ? 'new-password' : 'current-password';
   if (el('authSubmitBtn')) {
-    el('authSubmitBtn').textContent = mode === 'register' ? 'Create account' : 'Sign in';
+    el('authSubmitBtn').textContent = isReg ? 'Create account' : 'Sign in';
   }
   if (el('authError')) el('authError').hidden = true;
+}
+
+function syncDesktopShellLock() {
+  const locked = Boolean(el('authGate') && !el('authGate').hidden);
+  const hasModal = Boolean(document.querySelector('dialog[open]'));
+  document.title = locked ? 'Kestrel [locked]' : hasModal ? 'Kestrel [modal]' : 'Kestrel';
 }
 
 function showAuthGate({ challengeToken = '', email = '', errorMsg = '' } = {}) {
   const gate = el('authGate');
   if (!gate) return;
   gate.hidden = false;
+  syncDesktopShellLock();
   if (challengeToken) {
     authState.totpChallenge = challengeToken;
     if (el('authCredentialsForm')) el('authCredentialsForm').hidden = true;
@@ -3432,6 +3481,7 @@ async function finishSignIn() {
   authState = { ...authState, ...status };
   updateAccountUi();
   if (el('authGate')) el('authGate').hidden = true;
+  syncDesktopShellLock();
   state.data = await api('/api/state');
   renderAll();
   appendTerminalLine(`Kestrel shell ready in ${state.data.terminalCwd}`, 'term-line-meta');
@@ -3448,10 +3498,24 @@ function wireAuthEvents() {
     const email = el('authEmailInput')?.value.trim() || '';
     const password = el('authPasswordInput')?.value || '';
     try {
+      const payload =
+        authState.mode === 'register'
+          ? {
+              firstName: el('authFirstNameInput')?.value.trim() || '',
+              lastName: el('authLastNameInput')?.value.trim() || '',
+              age: el('authAgeInput')?.value || '',
+              email,
+              password,
+              confirmPassword: el('authConfirmPasswordInput')?.value || '',
+            }
+          : { email, password };
+      if (authState.mode === 'register' && payload.password !== payload.confirmPassword) {
+        throw new Error('Passwords do not match.');
+      }
       const endpoint = authState.mode === 'register' ? '/api/auth/register' : '/api/auth/login';
       const res = await api(endpoint, {
         method: 'POST',
-        body: JSON.stringify({ email, password }),
+        body: JSON.stringify(payload),
       });
       if (res.requiresTotp) {
         showAuthGate({ challengeToken: res.challengeToken, email: res.email });
@@ -3607,6 +3671,13 @@ async function init() {
   }
   wireEvents();
   wireAuthEvents();
+  const shellObserver = new MutationObserver(() => syncDesktopShellLock());
+  document.querySelectorAll('dialog').forEach((dlg) => {
+    shellObserver.observe(dlg, { attributes: true, attributeFilter: ['open'] });
+  });
+  if (el('authGate')) {
+    shellObserver.observe(el('authGate'), { attributes: true, attributeFilter: ['hidden'] });
+  }
   const status = await api('/api/auth/status');
   authState = { ...authState, ...status };
   updateAccountUi();
