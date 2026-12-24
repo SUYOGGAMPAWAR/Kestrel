@@ -194,19 +194,20 @@ export function createAppServer({ store, engine } = {}) {
     }
   }
 
-  function getClientState() {
+  function getClientState(reqUser = null) {
     const extraModels = appStore.getAllModels();
     const seenIds = new Set(MODEL_CATALOG.map((m) => m.id));
     const catalog = [...MODEL_CATALOG, ...extraModels.filter((m) => !seenIds.has(m.id))];
+    const scoped = reqUser ? appStore.getUserScopedView(reqUser.id) : null;
     return {
       workspaceRoot: appStore.state.workspaceRoot,
       recentWorkspaces: appStore.state.recentWorkspaces || [appStore.state.workspaceRoot],
-      projects: appStore.state.projects || [],
+      projects: scoped ? scoped.projects : appStore.state.projects || [],
       terminalCwd,
-      activeChannelId: appStore.state.activeChannelId,
+      activeChannelId: scoped ? scoped.activeChannelId : appStore.state.activeChannelId,
       bots: appStore.state.bots,
-      channels: appStore.state.channels,
-      threads: appStore.state.threads,
+      channels: scoped ? scoped.channels : appStore.state.channels,
+      threads: scoped ? scoped.threads : appStore.state.threads,
       plugins: appStore.state.plugins || [],
       failoverTimeoutSec: appStore.state.failoverTimeoutSec || 15,
       learningSummary: appStore.getLearningSummary(),
@@ -550,7 +551,8 @@ export function createAppServer({ store, engine } = {}) {
       }
 
       if (req.method === 'GET' && pathname === '/api/state') {
-        return sendJson(res, 200, { ...getClientState(), editHistory: getEditHistoryStatus(appStore.state.workspaceRoot) });
+        const reqUser = getRequestUser(req);
+        return sendJson(res, 200, { ...getClientState(reqUser), editHistory: getEditHistoryStatus(appStore.state.workspaceRoot) });
       }
 
       if (req.method === 'POST' && pathname === '/api/edits/undo') {
@@ -746,15 +748,17 @@ export function createAppServer({ store, engine } = {}) {
 
       if (req.method === 'POST' && pathname === '/api/projects') {
         const body = await readJsonBody(req);
+        const reqUser = getRequestUser(req);
         try {
           const created = appStore.createProject({
             name: body.name,
             path: body.path,
             createIfMissing: Boolean(body.createIfMissing),
             openInitialChat: body.openInitialChat !== false,
+            ownerId: reqUser?.id || '',
           });
           terminalCwd = created.project.path;
-          return sendJson(res, 200, { ...created, state: getClientState() });
+          return sendJson(res, 200, { ...created, state: getClientState(reqUser) });
         } catch (err) {
           return sendJson(res, 400, { error: err.message });
         }
@@ -763,26 +767,36 @@ export function createAppServer({ store, engine } = {}) {
       const projMatch = pathname.match(/^\/api\/projects\/([^/]+)$/);
       if (projMatch && req.method === 'PATCH') {
         const projectId = decodeURIComponent(projMatch[1]);
+        const reqUser = getRequestUser(req);
+        if (reqUser && !appStore.canUserAccessProject(reqUser.id, projectId)) {
+          return sendJson(res, 403, { error: 'Forbidden: project belongs to another user.' });
+        }
         const body = await readJsonBody(req);
         const project = appStore.updateProject(projectId, body);
-        return sendJson(res, 200, { project, state: getClientState() });
+        return sendJson(res, 200, { project, state: getClientState(reqUser) });
       }
       if (projMatch && req.method === 'DELETE') {
         const projectId = decodeURIComponent(projMatch[1]);
+        const reqUser = getRequestUser(req);
+        if (reqUser && !appStore.canUserAccessProject(reqUser.id, projectId)) {
+          return sendJson(res, 403, { error: 'Forbidden: project belongs to another user.' });
+        }
         appStore.deleteProject(projectId);
-        return sendJson(res, 200, { ok: true, state: getClientState() });
+        return sendJson(res, 200, { ok: true, state: getClientState(reqUser) });
       }
 
       if (req.method === 'POST' && pathname === '/api/chats') {
         const body = await readJsonBody(req);
+        const reqUser = getRequestUser(req);
         try {
           const channel = appStore.createConversation({
             name: body.name || 'New chat',
             projectId: body.projectId || null,
             botIds: body.botIds || null,
+            ownerId: reqUser?.id || '',
           });
           terminalCwd = appStore.getChannelWorkspaceRoot(channel);
-          return sendJson(res, 200, { channel, state: getClientState() });
+          return sendJson(res, 200, { channel, state: getClientState(reqUser) });
         } catch (err) {
           return sendJson(res, 400, { error: err.message });
         }
@@ -791,8 +805,12 @@ export function createAppServer({ store, engine } = {}) {
       const chatMatch = pathname.match(/^\/api\/chats\/([^/]+)$/);
       if (chatMatch && req.method === 'DELETE') {
         const channelId = decodeURIComponent(chatMatch[1]);
+        const reqUser = getRequestUser(req);
+        if (reqUser && !appStore.canUserAccessChannel(reqUser.id, channelId)) {
+          return sendJson(res, 403, { error: 'Forbidden: conversation belongs to another user.' });
+        }
         appStore.deleteConversation(channelId);
-        return sendJson(res, 200, { ok: true, state: getClientState() });
+        return sendJson(res, 200, { ok: true, state: getClientState(reqUser) });
       }
 
       if (req.method === 'POST' && pathname === '/api/bots') {
@@ -1077,7 +1095,7 @@ export function createAppServer({ store, engine } = {}) {
         }
         const ext = path.extname(filePath);
         if (safeRel === 'index.html') {
-          const token = appStore.getGovernance().apiAuthToken || '';
+          const token = !appStore.hasAnyUser() || getRequestUser(req) ? appStore.getGovernance().apiAuthToken || '' : '';
           let html = fs.readFileSync(filePath, 'utf8');
           if (token) {
             html = html.replace('</head>', `  <meta name="kestrel-token" content="${token}" />\n</head>`);

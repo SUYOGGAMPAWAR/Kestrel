@@ -612,7 +612,7 @@ export class Store {
     return (this.state.projects || []).find((p) => p.id === projectId) || null;
   }
 
-  createProject({ name = '', path: dirPath, createIfMissing = false, openInitialChat = true } = {}) {
+  createProject({ name = '', path: dirPath, createIfMissing = false, openInitialChat = true, ownerId = '' } = {}) {
     const raw = String(dirPath || '').trim();
     if (!raw) throw new Error('Project directory path is required.');
     const expanded = raw.startsWith('~/') ? path.join(os.homedir(), raw.slice(2)) : raw === '~' ? os.homedir() : raw;
@@ -655,6 +655,7 @@ export class Store {
       id: `proj-${sanitizeHandle(projectName)}-${crypto.randomBytes(2).toString('hex')}`,
       name: projectName,
       path: resolved,
+      ownerId: String(ownerId || ''),
       expanded: true,
       createdAt: new Date().toISOString(),
     };
@@ -663,7 +664,7 @@ export class Store {
 
     let channel = null;
     if (openInitialChat) {
-      channel = this.createConversation({ projectId: project.id, name: 'New chat' });
+      channel = this.createConversation({ projectId: project.id, name: 'New chat', ownerId });
     } else {
       this.saveState();
     }
@@ -694,7 +695,7 @@ export class Store {
     return projectId;
   }
 
-  createConversation({ name = 'New chat', projectId = null, botIds = null } = {}) {
+  createConversation({ name = 'New chat', projectId = null, botIds = null, ownerId = '' } = {}) {
     const project = projectId ? this.getProject(projectId) : null;
     if (projectId && !project) throw new Error(`Project not found: ${projectId}`);
     const id = `chat-${crypto.randomBytes(3).toString('hex')}`;
@@ -704,6 +705,7 @@ export class Store {
       id,
       kind: 'chat',
       projectId: project ? project.id : null,
+      ownerId: String(ownerId || project?.ownerId || ''),
       name: String(name || 'New chat').trim(),
       botIds: members,
       createdAt: new Date().toISOString(),
@@ -762,13 +764,14 @@ export class Store {
     return this.state.workspaceRoot || this.defaultWorkspaceRoot;
   }
 
-  createRoom({ name, botIds }) {
+  createRoom({ name, botIds, ownerId = '' }) {
     const slug = sanitizeHandle(name || 'room');
     const id = `room-${slug}-${crypto.randomBytes(2).toString('hex')}`;
     const validBots = (botIds || []).filter((idItem) => this.getBot(idItem));
     const room = {
       id,
       kind: 'room',
+      ownerId: String(ownerId || ''),
       name: String(name || slug || 'team-room').trim(),
       botIds: validBots.length ? validBots : this.state.bots.map((b) => b.id),
       createdAt: new Date().toISOString(),
@@ -1298,6 +1301,54 @@ export class Store {
     this.saveState();
     this.recordAudit({ type: 'totp_enabled', details: { email: user.email } });
     return this.sanitizeUser(user);
+  }
+
+  getUserScopedView(userId) {
+    const users = this.ensureAuthState().users;
+    const firstUserId = users[0]?.id || '';
+    const belongs = (item) => {
+      if (!userId) return true;
+      const owner = item?.ownerId || firstUserId;
+      return owner === userId;
+    };
+
+    let userChats = this.state.channels.filter((c) => c.kind === 'chat' && belongs(c));
+    if (userId && !userChats.length) {
+      const starter = this.createConversation({ name: 'New chat', projectId: null, ownerId: userId });
+      userChats = [starter];
+    }
+
+    const channels = this.state.channels.filter((c) => {
+      if (c.kind === 'dm' || c.kind === 'importer') return true;
+      return belongs(c);
+    });
+    const projects = (this.state.projects || []).filter((p) => belongs(p));
+    const threads = {};
+    for (const ch of channels) {
+      if (this.state.threads[ch.id]) threads[ch.id] = this.state.threads[ch.id];
+    }
+    const activeOk = channels.some((c) => c.id === this.state.activeChannelId);
+    const activeChannelId = activeOk
+      ? this.state.activeChannelId
+      : userChats[0]?.id || channels[0]?.id || '';
+    return { channels, projects, threads, activeChannelId };
+  }
+
+  canUserAccessChannel(userId, channelId) {
+    if (!userId) return true;
+    const ch = this.getChannel(channelId);
+    if (!ch) return false;
+    if (ch.kind === 'dm' || ch.kind === 'importer') return true;
+    const firstUserId = this.ensureAuthState().users[0]?.id || '';
+    return (ch.ownerId || firstUserId) === userId;
+  }
+
+  canUserAccessProject(userId, projectId) {
+    if (!userId) return true;
+    const p = this.getProject(projectId);
+    if (!p) return false;
+    const firstUserId = this.ensureAuthState().users[0]?.id || '';
+    return (p.ownerId || firstUserId) === userId;
   }
 
   disableUserTotp(userId, code) {

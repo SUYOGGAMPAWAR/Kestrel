@@ -394,6 +394,19 @@ test('security hardening: symlink containment, IPv6/CGNAT SSRF, remote Ollama go
     assert.equal(verifyTotpCode(totpSecret, validCode), true);
     const enabledUser = authStore.enableUserTotp(createdUser.id, validCode);
     assert.equal(enabledUser.totpEnabled, true);
+
+    // Per-user chat isolation: second user cannot see first user's chats
+    const userAChat = authStore.createConversation({ name: 'Private A', ownerId: createdUser.id });
+    const userB = authStore.createUser({
+      email: 'other@example.com',
+      password: 'other-password-123',
+      firstName: 'Alex',
+      lastName: 'Doe',
+      age: 24,
+    });
+    const viewB = authStore.getUserScopedView(userB.id);
+    assert.equal(viewB.channels.some((c) => c.id === userAChat.id), false);
+    assert.equal(authStore.canUserAccessChannel(userB.id, userAChat.id), false);
   } finally {
     fs.rmSync(base, { recursive: true, force: true });
   }

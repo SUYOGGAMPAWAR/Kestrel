@@ -150,7 +150,7 @@ class KestrelWindow(Adw.ApplicationWindow):
         header.set_title_widget(title_widget)
 
         self.toggle_term_btn = Gtk.ToggleButton(label="Terminal & CLI")
-        self.toggle_term_btn.set_active(True)
+        self.toggle_term_btn.set_active(False)
         self.toggle_term_btn.set_tooltip_text("Toggle built-in PTY terminal & CLI (Ctrl+J)")
         header.pack_end(self.toggle_term_btn)
 
@@ -239,6 +239,7 @@ class KestrelWindow(Adw.ApplicationWindow):
         self.term_stack.add_named(self.shell_term, "shell")
         self.term_stack.set_visible_child_name("cli")
         self.term_box.append(self.term_stack)
+        self.term_box.set_visible(False)
 
         self.paned.set_end_child(self.term_box)
 
