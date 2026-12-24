@@ -371,6 +371,21 @@ test('security hardening: symlink containment, IPv6/CGNAT SSRF, remote Ollama go
     assert.equal(hookSkip.skippedUntrusted, true);
     assert.deepEqual(loadMcpServers(ws, { trusted: false }), {});
     assert.ok(loadMcpServers(ws, { trusted: true }).demo);
+
+    // Account registration, password verification, and Google Authenticator TOTP 2FA
+    const { computeTotpCode, verifyTotpCode } = await import('../src/core/auth.js');
+    const authStore = new Store({ homeDir: path.join(base, 'auth-home'), workspaceRoot: ws });
+    const createdUser = authStore.createUser({ email: 'user@example.com', password: 'secret-password-123' });
+    assert.equal(createdUser.email, 'user@example.com');
+    assert.ok(authStore.authenticateUser('user@example.com', 'secret-password-123'));
+    assert.equal(authStore.authenticateUser('user@example.com', 'wrong-pass'), null);
+    const { generateTotpSecret } = await import('../src/core/auth.js');
+    const totpSecret = generateTotpSecret();
+    authStore.setPendingTotpSecret(createdUser.id, totpSecret);
+    const validCode = computeTotpCode(totpSecret);
+    assert.equal(verifyTotpCode(totpSecret, validCode), true);
+    const enabledUser = authStore.enableUserTotp(createdUser.id, validCode);
+    assert.equal(enabledUser.totpEnabled, true);
   } finally {
     fs.rmSync(base, { recursive: true, force: true });
   }

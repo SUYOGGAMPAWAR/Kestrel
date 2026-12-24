@@ -8,6 +8,7 @@ import { sanitizeHandle } from './factory.js';
 import { appendAuditRecord, normalizeGovernanceConfig, readAuditRecords } from './governance.js';
 import { buildProjectMindMap } from './mindmap.js';
 import { SqliteMirror } from './sqlite_store.js';
+import { hashPassword, verifyPassword, verifyTotpCode } from './auth.js';
 
 export function resolveHomeDir(customHome) {
   if (customHome) return customHome;
@@ -1135,5 +1136,160 @@ export class Store {
       details: { passed: report?.passed, total: report?.total, passRate: report?.passRate },
     });
     return report;
+  }
+
+  ensureAuthState() {
+    if (!this.state.auth || typeof this.state.auth !== 'object') {
+      this.state.auth = { users: [], sessions: {} };
+    }
+    if (!Array.isArray(this.state.auth.users)) this.state.auth.users = [];
+    if (!this.state.auth.sessions || typeof this.state.auth.sessions !== 'object') {
+      this.state.auth.sessions = {};
+    }
+    return this.state.auth;
+  }
+
+  hasAnyUser() {
+    return this.ensureAuthState().users.length > 0;
+  }
+
+  getUserByEmail(email) {
+    const clean = String(email || '').trim().toLowerCase();
+    return this.ensureAuthState().users.find((u) => u.email === clean) || null;
+  }
+
+  getUserById(id) {
+    return this.ensureAuthState().users.find((u) => u.id === id) || null;
+  }
+
+  sanitizeUser(u) {
+    if (!u) return null;
+    return {
+      id: u.id,
+      email: u.email,
+      name: u.name || u.email.split('@')[0],
+      provider: u.provider || 'local',
+      totpEnabled: Boolean(u.totpEnabled),
+      createdAt: u.createdAt,
+    };
+  }
+
+  createUser({ email, password = '', name = '', provider = 'local', googleId = '' } = {}) {
+    const cleanEmail = String(email || '').trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      throw new Error('Enter a valid email address.');
+    }
+    const auth = this.ensureAuthState();
+    if (auth.users.some((u) => u.email === cleanEmail)) {
+      throw new Error('An account with this email already exists.');
+    }
+    const passwordHash = provider === 'google' && !password ? '' : hashPassword(password);
+    const user = {
+      id: `usr-${crypto.randomBytes(6).toString('hex')}`,
+      email: cleanEmail,
+      name: String(name || cleanEmail.split('@')[0]).trim().slice(0, 60),
+      provider,
+      googleId: String(googleId || ''),
+      passwordHash,
+      totpEnabled: false,
+      totpSecret: '',
+      pendingTotpSecret: '',
+      createdAt: new Date().toISOString(),
+    };
+    auth.users.push(user);
+    this.saveState();
+    this.recordAudit({ type: 'user_registered', details: { email: cleanEmail, provider } });
+    return this.sanitizeUser(user);
+  }
+
+  authenticateUser(email, password) {
+    const user = this.getUserByEmail(email);
+    if (!user) return null;
+    if (!user.passwordHash) {
+      throw new Error('This account uses Google Sign-In. Continue with Google.');
+    }
+    if (!verifyPassword(password, user.passwordHash)) return null;
+    return user;
+  }
+
+  upsertGoogleUser({ email, name = '', googleId = '' }) {
+    const cleanEmail = String(email || '').trim().toLowerCase();
+    const existing = this.getUserByEmail(cleanEmail);
+    if (existing) {
+      if (googleId && !existing.googleId) existing.googleId = googleId;
+      if (name && !existing.name) existing.name = name;
+      this.saveState();
+      return existing;
+    }
+    const created = this.createUser({ email: cleanEmail, name, provider: 'google', googleId });
+    return this.getUserById(created.id);
+  }
+
+  createSession(userId) {
+    const auth = this.ensureAuthState();
+    const token = crypto.randomBytes(24).toString('hex');
+    auth.sessions[token] = { userId, createdAt: Date.now() };
+    // Prune sessions older than 30 days
+    const cutoff = Date.now() - 30 * 24 * 60 * 60 * 1000;
+    for (const [t, s] of Object.entries(auth.sessions)) {
+      if ((s?.createdAt || 0) < cutoff) delete auth.sessions[t];
+    }
+    this.saveState();
+    return token;
+  }
+
+  getSessionUser(token) {
+    if (!token) return null;
+    const auth = this.ensureAuthState();
+    const sess = auth.sessions[token];
+    if (!sess) return null;
+    const user = this.getUserById(sess.userId);
+    return user ? this.sanitizeUser(user) : null;
+  }
+
+  deleteSession(token) {
+    if (!token) return;
+    const auth = this.ensureAuthState();
+    if (auth.sessions[token]) {
+      delete auth.sessions[token];
+      this.saveState();
+    }
+  }
+
+  setPendingTotpSecret(userId, secret) {
+    const user = this.getUserById(userId);
+    if (!user) throw new Error('User not found.');
+    user.pendingTotpSecret = secret;
+    this.saveState();
+  }
+
+  enableUserTotp(userId, code) {
+    const user = this.getUserById(userId);
+    if (!user) throw new Error('User not found.');
+    const secret = user.pendingTotpSecret;
+    if (!secret) throw new Error('Start 2FA setup first.');
+    if (!verifyTotpCode(secret, code)) {
+      throw new Error('Invalid 6-digit Google Authenticator code.');
+    }
+    user.totpSecret = secret;
+    user.pendingTotpSecret = '';
+    user.totpEnabled = true;
+    this.saveState();
+    this.recordAudit({ type: 'totp_enabled', details: { email: user.email } });
+    return this.sanitizeUser(user);
+  }
+
+  disableUserTotp(userId, code) {
+    const user = this.getUserById(userId);
+    if (!user) throw new Error('User not found.');
+    if (user.totpEnabled && user.totpSecret && !verifyTotpCode(user.totpSecret, code)) {
+      throw new Error('Invalid 6-digit Google Authenticator code.');
+    }
+    user.totpEnabled = false;
+    user.totpSecret = '';
+    user.pendingTotpSecret = '';
+    this.saveState();
+    this.recordAudit({ type: 'totp_disabled', details: { email: user.email } });
+    return this.sanitizeUser(user);
   }
 }

@@ -15,6 +15,7 @@ import { installPluginFromSource, installPluginsFromSource } from './core/plugin
 import { verifyProvider } from './core/providers.js';
 import { buildRagIndex, queryRagIndex } from './core/rag.js';
 import { Store } from './core/store.js';
+import { buildOtpAuthUri, generateTotpSecret, parseCookies, verifyTotpCode } from './core/auth.js';
 import { executeShellCommand, getEditHistoryStatus, redoLastFileEdit, undoLastFileEdit } from './core/tools.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -158,8 +159,33 @@ export function createAppServer({ store, engine } = {}) {
   const appStore = store || new Store();
   const appEngine = engine || new Engine(appStore);
   const pendingApprovals = new Map();
+  const pendingTotpChallenges = new Map();
+  const pendingOAuthStates = new Map();
   const rateLimiter = new Map();
   let terminalCwd = appStore.state.workspaceRoot || process.cwd();
+
+  function getRequestUser(req) {
+    const cookies = parseCookies(req.headers.cookie || '');
+    return appStore.getSessionUser(cookies.kestrel_session || '');
+  }
+
+  function getGoogleConfig() {
+    const authCfg = appStore.ensureAuthState();
+    const clientId = String(process.env.GOOGLE_CLIENT_ID || authCfg.googleClientId || '').trim();
+    const clientSecret = String(process.env.GOOGLE_CLIENT_SECRET || authCfg.googleClientSecret || '').trim();
+    return { clientId, clientSecret, configured: Boolean(clientId && clientSecret) };
+  }
+
+  function setSessionCookie(res, token) {
+    res.setHeader(
+      'Set-Cookie',
+      `kestrel_session=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${30 * 24 * 60 * 60}`
+    );
+  }
+
+  function clearSessionCookie(res) {
+    res.setHeader('Set-Cookie', 'kestrel_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0');
+  }
 
   // Auto-discover Ollama / OpenRouter / Groq / Cerebras models in background when configured without models yet
   for (const autoProv of ['ollama', 'openrouter', 'groq', 'nvidia', 'mistral', 'cerebras']) {
@@ -282,8 +308,23 @@ export function createAppServer({ store, engine } = {}) {
         }
       }
 
-      if (pathname.startsWith('/api/') && !verifyApiRequestAuth(req, appStore.getGovernance())) {
-        return sendJson(res, 401, { error: 'Unauthorized: valid API token required.' });
+      const PUBLIC_AUTH_ROUTES = new Set([
+        '/api/auth/status',
+        '/api/auth/register',
+        '/api/auth/login',
+        '/api/auth/totp/verify-login',
+        '/api/auth/logout',
+        '/api/auth/google/start',
+        '/api/auth/google/callback',
+      ]);
+
+      if (
+        pathname.startsWith('/api/') &&
+        !PUBLIC_AUTH_ROUTES.has(pathname) &&
+        !verifyApiRequestAuth(req, appStore.getGovernance()) &&
+        !getRequestUser(req)
+      ) {
+        return sendJson(res, 401, { error: 'Unauthorized: valid API token or login required.' });
       }
 
       if (pathname.startsWith('/api/') && (req.method === 'POST' || req.method === 'PATCH' || req.method === 'DELETE')) {
@@ -304,6 +345,201 @@ export function createAppServer({ store, engine } = {}) {
         const ct = String(req.headers['content-type'] || '').toLowerCase();
         if (contentLen > 0 && !ct.includes('application/json')) {
           return sendJson(res, 415, { error: 'Unsupported Media Type: application/json required.' });
+        }
+      }
+
+      if (req.method === 'GET' && pathname === '/api/auth/status') {
+        const user = getRequestUser(req);
+        const google = getGoogleConfig();
+        return sendJson(res, 200, {
+          authenticated: Boolean(user),
+          hasUsers: appStore.hasAnyUser(),
+          googleConfigured: google.configured,
+          user,
+        });
+      }
+
+      if (req.method === 'POST' && pathname === '/api/auth/register') {
+        const body = await readJsonBody(req);
+        try {
+          const user = appStore.createUser({
+            email: body.email,
+            password: body.password,
+            name: body.name,
+            provider: 'local',
+          });
+          const token = appStore.createSession(user.id);
+          setSessionCookie(res, token);
+          return sendJson(res, 200, { ok: true, user });
+        } catch (err) {
+          return sendJson(res, 400, { error: err.message });
+        }
+      }
+
+      if (req.method === 'POST' && pathname === '/api/auth/login') {
+        const body = await readJsonBody(req);
+        try {
+          const user = appStore.authenticateUser(body.email, body.password);
+          if (!user) {
+            return sendJson(res, 401, { error: 'Invalid email or password.' });
+          }
+          if (user.totpEnabled && user.totpSecret) {
+            const challengeToken = crypto.randomBytes(20).toString('hex');
+            pendingTotpChallenges.set(challengeToken, { userId: user.id, expiresAt: Date.now() + 5 * 60_000 });
+            return sendJson(res, 200, { requiresTotp: true, challengeToken, email: user.email });
+          }
+          const token = appStore.createSession(user.id);
+          setSessionCookie(res, token);
+          return sendJson(res, 200, { ok: true, user: appStore.sanitizeUser(user) });
+        } catch (err) {
+          return sendJson(res, 400, { error: err.message });
+        }
+      }
+
+      if (req.method === 'POST' && pathname === '/api/auth/totp/verify-login') {
+        const body = await readJsonBody(req);
+        const entry = pendingTotpChallenges.get(String(body.challengeToken || ''));
+        if (!entry || entry.expiresAt < Date.now()) {
+          pendingTotpChallenges.delete(String(body.challengeToken || ''));
+          return sendJson(res, 401, { error: '2FA session expired. Please sign in again.' });
+        }
+        const user = appStore.getUserById(entry.userId);
+        if (!user || !verifyTotpCode(user.totpSecret, body.code)) {
+          return sendJson(res, 401, { error: 'Invalid 6-digit Google Authenticator code.' });
+        }
+        pendingTotpChallenges.delete(String(body.challengeToken || ''));
+        const token = appStore.createSession(user.id);
+        setSessionCookie(res, token);
+        return sendJson(res, 200, { ok: true, user: appStore.sanitizeUser(user) });
+      }
+
+      if (req.method === 'POST' && pathname === '/api/auth/logout') {
+        const cookies = parseCookies(req.headers.cookie || '');
+        appStore.deleteSession(cookies.kestrel_session || '');
+        clearSessionCookie(res);
+        return sendJson(res, 200, { ok: true });
+      }
+
+      if (req.method === 'POST' && pathname === '/api/auth/totp/setup') {
+        const user = getRequestUser(req);
+        if (!user) return sendJson(res, 401, { error: 'Sign in required to configure 2FA.' });
+        const secret = generateTotpSecret();
+        appStore.setPendingTotpSecret(user.id, secret);
+        const otpauthUri = buildOtpAuthUri({ secret, email: user.email, issuer: 'Kestrel' });
+        return sendJson(res, 200, { secret, otpauthUri });
+      }
+
+      if (req.method === 'POST' && pathname === '/api/auth/totp/enable') {
+        const user = getRequestUser(req);
+        if (!user) return sendJson(res, 401, { error: 'Sign in required.' });
+        const body = await readJsonBody(req);
+        try {
+          const updated = appStore.enableUserTotp(user.id, body.code);
+          return sendJson(res, 200, { ok: true, user: updated });
+        } catch (err) {
+          return sendJson(res, 400, { error: err.message });
+        }
+      }
+
+      if (req.method === 'POST' && pathname === '/api/auth/totp/disable') {
+        const user = getRequestUser(req);
+        if (!user) return sendJson(res, 401, { error: 'Sign in required.' });
+        const body = await readJsonBody(req);
+        try {
+          const updated = appStore.disableUserTotp(user.id, body.code);
+          return sendJson(res, 200, { ok: true, user: updated });
+        } catch (err) {
+          return sendJson(res, 400, { error: err.message });
+        }
+      }
+
+      if (req.method === 'POST' && pathname === '/api/auth/google/config') {
+        const body = await readJsonBody(req);
+        const authCfg = appStore.ensureAuthState();
+        authCfg.googleClientId = String(body.clientId || '').trim();
+        authCfg.googleClientSecret = String(body.clientSecret || '').trim();
+        appStore.saveState();
+        return sendJson(res, 200, { ok: true, googleConfigured: getGoogleConfig().configured });
+      }
+
+      if (req.method === 'GET' && pathname === '/api/auth/google/start') {
+        const google = getGoogleConfig();
+        if (!google.configured) {
+          res.writeHead(302, { Location: '/?authError=google_not_configured' });
+          res.end();
+          return;
+        }
+        const origin = `http://${req.headers.host || '127.0.0.1'}`;
+        const redirectUri = `${origin}/api/auth/google/callback`;
+        const oauthState = crypto.randomBytes(16).toString('hex');
+        pendingOAuthStates.set(oauthState, { redirectUri, expiresAt: Date.now() + 10 * 60_000 });
+        const authUrl = new URL('https://accounts.google.com/o/oauth2/v2/auth');
+        authUrl.searchParams.set('client_id', google.clientId);
+        authUrl.searchParams.set('redirect_uri', redirectUri);
+        authUrl.searchParams.set('response_type', 'code');
+        authUrl.searchParams.set('scope', 'openid email profile');
+        authUrl.searchParams.set('state', oauthState);
+        authUrl.searchParams.set('prompt', 'select_account');
+        res.writeHead(302, { Location: authUrl.toString() });
+        res.end();
+        return;
+      }
+
+      if (req.method === 'GET' && pathname === '/api/auth/google/callback') {
+        const google = getGoogleConfig();
+        const code = url.searchParams.get('code') || '';
+        const oauthState = url.searchParams.get('state') || '';
+        const stateEntry = pendingOAuthStates.get(oauthState);
+        pendingOAuthStates.delete(oauthState);
+        if (!google.configured || !code || !stateEntry || stateEntry.expiresAt < Date.now()) {
+          res.writeHead(302, { Location: '/?authError=google_oauth_failed' });
+          res.end();
+          return;
+        }
+        try {
+          const tokenRes = await fetch('https://oauth2.googleapis.com/token', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: new URLSearchParams({
+              code,
+              client_id: google.clientId,
+              client_secret: google.clientSecret,
+              redirect_uri: stateEntry.redirectUri,
+              grant_type: 'authorization_code',
+            }).toString(),
+          });
+          const tokenJson = await tokenRes.json();
+          if (!tokenRes.ok || !tokenJson.access_token) {
+            throw new Error(tokenJson.error_description || 'Token exchange failed');
+          }
+          const profileRes = await fetch('https://www.googleapis.com/oauth2/v2/userinfo', {
+            headers: { Authorization: `Bearer ${tokenJson.access_token}` },
+          });
+          const profile = await profileRes.json();
+          if (!profileRes.ok || !profile.email) {
+            throw new Error('Google profile missing email');
+          }
+          const user = appStore.upsertGoogleUser({
+            email: profile.email,
+            name: profile.name || '',
+            googleId: profile.id || '',
+          });
+          if (user.totpEnabled && user.totpSecret) {
+            const challengeToken = crypto.randomBytes(20).toString('hex');
+            pendingTotpChallenges.set(challengeToken, { userId: user.id, expiresAt: Date.now() + 5 * 60_000 });
+            res.writeHead(302, { Location: `/?totpChallenge=${encodeURIComponent(challengeToken)}&email=${encodeURIComponent(user.email)}` });
+            res.end();
+            return;
+          }
+          const sessionToken = appStore.createSession(user.id);
+          setSessionCookie(res, sessionToken);
+          res.writeHead(302, { Location: '/' });
+          res.end();
+          return;
+        } catch {
+          res.writeHead(302, { Location: '/?authError=google_oauth_failed' });
+          res.end();
+          return;
         }
       }
 
