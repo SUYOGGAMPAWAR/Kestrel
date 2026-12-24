@@ -384,8 +384,12 @@ button {
 }
 
 .keys-btn-text small {
-  font-size: 11.5px;
+  font-size: 11px;
   color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: block;
 }
 
 /* Main Workspace */
@@ -1544,21 +1548,38 @@ button {
 /* Modals */
 .modal {
   border: 1px solid var(--border-strong);
-  border-radius: var(--radius);
+  border-radius: 12px;
   background: var(--surface-1);
   color: var(--text-primary);
   padding: 0;
-  max-width: 520px;
-  width: calc(100vw - 24px);
-  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55);
+  max-width: 560px;
+  width: calc(100vw - 32px);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
+}
+
+#keysModal {
+  max-width: 860px;
+}
+
+#toolsModal {
+  max-width: 920px;
+}
+
+#pluginsModal {
+  max-width: 680px;
+}
+
+.modal[open] {
+  animation: kestrelMsgIn 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .modal::backdrop {
   background: rgba(10, 9, 8, 0.72);
+  backdrop-filter: blur(6px);
 }
 
 .modal-card {
-  padding: 18px;
+  padding: 20px 22px;
   display: flex;
   flex-direction: column;
   gap: 14px;
@@ -1568,6 +1589,11 @@ button {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 12px;
+}
+
+.modal-head .icon-btn:focus:not(:focus-visible) {
+  outline: none;
 }
 
 .modal-head h2 {
@@ -1582,33 +1608,65 @@ button {
   color: var(--text-secondary);
 }
 
-.keys-list, .form-stack {
+.keys-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+  gap: 10px;
+  max-height: 68vh;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.form-stack {
   display: flex;
   flex-direction: column;
   gap: 10px;
 }
 
 .key-row {
-  padding: 10px 12px;
+  padding: 12px;
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: var(--bg);
   display: flex;
   flex-direction: column;
   gap: 8px;
+  transition: border-color 140ms ease;
+}
+
+.key-row:hover {
+  border-color: var(--border-strong);
 }
 
 .key-row-head {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  font-size: 13px;
+  gap: 8px;
+  font-size: 12.5px;
   font-weight: 500;
 }
 
 .key-row-controls {
   display: flex;
-  gap: 8px;
+  gap: 6px;
+  align-items: center;
+}
+
+.key-row-controls .input-control {
+  min-height: 36px;
+  font-size: 12px;
+  min-width: 0;
+  flex: 1;
+}
+
+.key-row-controls .primary-btn,
+.key-row-controls .subtle-btn,
+.key-row-controls .danger-btn {
+  min-height: 36px;
+  padding: 0 11px;
+  font-size: 12px;
+  flex-shrink: 0;
 }
 
 .modal-footer {
