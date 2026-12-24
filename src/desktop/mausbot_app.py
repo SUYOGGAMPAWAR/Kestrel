@@ -171,6 +171,14 @@ class KestrelWindow(Adw.ApplicationWindow):
         root_box.append(self.paned)
 
         self.webview = WebKit.WebView()
+        try:
+            kestrel_dir = os.environ.get("KESTREL_HOME") or os.path.join(os.path.expanduser("~"), ".kestrel")
+            os.makedirs(kestrel_dir, exist_ok=True)
+            cookie_path = os.path.join(kestrel_dir, "webkit-cookies.sqlite")
+            ns = WebKit.NetworkSession.get_default() if hasattr(WebKit, "NetworkSession") else self.webview.get_network_session()
+            ns.get_cookie_manager().set_persistent_storage(cookie_path, WebKit.CookiePersistentStorage.SQLITE)
+        except Exception:
+            pass
         settings = self.webview.get_settings()
         settings.set_enable_developer_extras(os.environ.get("KESTREL_DEVTOOLS") == "1")
         self.webview.set_background_color(rgba("#121110"))

@@ -565,7 +565,7 @@ export class Engine {
           invokePromise.catch(() => {});
           const result = await Promise.race([invokePromise, timeoutPromise]);
           if (result && !result.toolCalls?.length) {
-            if (!String(result.content || '').trim()) {
+            if (!String(result.content || '').trim() && !tools?.length && i + 1 < candidates.length) {
               const emptyErr = new Error(`${cand.model.id} returned an empty response`);
               emptyErr.transient = true;
               emptyErr.status = 502;
