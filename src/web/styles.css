@@ -2106,6 +2106,149 @@ body.desktop-mode #toggleTerminalBtn {
   }
 }
 
+/* 10 High-Craft UI Transitions */
+.odo-digit {
+  display: inline-block;
+  font-variant-numeric: tabular-nums;
+  animation: kestrelOdoRoll 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes kestrelOdoRoll {
+  from {
+    opacity: 0.35;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.avatar-fan {
+  display: inline-flex;
+  align-items: center;
+}
+
+.avatar-fan .bot-dot {
+  margin-left: -4px;
+  border: 1.5px solid var(--bg);
+  transition: margin 180ms cubic-bezier(0.22, 1, 0.36, 1), transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.avatar-fan .bot-dot:first-child {
+  margin-left: 0;
+}
+
+.avatar-fan:hover .bot-dot {
+  margin-left: 4px;
+  transform: scale(1.12);
+}
+
+.drag-lift:active,
+.drag-lift.dragging {
+  transform: translateY(-2px) scale(1.01);
+  box-shadow: 0 12px 26px rgba(0, 0, 0, 0.45);
+}
+
+.swipe-row {
+  position: relative;
+  overflow: hidden;
+}
+
+.swipe-row-content {
+  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.swipe-row:hover .swipe-row-actions {
+  transform: scaleX(1);
+  opacity: 1;
+}
+
+.carousel-depth-card {
+  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1), filter 220ms ease, opacity 220ms ease;
+}
+
+.carousel-depth-card.side {
+  transform: scale(0.92);
+  filter: blur(1.5px);
+  opacity: 0.72;
+}
+
+.row-collapsing {
+  overflow: hidden;
+  max-height: 0 !important;
+  opacity: 0 !important;
+  margin-top: 0 !important;
+  margin-bottom: 0 !important;
+  padding-top: 0 !important;
+  padding-bottom: 0 !important;
+  transition: max-height 200ms cubic-bezier(0.22, 1, 0.36, 1), opacity 160ms ease, padding 200ms ease, margin 200ms ease;
+}
+
+.toast-stack {
+  position: fixed;
+  right: 20px;
+  bottom: 20px;
+  z-index: 95;
+  display: flex;
+  flex-direction: column-reverse;
+  gap: 0;
+}
+
+.toast-stack .completion-toast {
+  position: static;
+  margin-top: -28px;
+  transform: scale(0.96);
+  transition: margin 220ms cubic-bezier(0.22, 1, 0.36, 1), transform 220ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease;
+}
+
+.toast-stack .completion-toast:last-child {
+  margin-top: 0;
+  transform: scale(1);
+}
+
+.toast-stack:hover .completion-toast {
+  margin-top: 8px;
+  transform: scale(1);
+}
+
+.toast-stack .completion-toast.toast-leaving {
+  opacity: 0;
+  transform: translateY(6px) scale(0.96);
+}
+
+.check-draw-circle {
+  stroke-dasharray: 64;
+  stroke-dashoffset: 64;
+  animation: kestrelStrokeDraw 280ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.check-draw-tick {
+  stroke-dasharray: 20;
+  stroke-dashoffset: 20;
+  animation: kestrelStrokeDraw 220ms cubic-bezier(0.22, 1, 0.36, 1) 160ms forwards;
+}
+
+@keyframes kestrelStrokeDraw {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .odo-digit,
+  .check-draw-circle,
+  .check-draw-tick {
+    animation: none;
+    stroke-dashoffset: 0;
+  }
+  .avatar-fan .bot-dot,
+  .toast-stack .completion-toast,
+  .row-collapsing {
+    transition: none;
+  }
+}
+
 .completion-toast {
   position: fixed;
   right: 20px;

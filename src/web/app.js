@@ -805,7 +805,14 @@ function renderTopbar() {
   const project = ch.projectId ? (d.projects || []).find((p) => p.id === ch.projectId) : null;
   const isMultiAgent = ch.kind === 'room' || (ch.kind === 'chat' && Boolean(project));
   const bot = ch.kind === 'dm' ? d.bots.find((b) => b.id === ch.botIds[0]) : null;
-  el('channelTitle').textContent = ch.kind === 'room' ? `#${ch.name}` : ch.name;
+  const titleStr = ch.kind === 'room' ? `#${ch.name}` : ch.name;
+  const titleEl = el('channelTitle');
+  if (titleEl && titleEl.dataset.lastChannel !== ch.id) {
+    titleEl.dataset.lastChannel = ch.id;
+    decodeTextTransition(titleEl, titleStr);
+  } else if (titleEl) {
+    titleEl.textContent = titleStr;
+  }
   el('channelSubtitle').textContent =
     isImporter
       ? 'Paste Reel links, GitHub .git repos, captions, or .mp4 / screenshots to install plugins'
@@ -832,7 +839,7 @@ function renderTopbar() {
   const thread = d.threads[ch.id] || { stats: {} };
   const totalTok = (thread.stats?.inputTokens || 0) + (thread.stats?.outputTokens || 0);
   const cost = Number(thread.stats?.costUsd || 0).toFixed(2);
-  el('tokenMeter').textContent = `${totalTok.toLocaleString()} tok  $${cost}`;
+  renderOdometerText(el('tokenMeter'), `${totalTok.toLocaleString()} tok  $${cost}`);
 
   el('routeMenuLabel').textContent = routeDisplayLabel();
 
@@ -1771,31 +1778,85 @@ function scheduleLiveStreamBodyUpdate() {
   setTimeout(() => requestAnimationFrame(flush), 50);
 }
 
-let completionToastTimer = null;
-function showCompletionToast(title, detail = '') {
-  let toast = el('completionToast');
-  if (!toast) {
-    toast = document.createElement('div');
-    toast.id = 'completionToast';
-    toast.className = 'completion-toast';
-    toast.setAttribute('role', 'status');
-    toast.addEventListener('click', () => {
-      toast.hidden = true;
-    });
-    document.body.appendChild(toast);
+let lastDecodedTimer = null;
+function decodeTextTransition(node, targetText) {
+  if (!node) return;
+  if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+    node.textContent = targetText;
+    return;
   }
+  const glyphs = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
+  const finalStr = String(targetText || '');
+  let frame = 0;
+  const totalFrames = 8;
+  if (lastDecodedTimer) clearInterval(lastDecodedTimer);
+  lastDecodedTimer = setInterval(() => {
+    frame += 1;
+    const revealCount = Math.ceil((frame / totalFrames) * finalStr.length);
+    node.textContent = finalStr
+      .split('')
+      .map((ch, idx) => (idx < revealCount || ch === ' ' ? ch : glyphs[(idx + frame * 3) % glyphs.length]))
+      .join('');
+    if (frame >= totalFrames) {
+      clearInterval(lastDecodedTimer);
+      lastDecodedTimer = null;
+      node.textContent = finalStr;
+    }
+  }, 22);
+}
+
+function renderOdometerText(node, text) {
+  if (!node) return;
+  const str = String(text || '');
+  if (node.dataset.odoRaw === str) return;
+  node.dataset.odoRaw = str;
+  if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+    node.textContent = str;
+    return;
+  }
+  node.innerHTML = str
+    .split('')
+    .map((ch, i) =>
+      /\d/.test(ch)
+        ? `<span class="odo-digit" style="animation-delay:${Math.min(i * 12, 120)}ms">${ch}</span>`
+        : escapeHtml(ch)
+    )
+    .join('');
+}
+
+function showCompletionToast(title, detail = '') {
+  let stack = el('toastStack');
+  if (!stack) {
+    stack = document.createElement('div');
+    stack.id = 'toastStack';
+    stack.className = 'toast-stack';
+    document.body.appendChild(stack);
+  }
+  const toast = document.createElement('div');
+  toast.className = 'completion-toast';
+  toast.setAttribute('role', 'status');
   toast.innerHTML = `
-    <span class="completion-toast-icon" aria-hidden="true">✓</span>
+    <span class="completion-toast-icon" aria-hidden="true">
+      <svg class="check-draw-svg" width="18" height="18" viewBox="0 0 24 24" fill="none">
+        <circle class="check-draw-circle" cx="12" cy="12" r="9.5" stroke="#7fb069" stroke-width="2"/>
+        <path class="check-draw-tick" d="M8 12.5l2.8 2.8L16.5 9.5" stroke="#7fb069" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+    </span>
     <span class="completion-toast-body">
       <strong>${escapeHtml(title)}</strong>
       ${detail ? `<small class="mono">${escapeHtml(detail)}</small>` : ''}
     </span>
   `;
-  toast.hidden = false;
-  if (completionToastTimer) clearTimeout(completionToastTimer);
-  completionToastTimer = setTimeout(() => {
-    toast.hidden = true;
-  }, 4200);
+  const removeToast = () => {
+    toast.classList.add('toast-leaving');
+    setTimeout(() => toast.remove(), 200);
+  };
+  toast.addEventListener('click', removeToast);
+  stack.appendChild(toast);
+  while (stack.children.length > 4) {
+    stack.firstElementChild?.remove();
+  }
+  setTimeout(removeToast, 4400);
 
   if (document.hidden && typeof Notification !== 'undefined' && Notification.permission === 'granted') {
     try {
@@ -2546,6 +2607,7 @@ function wireEvents() {
     { cmd: '/budget', desc: 'Set daily USD spend guardrail' },
     { cmd: '/mcp', desc: 'List configured MCP servers' },
     { cmd: '/trust', desc: 'Trust workspace .kestrel/.claude hooks & MCP' },
+    { cmd: '/craft-transitions', desc: 'Apply the 10 high-craft UI transitions to this project' },
     { cmd: '/undo', desc: 'Undo last workspace file edit' },
     { cmd: '/rewind', desc: 'Rewind turn & file edits to checkpoint' },
     { cmd: '/compact', desc: 'Summarize older conversation turns' },

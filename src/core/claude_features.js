@@ -6,6 +6,35 @@ import { executeShellCommand } from './tools.js';
 export const VALID_PERMISSION_MODES = new Set(['ask', 'auto_edit', 'plan_only']);
 export const VALID_EFFORT_LEVELS = new Set(['low', 'medium', 'high']);
 
+export const CRAFT_TRANSITIONS_SPEC = [
+  '## High-Craft UI Transitions (`/craft-transitions`)',
+  '- **Dark-mode wipe**: radial `clip-path` / `startViewTransition` spread from the theme toggle.',
+  '- **Number odometer**: roll changing digits vertically (`tabular-nums`) instead of swapping.',
+  '- **Text decode**: brief character-scramble settle into headlines.',
+  '- **Drag lift**: card lifts with deeper shadow while surrounding list items part.',
+  '- **Avatar fan-out**: stacked avatars/dots spread apart on hover.',
+  '- **Toast stack**: notifications compress into a pile and expand on hover.',
+  '- **Swipe actions**: row slides to stretch/reveal trailing action buttons.',
+  '- **Checkmark draw**: SVG circle closes and tick draws via `stroke-dashoffset`.',
+  '- **Carousel depth**: side cards scale down and blur while center card stays sharp.',
+  '- **Delete collapse**: row folds/collapses height smoothly before removal.',
+  '- Always respect `@media (prefers-reduced-motion: reduce)`.',
+].join('\n');
+
+export function applyCraftTransitionsToProject(workspaceRoot) {
+  const root = path.resolve(workspaceRoot || process.cwd());
+  const target = fs.existsSync(path.join(root, 'CLAUDE.md'))
+    ? path.join(root, 'CLAUDE.md')
+    : path.join(root, 'KESTREL.md');
+  const existing = fs.existsSync(target) ? fs.readFileSync(target, 'utf8') : `# ${path.basename(root) || 'Project'}\n`;
+  if (existing.includes('High-Craft UI Transitions')) {
+    return { updated: false, path: path.basename(target) };
+  }
+  const sep = existing.endsWith('\n') ? '\n' : '\n\n';
+  fs.writeFileSync(target, `${existing}${sep}${CRAFT_TRANSITIONS_SPEC}\n`, 'utf8');
+  return { updated: true, path: path.basename(target) };
+}
+
 export function loadProjectMemory(workspaceRoot) {
   if (!workspaceRoot) return '';
   const root = path.resolve(workspaceRoot);
