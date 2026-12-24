@@ -1164,30 +1164,51 @@ export class Store {
 
   sanitizeUser(u) {
     if (!u) return null;
+    const first = u.firstName || (u.name ? String(u.name).split(/\s+/)[0] : u.email.split('@')[0]);
     return {
       id: u.id,
       email: u.email,
-      name: u.name || u.email.split('@')[0],
+      firstName: first,
+      lastName: u.lastName || '',
+      age: u.age ?? null,
+      name: u.name || `${first}${u.lastName ? ` ${u.lastName}` : ''}`.trim(),
       provider: u.provider || 'local',
       totpEnabled: Boolean(u.totpEnabled),
       createdAt: u.createdAt,
     };
   }
 
-  createUser({ email, password = '', name = '', provider = 'local', googleId = '' } = {}) {
+  createUser({ email, password = '', name = '', firstName = '', lastName = '', age = null, provider = 'local', googleId = '' } = {}) {
     const cleanEmail = String(email || '').trim().toLowerCase();
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
       throw new Error('Enter a valid email address.');
+    }
+    const cleanFirst = String(firstName || '').trim().slice(0, 40);
+    const cleanLast = String(lastName || '').trim().slice(0, 40);
+    let parsedAge = null;
+    if (provider === 'local') {
+      if (!cleanFirst || !cleanLast) {
+        throw new Error('First name and last name are required.');
+      }
+      const numAge = Number(age);
+      if (!Number.isFinite(numAge) || numAge < 13 || numAge > 120) {
+        throw new Error('Enter a valid age (13–120).');
+      }
+      parsedAge = Math.round(numAge);
     }
     const auth = this.ensureAuthState();
     if (auth.users.some((u) => u.email === cleanEmail)) {
       throw new Error('An account with this email already exists.');
     }
     const passwordHash = provider === 'google' && !password ? '' : hashPassword(password);
+    const fullName = String(name || `${cleanFirst} ${cleanLast}`.trim() || cleanEmail.split('@')[0]).trim().slice(0, 60);
     const user = {
       id: `usr-${crypto.randomBytes(6).toString('hex')}`,
       email: cleanEmail,
-      name: String(name || cleanEmail.split('@')[0]).trim().slice(0, 60),
+      firstName: cleanFirst || fullName.split(/\s+/)[0] || cleanEmail.split('@')[0],
+      lastName: cleanLast,
+      age: parsedAge,
+      name: fullName,
       provider,
       googleId: String(googleId || ''),
       passwordHash,

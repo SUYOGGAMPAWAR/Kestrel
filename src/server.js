@@ -362,10 +362,16 @@ export function createAppServer({ store, engine } = {}) {
       if (req.method === 'POST' && pathname === '/api/auth/register') {
         const body = await readJsonBody(req);
         try {
+          if (body.confirmPassword !== undefined && body.password !== body.confirmPassword) {
+            throw new Error('Passwords do not match.');
+          }
           const user = appStore.createUser({
             email: body.email,
             password: body.password,
             name: body.name,
+            firstName: body.firstName,
+            lastName: body.lastName,
+            age: body.age,
             provider: 'local',
           });
           const token = appStore.createSession(user.id);

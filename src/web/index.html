@@ -505,6 +505,22 @@
       </div>
 
       <form id="authCredentialsForm" class="form-stack">
+        <div id="authRegisterFields" class="form-stack">
+          <div class="key-row-controls">
+            <div class="field-group" style="flex:1">
+              <label for="authFirstNameInput">First name</label>
+              <input id="authFirstNameInput" type="text" class="input-control" placeholder="Suyog" autocomplete="given-name" />
+            </div>
+            <div class="field-group" style="flex:1">
+              <label for="authLastNameInput">Last name</label>
+              <input id="authLastNameInput" type="text" class="input-control" placeholder="Gampawar" autocomplete="family-name" />
+            </div>
+          </div>
+          <div class="field-group">
+            <label for="authAgeInput">Age</label>
+            <input id="authAgeInput" type="number" min="13" max="120" class="input-control" placeholder="21" />
+          </div>
+        </div>
         <div class="field-group">
           <label for="authEmailInput">Email</label>
           <input id="authEmailInput" type="email" class="input-control" placeholder="you@example.com" required autocomplete="email" />
@@ -512,6 +528,10 @@
         <div class="field-group">
           <label for="authPasswordInput">Password</label>
           <input id="authPasswordInput" type="password" class="input-control" placeholder="At least 6 characters" required autocomplete="current-password" />
+        </div>
+        <div id="authConfirmPasswordGroup" class="field-group">
+          <label for="authConfirmPasswordInput">Confirm password</label>
+          <input id="authConfirmPasswordInput" type="password" class="input-control" placeholder="Re-enter password" autocomplete="new-password" />
         </div>
         <button id="authSubmitBtn" type="submit" class="primary-btn" style="min-height:42px">Create account</button>
       </form>

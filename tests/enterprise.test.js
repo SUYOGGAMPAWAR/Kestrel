@@ -375,8 +375,16 @@ test('security hardening: symlink containment, IPv6/CGNAT SSRF, remote Ollama go
     // Account registration, password verification, and Google Authenticator TOTP 2FA
     const { computeTotpCode, verifyTotpCode } = await import('../src/core/auth.js');
     const authStore = new Store({ homeDir: path.join(base, 'auth-home'), workspaceRoot: ws });
-    const createdUser = authStore.createUser({ email: 'user@example.com', password: 'secret-password-123' });
+    const createdUser = authStore.createUser({
+      email: 'user@example.com',
+      password: 'secret-password-123',
+      firstName: 'Suyog',
+      lastName: 'Gampawar',
+      age: 21,
+    });
     assert.equal(createdUser.email, 'user@example.com');
+    assert.equal(createdUser.firstName, 'Suyog');
+    assert.equal(createdUser.age, 21);
     assert.ok(authStore.authenticateUser('user@example.com', 'secret-password-123'));
     assert.equal(authStore.authenticateUser('user@example.com', 'wrong-pass'), null);
     const { generateTotpSecret } = await import('../src/core/auth.js');
