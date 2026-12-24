@@ -1,48 +1,15 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128" fill="none">
   <defs>
-    <linearGradient id="bgGrad" x1="16" y1="8" x2="112" y2="120" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#22201D"/>
-      <stop offset="1" stop-color="#11100E"/>
-    </linearGradient>
-    <linearGradient id="goldGrad" x1="56" y1="24" x2="104" y2="104" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#F5C469"/>
-      <stop offset="1" stop-color="#C98A32"/>
+    <linearGradient id="bgLowkey" x1="20" y1="8" x2="108" y2="120" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#222225"/>
+      <stop offset="1" stop-color="#131315"/>
     </linearGradient>
   </defs>
 
-  <!-- Outer squircle -->
-  <rect x="4" y="4" width="120" height="120" rx="28" fill="url(#bgGrad)" stroke="#3D3831" stroke-width="4"/>
-  <rect x="12" y="12" width="104" height="104" rx="20" fill="#131210" stroke="#282520" stroke-width="2"/>
+  <!-- Clean matte squircle -->
+  <rect x="6" y="6" width="116" height="116" rx="26" fill="url(#bgLowkey)" stroke="#2F2F34" stroke-width="2.5"/>
 
-  <!-- Blocky Pixel-Art K (7x7 grid, 10px blocks, 12px pitch, origin 23,23) -->
-  <!-- Ivory spine (col 0 & col 1) -->
-  <rect x="24" y="24" width="11" height="11" rx="2" fill="#F4EFE6"/>
-  <rect x="37" y="24" width="11" height="11" rx="2" fill="#E5DEC9"/>
-  <rect x="24" y="37" width="11" height="11" rx="2" fill="#F4EFE6"/>
-  <rect x="37" y="37" width="11" height="11" rx="2" fill="#E5DEC9"/>
-  <rect x="24" y="50" width="11" height="11" rx="2" fill="#F4EFE6"/>
-  <rect x="37" y="50" width="11" height="11" rx="2" fill="#E5DEC9"/>
-  <rect x="24" y="63" width="11" height="11" rx="2" fill="#F4EFE6"/>
-  <rect x="37" y="63" width="11" height="11" rx="2" fill="#E5DEC9"/>
-  <rect x="24" y="76" width="11" height="11" rx="2" fill="#F4EFE6"/>
-  <rect x="37" y="76" width="11" height="11" rx="2" fill="#E5DEC9"/>
-  <rect x="24" y="89" width="11" height="11" rx="2" fill="#F4EFE6"/>
-  <rect x="37" y="89" width="11" height="11" rx="2" fill="#C9C0AF"/>
-
-  <!-- Gold blocky wings -->
-  <!-- Center hinge -->
-  <rect x="50" y="50" width="11" height="11" rx="2" fill="url(#goldGrad)"/>
-  <rect x="50" y="63" width="11" height="11" rx="2" fill="url(#goldGrad)"/>
-
-  <!-- Upper wing -->
-  <rect x="63" y="37" width="11" height="11" rx="2" fill="url(#goldGrad)"/>
-  <rect x="76" y="24" width="11" height="11" rx="2" fill="#F5C469"/>
-  <rect x="76" y="37" width="11" height="11" rx="2" fill="url(#goldGrad)"/>
-  <rect x="89" y="24" width="11" height="11" rx="2" fill="#7FB069"/>
-
-  <!-- Lower wing -->
-  <rect x="63" y="76" width="11" height="11" rx="2" fill="url(#goldGrad)"/>
-  <rect x="76" y="76" width="11" height="11" rx="2" fill="url(#goldGrad)"/>
-  <rect x="76" y="89" width="11" height="11" rx="2" fill="#C98A32"/>
-  <rect x="89" y="89" width="11" height="11" rx="2" fill="#C98A32"/>
+  <!-- Lowkey architectural K monogram -->
+  <rect x="38" y="34" width="13" height="60" rx="3" fill="#E4E1DA"/>
+  <polygon points="56,63 82,34 95,34 68,64 95,94 81,94" fill="#9E978B"/>
 </svg>

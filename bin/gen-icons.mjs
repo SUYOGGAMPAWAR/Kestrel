@@ -7,40 +7,6 @@ import { fileURLToPath } from 'node:url';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const ASSETS = path.join(ROOT, 'assets');
 
-// 16x16 blocky pixel-art Kestrel icon
-// . = transparent, B = dark bg, E = border, W = ivory, S = ivory shadow, G = gold, D = dark gold, A = green spark
-const GRID = [
-  '..EEEEEEEEEEEE..',
-  '.EBBBBBBBBBBBBE.',
-  'EBBBBBBBBBBBBBBE',
-  'EBBWWBBBBGGABBB.',
-  'EBBWWBBBGGGBBBBE',
-  'EBBWWBBGGGBBBBBE',
-  'EBBWWBGGGBBBBBBE',
-  'EBBWWBGGGBBBBBBE',
-  'EBBWWBBGGGBBBBBE',
-  'EBBWWBBBGGGBBBBE',
-  'EBBWWBBBBGGDBBBE',
-  'EBBWSBBBBBDDDBBE',
-  'EBBBBBBBBBBBBBBE',
-  'EBBBBBBBBBBBBBBE',
-  '.EBBBBBBBBBBBBE.',
-  '..EEEEEEEEEEEE..',
-];
-// Fix row 3 right edge to keep symmetric rounded border
-GRID[3] = 'EBBWWBBBBGGABBBE';
-
-const PALETTE = {
-  '.': [0, 0, 0, 0],
-  B: [20, 19, 17, 255],
-  E: [61, 56, 49, 255],
-  W: [244, 239, 230, 255],
-  S: [201, 192, 175, 255],
-  G: [245, 196, 105, 255],
-  D: [201, 138, 50, 255],
-  A: [127, 176, 105, 255],
-};
-
 function crc32(buf) {
   let c = 0xffffffff;
   for (let i = 0; i < buf.length; i += 1) {
@@ -61,32 +27,83 @@ function pngChunk(type, data) {
   return Buffer.concat([len, t, data, crcBuf]);
 }
 
+function pointInRoundedRect(x, y, rx, ry, rw, rh, rad) {
+  const cx = Math.max(rx + rad, Math.min(x, rx + rw - rad));
+  const cy = Math.max(ry + rad, Math.min(y, ry + rh - rad));
+  const dx = x - cx;
+  const dy = y - cy;
+  return dx * dx + dy * dy <= rad * rad;
+}
+
+function pointInPoly(x, y, pts) {
+  let inside = false;
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+    const [xi, yi] = pts[i];
+    const [xj, yj] = pts[j];
+    const intersect = yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi;
+    if (intersect) inside = !inside;
+  }
+  return inside;
+}
+
+const WING_POLY = [
+  [56, 63],
+  [82, 34],
+  [95, 34],
+  [68, 64],
+  [95, 94],
+  [81, 94],
+];
+
+function samplePixel(nx, ny) {
+  // Coordinates in 128x128 space
+  const x = nx * 128;
+  const y = ny * 128;
+  if (!pointInRoundedRect(x, y, 6, 6, 116, 116, 26)) return [0, 0, 0, 0];
+
+  const isBorder = !pointInRoundedRect(x, y, 8.5, 8.5, 111, 111, 23.5);
+  if (isBorder) return [47, 47, 52, 255];
+
+  if (pointInRoundedRect(x, y, 38, 34, 13, 60, 3)) return [228, 225, 218, 255];
+  if (pointInPoly(x, y, WING_POLY)) return [158, 151, 139, 255];
+
+  const t = Math.max(0, Math.min(1, (y - 8) / 112));
+  return [
+    Math.round(34 + (19 - 34) * t),
+    Math.round(34 + (19 - 34) * t),
+    Math.round(37 + (21 - 37) * t),
+    255,
+  ];
+}
+
 function renderPng(size) {
   const raw = Buffer.alloc((size * 4 + 1) * size);
+  const sub = 2;
   for (let y = 0; y < size; y += 1) {
-    const gy = Math.floor((y * 16) / size);
     const rowOff = y * (size * 4 + 1);
     raw[rowOff] = 0;
     for (let x = 0; x < size; x += 1) {
-      const gx = Math.floor((x * 16) / size);
-      const ch = GRID[gy][gx] || '.';
-      const [r, g, b, a] = PALETTE[ch] || PALETTE['.'];
+      let r = 0, g = 0, b = 0, a = 0;
+      for (let sy = 0; sy < sub; sy += 1) {
+        for (let sx = 0; sx < sub; sx += 1) {
+          const [sr, sg, sb, sa] = samplePixel((x + (sx + 0.5) / sub) / size, (y + (sy + 0.5) / sub) / size);
+          r += sr; g += sg; b += sb; a += sa;
+        }
+      }
+      const n = sub * sub;
       const off = rowOff + 1 + x * 4;
-      raw[off] = r;
-      raw[off + 1] = g;
-      raw[off + 2] = b;
-      raw[off + 3] = a;
+      raw[off] = Math.round(r / n);
+      raw[off + 1] = Math.round(g / n);
+      raw[off + 2] = Math.round(b / n);
+      raw[off + 3] = Math.round(a / n);
     }
   }
+
   const ihdr = Buffer.alloc(13);
   ihdr.writeUInt32BE(size, 0);
   ihdr.writeUInt32BE(size, 4);
   ihdr[8] = 8;
-  ihdr[9] = 6; // RGBA
-  ihdr[10] = 0;
-  ihdr[11] = 0;
-  ihdr[12] = 0;
-
+  ihdr[9] = 6;
   const compressed = zlib.deflateSync(raw, { level: 9 });
   return Buffer.concat([
     Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
@@ -98,13 +115,10 @@ function renderPng(size) {
 
 function renderIco(pngBuf, size = 256) {
   const header = Buffer.alloc(22);
-  header.writeUInt16LE(0, 0);
-  header.writeUInt16LE(1, 2); // ICO
-  header.writeUInt16LE(1, 4); // 1 image
+  header.writeUInt16LE(1, 2);
+  header.writeUInt16LE(1, 4);
   header[6] = size >= 256 ? 0 : size;
   header[7] = size >= 256 ? 0 : size;
-  header[8] = 0;
-  header[9] = 0;
   header.writeUInt16LE(1, 10);
   header.writeUInt16LE(32, 12);
   header.writeUInt32LE(pngBuf.length, 14);
@@ -115,4 +129,4 @@ function renderIco(pngBuf, size = 256) {
 fs.writeFileSync(path.join(ASSETS, 'kestrel-192.png'), renderPng(192));
 fs.writeFileSync(path.join(ASSETS, 'kestrel-512.png'), renderPng(512));
 fs.writeFileSync(path.join(ASSETS, 'kestrel.ico'), renderIco(renderPng(256), 256));
-console.log('Generated blocky pixel-art kestrel-192.png, kestrel-512.png, and kestrel.ico');
+console.log('Generated lowkey kestrel-192.png, kestrel-512.png, and kestrel.ico');
