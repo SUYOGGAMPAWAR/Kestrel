@@ -100,9 +100,8 @@ applyUiZoom(state.uiZoom);
 function pulseConfirmBtn(btn) {
   if (!btn || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
   btn.classList.remove('pulse-confirm');
-  void btn.offsetWidth;
-  btn.classList.add('pulse-confirm');
-  setTimeout(() => btn.classList.remove('pulse-confirm'), 450);
+  requestAnimationFrame(() => btn.classList.add('pulse-confirm'));
+  setTimeout(() => btn.classList.remove('pulse-confirm'), 280);
 }
 
 async function copyToClipboard(text, triggerBtn = null) {
@@ -561,11 +560,11 @@ function closeRoutePopover(restoreFocus = false) {
 
 function renderChatItemRow(ch) {
   const row = document.createElement('div');
-  row.className = 'chat-nav-row swipe-row';
+  row.className = 'chat-nav-row';
 
   const btn = document.createElement('button');
   btn.type = 'button';
-  btn.className = `nav-item-btn swipe-row-content${ch.id === state.data.activeChannelId ? ' active' : ''}`;
+  btn.className = `nav-item-btn${ch.id === state.data.activeChannelId ? ' active' : ''}`;
   btn.innerHTML = `
     <span class="nav-item-left">
       <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
@@ -578,18 +577,17 @@ function renderChatItemRow(ch) {
 
   const del = document.createElement('button');
   del.type = 'button';
-  del.className = 'nav-mini-btn danger swipe-row-actions';
+  del.className = 'nav-mini-btn danger';
   del.title = 'Delete conversation';
   del.setAttribute('aria-label', `Delete ${ch.name}`);
   del.textContent = '×';
   del.addEventListener('click', async (e) => {
     e.stopPropagation();
     const target = row.closest('li') || row;
-    target.style.maxHeight = `${target.offsetHeight || 44}px`;
     target.classList.add('row-collapsing');
     const [res] = await Promise.all([
       api(`/api/chats/${encodeURIComponent(ch.id)}`, { method: 'DELETE' }),
-      new Promise((r) => setTimeout(r, 190)),
+      new Promise((r) => setTimeout(r, 120)),
     ]);
     state.data = res.state;
     renderAll();
@@ -616,46 +614,16 @@ function renderSidebar() {
     }
     for (const proj of projects) {
       const li = document.createElement('li');
-      li.className = 'project-folder drag-lift';
-      li.draggable = true;
-      li.dataset.projId = proj.id;
-      li.addEventListener('dragstart', (e) => {
-        li.classList.add('dragging');
-        e.dataTransfer?.setData('text/plain', proj.id);
-      });
-      li.addEventListener('dragend', () => {
-        li.classList.remove('dragging');
-        projectList.querySelectorAll('.drag-part-target').forEach((n) => n.classList.remove('drag-part-target'));
-      });
-      li.addEventListener('dragover', (e) => {
-        e.preventDefault();
-        if (!li.classList.contains('dragging')) li.classList.add('drag-part-target');
-      });
-      li.addEventListener('dragleave', () => {
-        li.classList.remove('drag-part-target');
-      });
-      li.addEventListener('drop', (e) => {
-        e.preventDefault();
-        li.classList.remove('drag-part-target');
-        const fromId = e.dataTransfer?.getData('text/plain');
-        if (!fromId || fromId === proj.id) return;
-        const fromIdx = d.projects.findIndex((p) => p.id === fromId);
-        const toIdx = d.projects.findIndex((p) => p.id === proj.id);
-        if (fromIdx >= 0 && toIdx >= 0) {
-          const [moved] = d.projects.splice(fromIdx, 1);
-          d.projects.splice(toIdx, 0, moved);
-          renderSidebar();
-        }
-      });
+      li.className = 'project-folder';
 
       const expanded = proj.expanded !== false;
       const projRow = document.createElement('div');
-      projRow.className = 'project-folder-row swipe-row';
+      projRow.className = 'project-folder-row';
       projRow.title = proj.path;
 
       const toggleBtn = document.createElement('button');
       toggleBtn.type = 'button';
-      toggleBtn.className = 'project-toggle-btn swipe-row-content';
+      toggleBtn.className = 'project-toggle-btn';
       toggleBtn.innerHTML = `
         <span class="mono" style="font-size:10px;color:var(--text-muted)">${expanded ? '▾' : '▸'}</span>
         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
@@ -673,7 +641,7 @@ function renderSidebar() {
       });
 
       const actions = document.createElement('div');
-      actions.className = 'project-actions swipe-row-actions';
+      actions.className = 'project-actions';
 
       const addChatBtn = document.createElement('button');
       addChatBtn.type = 'button';
@@ -694,11 +662,10 @@ function renderSidebar() {
       delProjBtn.textContent = '×';
       delProjBtn.addEventListener('click', async (e) => {
         e.stopPropagation();
-        li.style.maxHeight = `${li.offsetHeight || 64}px`;
         li.classList.add('row-collapsing');
         const [res] = await Promise.all([
           api(`/api/projects/${encodeURIComponent(proj.id)}`, { method: 'DELETE' }),
-          new Promise((r) => setTimeout(r, 190)),
+          new Promise((r) => setTimeout(r, 120)),
         ]);
         state.data = res.state;
         renderAll();
@@ -856,31 +823,7 @@ function renderTopbar() {
   const project = ch.projectId ? (d.projects || []).find((p) => p.id === ch.projectId) : null;
   const isMultiAgent = ch.kind === 'room' || (ch.kind === 'chat' && Boolean(project));
   const bot = ch.kind === 'dm' ? d.bots.find((b) => b.id === ch.botIds[0]) : null;
-  const titleStr = ch.kind === 'room' ? `#${ch.name}` : ch.name;
-  const titleEl = el('channelTitle');
-  if (titleEl && titleEl.dataset.lastChannel !== ch.id) {
-    titleEl.dataset.lastChannel = ch.id;
-    decodeTextTransition(titleEl, titleStr);
-  } else if (titleEl) {
-    titleEl.textContent = titleStr;
-  }
-  const fanEl = el('channelAgentFan');
-  if (fanEl) {
-    if (isMultiAgent && ch.botIds.length > 1) {
-      fanEl.hidden = false;
-      fanEl.innerHTML = ch.botIds
-        .slice(0, 7)
-        .map((id) => {
-          const b = d.bots.find((x) => x.id === id);
-          if (!b) return '';
-          return `<span class="bot-dot" style="background:${escapeHtml(b.accent || '#D4A359')}" title="@${escapeHtml(b.handle)} — ${escapeHtml(b.name)}"></span>`;
-        })
-        .join('');
-    } else {
-      fanEl.hidden = true;
-      fanEl.innerHTML = '';
-    }
-  }
+  el('channelTitle').textContent = ch.kind === 'room' ? `#${ch.name}` : ch.name;
   el('channelSubtitle').textContent =
     isImporter
       ? 'Paste Reel links, GitHub .git repos, captions, or .mp4 / screenshots to install plugins'
@@ -907,7 +850,7 @@ function renderTopbar() {
   const thread = d.threads[ch.id] || { stats: {} };
   const totalTok = (thread.stats?.inputTokens || 0) + (thread.stats?.outputTokens || 0);
   const cost = Number(thread.stats?.costUsd || 0).toFixed(2);
-  renderOdometerText(el('tokenMeter'), `${totalTok.toLocaleString()} tok  $${cost}`);
+  el('tokenMeter').textContent = `${totalTok.toLocaleString()} tok  $${cost}`;
 
   el('routeMenuLabel').textContent = routeDisplayLabel();
 
@@ -1846,52 +1789,6 @@ function scheduleLiveStreamBodyUpdate() {
   setTimeout(() => requestAnimationFrame(flush), 50);
 }
 
-let lastDecodedTimer = null;
-function decodeTextTransition(node, targetText) {
-  if (!node) return;
-  if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
-    node.textContent = targetText;
-    return;
-  }
-  const glyphs = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
-  const finalStr = String(targetText || '');
-  let frame = 0;
-  const totalFrames = 8;
-  if (lastDecodedTimer) clearInterval(lastDecodedTimer);
-  lastDecodedTimer = setInterval(() => {
-    frame += 1;
-    const revealCount = Math.ceil((frame / totalFrames) * finalStr.length);
-    node.textContent = finalStr
-      .split('')
-      .map((ch, idx) => (idx < revealCount || ch === ' ' ? ch : glyphs[(idx + frame * 3) % glyphs.length]))
-      .join('');
-    if (frame >= totalFrames) {
-      clearInterval(lastDecodedTimer);
-      lastDecodedTimer = null;
-      node.textContent = finalStr;
-    }
-  }, 22);
-}
-
-function renderOdometerText(node, text) {
-  if (!node) return;
-  const str = String(text || '');
-  if (node.dataset.odoRaw === str) return;
-  node.dataset.odoRaw = str;
-  if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
-    node.textContent = str;
-    return;
-  }
-  node.innerHTML = str
-    .split('')
-    .map((ch, i) =>
-      /\d/.test(ch)
-        ? `<span class="odo-digit" style="animation-delay:${Math.min(i * 12, 120)}ms">${ch}</span>`
-        : escapeHtml(ch)
-    )
-    .join('');
-}
-
 function showCompletionToast(title, detail = '') {
   let stack = el('toastStack');
   if (!stack) {
@@ -1905,7 +1802,7 @@ function showCompletionToast(title, detail = '') {
   toast.setAttribute('role', 'status');
   toast.innerHTML = `
     <span class="completion-toast-icon" aria-hidden="true">
-      <svg class="check-draw-svg" width="18" height="18" viewBox="0 0 24 24" fill="none">
+      <svg class="check-draw-svg" width="16" height="16" viewBox="0 0 24 24" fill="none">
         <circle class="check-draw-circle" cx="12" cy="12" r="9.5" stroke="#7fb069" stroke-width="2"/>
         <path class="check-draw-tick" d="M8 12.5l2.8 2.8L16.5 9.5" stroke="#7fb069" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
       </svg>
@@ -1917,14 +1814,14 @@ function showCompletionToast(title, detail = '') {
   `;
   const removeToast = () => {
     toast.classList.add('toast-leaving');
-    setTimeout(() => toast.remove(), 200);
+    setTimeout(() => toast.remove(), 140);
   };
   toast.addEventListener('click', removeToast);
   stack.appendChild(toast);
   while (stack.children.length > 4) {
     stack.firstElementChild?.remove();
   }
-  setTimeout(removeToast, 4400);
+  setTimeout(removeToast, 4000);
 
   if (document.hidden && typeof Notification !== 'undefined' && Notification.permission === 'granted') {
     try {
