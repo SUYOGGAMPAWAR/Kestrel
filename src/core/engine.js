@@ -27,6 +27,31 @@ import { TOOL_DEFINITIONS, buildApprovalDiff, getEditHistoryStatus, getToolsForB
 const MAX_TOOL_ROUNDS = 20;
 const MAX_HANDOFF_DEPTH = 3;
 
+const RESPONDER_RULES = [
+  'You are the only one talking to the user.',
+  '- Answer the user\'s actual question in the first sentence.',
+  '- Use plain English. Explain any technical term you must use.',
+  '- Never show votes, scores, @mentions, mode names, or raw tool output.',
+  '- Say something is done or working only if a tool result proves it (cite real exit code/output).',
+  '- If something failed, say what failed, why, and the fix.',
+  '- Give one next step, with the exact command if there is one.',
+  '- Keep it short (2-5 crisp lines) unless the user asks for detail.',
+].join('\n');
+
+function isMalformedModelOutput(text) {
+  const s = String(text || '').trim();
+  if (!s) return false;
+  return /MALFORMED_FUNCTION_CALL|<tool_response>|<\|im_start\|>|<\|endoftext\|>/i.test(s);
+}
+
+function sanitizeModelOutput(text) {
+  return String(text || '')
+    .replace(/<tool_response>[\s\S]*?<\/tool_response>/gi, '')
+    .replace(/<\/?(?:tool_response|tool_call|function_call)>/gi, '')
+    .replace(/MALFORMED_FUNCTION_CALL/gi, '')
+    .trim();
+}
+
 function shrinkMessagesForLowTpm(messages, maxChars = 14000) {
   const cloned = (messages || []).map((m) => {
     if (m.role === 'tool' && Array.isArray(m.toolResults)) {
@@ -526,6 +551,17 @@ export class Engine {
           });
           invokePromise.catch(() => {});
           const result = await Promise.race([invokePromise, timeoutPromise]);
+          if (result && !result.toolCalls?.length) {
+            if (isMalformedModelOutput(result.content)) {
+              const malErr = new Error(`${cand.model.id} returned malformed tool/model output`);
+              malErr.transient = true;
+              malErr.status = 502;
+              throw malErr;
+            }
+            if (result.content) {
+              result.content = sanitizeModelOutput(result.content);
+            }
+          }
           settled = true;
           return { result, activeRoute: attemptRoute };
         } catch (err) {
@@ -1717,6 +1753,14 @@ export class Engine {
         const trustedPath = this.store.trustWorkspace?.(channelWs) || channelWs;
         return replySystem(`Trusted workspace \`${trustedPath}\` for \`.kestrel/\` and \`.claude/\` hooks/MCP servers.`);
       }
+      if (cmd === '/craft-transitions') {
+        const res = applyCraftTransitionsToProject(channelWs);
+        return replySystem(
+          res.updated
+            ? `Added the 10 High-Craft UI Transitions spec to \`${res.path}\`. Agents in this project will now apply them automatically.`
+            : `\`${res.path}\` already includes the High-Craft UI Transitions spec.`
+        );
+      }
       if (cmd === '/undo') {
         const u = undoLastFileEdit(channelWs);
         if (u.ok) this.store.refreshProjectMindMap?.(channelWs);
@@ -1824,9 +1868,39 @@ export class Engine {
       });
     }
 
-    // Automatic team self-triage: unless specific @agent handles are named, every agent inspects the task
-    // alongside peer agents; non-capable sit out; 1 executes solo; >=2 debate Work Together vs Ensemble.
-    if (isMultiAgent && (/@all\b/i.test(prompt) || !hasExplicitBotMention(prompt, roomBots))) {
+    // Single-voice intent routing in Direct mode (no voting/debate/delegation noise)
+    if (isMultiAgent && mode !== 'debate' && !/@all\b/i.test(prompt) && !hasExplicitBotMention(prompt, roomBots)) {
+      const isExecTask = EXEC_TASK_RE.test(prompt);
+      const chosenBot = isExecTask
+        ? roomBots.find((b) => Array.isArray(b.tools) && (b.tools.includes('write_file') || b.tools.includes('edit_file'))) ||
+          roomBots[0]
+        : selectBestSingleBotForNormalChat(
+            prompt,
+            roomBots,
+            this.store,
+            getWorkspaceSnapshot(this.store.getChannelWorkspaceRoot(channel))
+          );
+      const { message } = await this.runSingleBotTurn({
+        channel,
+        bot: chosenBot,
+        turnPrompt: prompt,
+        delegatedBy: null,
+        depth: 0,
+        roomBots: [chosenBot],
+        allowDelegation: false,
+        trailingDirective: RESPONDER_RULES,
+        attachments,
+        overrideMode,
+        overrideModel,
+        onEvent,
+        requestApproval,
+        signal,
+      });
+      return [message];
+    }
+
+    // Explicit @all team triage (or Debate mode): evaluate peers; 1 executes solo; >=2 collaborate or debate.
+    if (isMultiAgent && /@all\b/i.test(prompt)) {
       const { triage, capableBots } = await this.assessRoomCapabilities({
         prompt,
         bots: roomBots,
