@@ -172,7 +172,7 @@ class KestrelWindow(Adw.ApplicationWindow):
 
         self.webview = WebKit.WebView()
         settings = self.webview.get_settings()
-        settings.set_enable_developer_extras(True)
+        settings.set_enable_developer_extras(os.environ.get("KESTREL_DEVTOOLS") == "1")
         self.webview.set_background_color(rgba("#121110"))
         self.webview.set_size_request(560, -1)
         sep = "&" if "?" in url else "?"

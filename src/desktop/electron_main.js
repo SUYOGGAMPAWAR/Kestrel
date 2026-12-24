@@ -69,7 +69,6 @@ function buildAppMenu() {
       submenu: [
         { role: 'reload' },
         { role: 'forceReload' },
-        { role: 'toggleDevTools' },
         { type: 'separator' },
         { role: 'togglefullscreen' },
       ],
@@ -96,6 +95,7 @@ async function createWindow() {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      devTools: process.env.KESTREL_DEVTOOLS === '1',
     },
   });
 

@@ -2858,6 +2858,51 @@ function wireEvents() {
     renderAll();
   });
 
+  el('exportChatBtn')?.addEventListener('click', async (e) => {
+    const ch = activeChannel();
+    const d = state.data;
+    if (!ch || !d) return;
+    const thread = d.threads?.[ch.id] || { messages: [], summary: '' };
+    const msgs = thread.messages || [];
+    const proj = ch.projectId ? (d.projects || []).find((p) => p.id === ch.projectId) : null;
+    const lines = [
+      `# ${ch.kind === 'room' ? `#${ch.name}` : ch.name}`,
+      proj?.path ? `Project: ${proj.path}` : '',
+      `Exported: ${new Date().toLocaleString()}`,
+      '',
+    ];
+    if (thread.summary) {
+      lines.push('## Compacted Context', '', thread.summary, '');
+    }
+    for (const m of msgs) {
+      const who = m.role === 'user' ? 'You' : `${m.botName || 'Agent'}${m.route?.modelId ? ` (${m.route.modelId})` : ''}`;
+      lines.push(`## ${who}`, '', String(m.content || '').trim() || '(no text)', '');
+    }
+    const md = lines.filter((l, i, a) => l !== '' || a[i - 1] !== '').join('\n');
+    const btn = el('exportChatBtn');
+    if (e.shiftKey) {
+      const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${(ch.name || 'chat').toLowerCase().replace(/[^a-z0-9_-]+/g, '-')}.md`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      pulseConfirmBtn(btn);
+      showCompletionToast('Exported chat', `${msgs.length} messages (.md)`);
+      return;
+    }
+    await copyToClipboard(md, btn);
+    const prev = btn.textContent;
+    btn.textContent = 'Copied ✓';
+    setTimeout(() => {
+      if (btn) btn.textContent = prev || 'Copy chat';
+    }, 1500);
+    showCompletionToast('Copied whole chat', `${msgs.length} messages`);
+  });
+
   async function runEditHistoryAction(kind) {
     try {
       const res = await api(`/api/edits/${kind}`, { method: 'POST' });
@@ -3314,17 +3359,275 @@ function wireEvents() {
   });
 }
 
+let authState = {
+  authenticated: false,
+  hasUsers: false,
+  googleConfigured: false,
+  user: null,
+  mode: 'register',
+  totpChallenge: '',
+};
+
+function updateAccountUi() {
+  const user = authState.user;
+  const dot = el('accountStatusDot');
+  const sub = el('accountStatusSub');
+  if (user) {
+    dot?.classList.add('ready');
+    if (sub) sub.textContent = `${user.email}${user.totpEnabled ? ' · 2FA On' : ''}`;
+  } else {
+    dot?.classList.remove('ready');
+    if (sub) sub.textContent = 'Not signed in';
+  }
+  if (el('accountUserEmail')) el('accountUserEmail').textContent = user ? `${user.email} (${user.provider})` : 'Not signed in';
+  const enabled = Boolean(user?.totpEnabled);
+  if (el('totpBadge')) {
+    el('totpBadge').textContent = enabled ? 'Enabled' : 'Disabled';
+    el('totpBadge').style.color = enabled ? 'var(--ok)' : 'var(--text-muted)';
+  }
+  if (el('totpDisabledBox')) el('totpDisabledBox').hidden = enabled;
+  if (el('totpEnabledBox')) el('totpEnabledBox').hidden = !enabled;
+}
+
+function setAuthMode(mode) {
+  authState.mode = mode;
+  el('authTabRegister')?.classList.toggle('active', mode === 'register');
+  el('authTabLogin')?.classList.toggle('active', mode === 'login');
+  if (el('authSubmitBtn')) {
+    el('authSubmitBtn').textContent = mode === 'register' ? 'Create account' : 'Sign in';
+  }
+  if (el('authError')) el('authError').hidden = true;
+}
+
+function showAuthGate({ challengeToken = '', email = '', errorMsg = '' } = {}) {
+  const gate = el('authGate');
+  if (!gate) return;
+  gate.hidden = false;
+  if (challengeToken) {
+    authState.totpChallenge = challengeToken;
+    if (el('authCredentialsForm')) el('authCredentialsForm').hidden = true;
+    if (el('authModeTabs')) el('authModeTabs').hidden = true;
+    if (el('authDivider')) el('authDivider').hidden = true;
+    if (el('googleAuthBtn')) el('googleAuthBtn').hidden = true;
+    if (el('authTotpForm')) el('authTotpForm').hidden = false;
+    if (el('authTotpEmail')) el('authTotpEmail').textContent = email || '';
+    el('authTotpInput')?.focus();
+  } else {
+    authState.totpChallenge = '';
+    if (el('authCredentialsForm')) el('authCredentialsForm').hidden = false;
+    if (el('authModeTabs')) el('authModeTabs').hidden = false;
+    if (el('authDivider')) el('authDivider').hidden = false;
+    if (el('googleAuthBtn')) el('googleAuthBtn').hidden = false;
+    if (el('authTotpForm')) el('authTotpForm').hidden = true;
+    setAuthMode(authState.hasUsers ? 'login' : 'register');
+  }
+  if (errorMsg && el('authError')) {
+    el('authError').textContent = errorMsg;
+    el('authError').hidden = false;
+  }
+}
+
+async function finishSignIn() {
+  const status = await api('/api/auth/status');
+  authState = { ...authState, ...status };
+  updateAccountUi();
+  if (el('authGate')) el('authGate').hidden = true;
+  state.data = await api('/api/state');
+  renderAll();
+  appendTerminalLine(`Kestrel shell ready in ${state.data.terminalCwd}`, 'term-line-meta');
+}
+
+function wireAuthEvents() {
+  el('authTabRegister')?.addEventListener('click', () => setAuthMode('register'));
+  el('authTabLogin')?.addEventListener('click', () => setAuthMode('login'));
+
+  el('authCredentialsForm')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const errEl = el('authError');
+    if (errEl) errEl.hidden = true;
+    const email = el('authEmailInput')?.value.trim() || '';
+    const password = el('authPasswordInput')?.value || '';
+    try {
+      const endpoint = authState.mode === 'register' ? '/api/auth/register' : '/api/auth/login';
+      const res = await api(endpoint, {
+        method: 'POST',
+        body: JSON.stringify({ email, password }),
+      });
+      if (res.requiresTotp) {
+        showAuthGate({ challengeToken: res.challengeToken, email: res.email });
+        return;
+      }
+      await finishSignIn();
+    } catch (err) {
+      if (errEl) {
+        errEl.textContent = err.message;
+        errEl.hidden = false;
+      }
+    }
+  });
+
+  el('authTotpForm')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const errEl = el('authError');
+    if (errEl) errEl.hidden = true;
+    try {
+      await api('/api/auth/totp/verify-login', {
+        method: 'POST',
+        body: JSON.stringify({
+          challengeToken: authState.totpChallenge,
+          code: el('authTotpInput')?.value.trim() || '',
+        }),
+      });
+      if (el('authTotpInput')) el('authTotpInput').value = '';
+      await finishSignIn();
+    } catch (err) {
+      if (errEl) {
+        errEl.textContent = err.message;
+        errEl.hidden = false;
+      }
+    }
+  });
+
+  el('authTotpBackBtn')?.addEventListener('click', () => showAuthGate());
+
+  el('googleAuthBtn')?.addEventListener('click', () => {
+    if (!authState.googleConfigured) {
+      if (el('authError')) {
+        el('authError').textContent = 'Google OAuth is not configured yet. Sign in with email first, then set GOOGLE_CLIENT_ID & GOOGLE_CLIENT_SECRET in Account & 2FA settings.';
+        el('authError').hidden = false;
+      }
+      return;
+    }
+    window.location.href = '/api/auth/google/start';
+  });
+
+  el('openAccountBtn')?.addEventListener('click', () => {
+    if (el('accountError')) el('accountError').hidden = true;
+    if (el('totpSetupPanel')) el('totpSetupPanel').hidden = true;
+    updateAccountUi();
+    el('accountModal')?.showModal();
+  });
+  el('closeAccountModalBtn')?.addEventListener('click', () => el('accountModal')?.close());
+
+  el('setupTotpBtn')?.addEventListener('click', async () => {
+    if (el('accountError')) el('accountError').hidden = true;
+    try {
+      const res = await api('/api/auth/totp/setup', { method: 'POST', body: '{}' });
+      if (el('totpSecretOut')) el('totpSecretOut').value = res.secret;
+      if (el('totpSetupPanel')) el('totpSetupPanel').hidden = false;
+      el('totpEnableCodeInput')?.focus();
+    } catch (err) {
+      if (el('accountError')) {
+        el('accountError').textContent = err.message;
+        el('accountError').hidden = false;
+      }
+    }
+  });
+
+  el('copyTotpSecretBtn')?.addEventListener('click', () => {
+    copyToClipboard(el('totpSecretOut')?.value || '', el('copyTotpSecretBtn'));
+  });
+
+  el('enableTotpBtn')?.addEventListener('click', async () => {
+    if (el('accountError')) el('accountError').hidden = true;
+    try {
+      const res = await api('/api/auth/totp/enable', {
+        method: 'POST',
+        body: JSON.stringify({ code: el('totpEnableCodeInput')?.value.trim() || '' }),
+      });
+      authState.user = res.user;
+      if (el('totpEnableCodeInput')) el('totpEnableCodeInput').value = '';
+      if (el('totpSetupPanel')) el('totpSetupPanel').hidden = true;
+      updateAccountUi();
+      showCompletionToast('2FA enabled', 'Google Authenticator active');
+    } catch (err) {
+      if (el('accountError')) {
+        el('accountError').textContent = err.message;
+        el('accountError').hidden = false;
+      }
+    }
+  });
+
+  el('disableTotpBtn')?.addEventListener('click', async () => {
+    if (el('accountError')) el('accountError').hidden = true;
+    try {
+      const res = await api('/api/auth/totp/disable', {
+        method: 'POST',
+        body: JSON.stringify({ code: el('totpDisableCodeInput')?.value.trim() || '' }),
+      });
+      authState.user = res.user;
+      if (el('totpDisableCodeInput')) el('totpDisableCodeInput').value = '';
+      updateAccountUi();
+      showCompletionToast('2FA disabled', 'Authenticator removed');
+    } catch (err) {
+      if (el('accountError')) {
+        el('accountError').textContent = err.message;
+        el('accountError').hidden = false;
+      }
+    }
+  });
+
+  el('saveGoogleCfgBtn')?.addEventListener('click', async () => {
+    if (el('accountError')) el('accountError').hidden = true;
+    try {
+      const res = await api('/api/auth/google/config', {
+        method: 'POST',
+        body: JSON.stringify({
+          clientId: el('googleClientIdInput')?.value.trim() || '',
+          clientSecret: el('googleClientSecretInput')?.value.trim() || '',
+        }),
+      });
+      authState.googleConfigured = Boolean(res.googleConfigured);
+      showCompletionToast('Google OAuth saved', authState.googleConfigured ? 'Ready' : 'Incomplete');
+    } catch (err) {
+      if (el('accountError')) {
+        el('accountError').textContent = err.message;
+        el('accountError').hidden = false;
+      }
+    }
+  });
+
+  el('logoutBtn')?.addEventListener('click', async () => {
+    await api('/api/auth/logout', { method: 'POST', body: '{}' });
+    authState.authenticated = false;
+    authState.user = null;
+    updateAccountUi();
+    el('accountModal')?.close();
+    showAuthGate();
+  });
+}
+
 async function init() {
-  const isDesktop = new URLSearchParams(window.location.search).get('desktop') === '1';
+  const params = new URLSearchParams(window.location.search);
+  const isDesktop = params.get('desktop') === '1';
   if (isDesktop) {
     document.body.classList.add('desktop-mode');
   } else if ('serviceWorker' in navigator) {
     navigator.serviceWorker.register('/sw.js').catch(() => {});
   }
   wireEvents();
-  state.data = await api('/api/state');
-  renderAll();
-  appendTerminalLine(`Kestrel shell ready in ${state.data.terminalCwd}`, 'term-line-meta');
+  wireAuthEvents();
+  const status = await api('/api/auth/status');
+  authState = { ...authState, ...status };
+  updateAccountUi();
+  const totpChallenge = params.get('totpChallenge') || '';
+  const authError = params.get('authError') || '';
+  if (totpChallenge || authError) {
+    window.history.replaceState({}, '', isDesktop ? '/?desktop=1' : '/');
+  }
+  if (!status.authenticated) {
+    showAuthGate({
+      challengeToken: totpChallenge,
+      email: params.get('email') || '',
+      errorMsg: authError === 'google_not_configured'
+        ? 'Google OAuth credentials are not configured yet.'
+        : authError
+          ? 'Google sign-in failed. Please try again.'
+          : '',
+    });
+    return;
+  }
+  await finishSignIn();
 }
 
 init().catch((err) => {
