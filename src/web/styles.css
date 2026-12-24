@@ -2092,23 +2092,31 @@ body.desktop-mode #toggleTerminalBtn {
   }
 }
 
-/* Snappy GPU-only micro-interactions (110ms–160ms, transform + opacity only) */
+/* Unified, silky-smooth micro-interactions (160ms cubic-bezier(0.22, 1, 0.36, 1)) */
 .nav-item-btn,
 .project-folder-row,
 .key-row,
 .preset-row,
 .starter-row,
-.quiet-chip {
-  transition: transform 110ms cubic-bezier(0.2, 0.9, 0.3, 1), background-color 110ms ease, border-color 110ms ease, color 110ms ease;
+.quiet-chip,
+.primary-btn,
+.subtle-btn,
+.keys-btn {
+  transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1), background-color 160ms ease, border-color 160ms ease, color 160ms ease, box-shadow 160ms ease;
 }
 
 .nav-item-btn:hover,
 .project-folder-row:hover,
 .key-row:hover,
 .preset-row:hover,
-.starter-row:hover,
-.quiet-chip:hover {
+.starter-row:hover {
   transform: translateY(-1px);
+}
+
+.primary-btn:active,
+.subtle-btn:active,
+.quiet-chip:active {
+  transform: scale(0.985);
 }
 
 .row-collapsing {
@@ -2164,6 +2172,33 @@ body.desktop-mode #toggleTerminalBtn {
   display: flex;
   flex-direction: column;
   gap: 14px;
+  animation: kestrelCardEnter 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.auth-card .segmented-row {
+  display: flex;
+  width: 100%;
+}
+
+.auth-card .segmented-row .seg-btn {
+  flex: 1;
+  text-align: center;
+  justify-content: center;
+}
+
+.auth-card .seg-btn:focus:not(:focus-visible) {
+  outline: none;
+}
+
+@keyframes kestrelCardEnter {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
 }
 
 .auth-brand {
@@ -2226,6 +2261,33 @@ body.desktop-mode #toggleTerminalBtn {
   display: flex;
   flex-direction: column;
   gap: 14px;
+  animation: kestrelCardEnter 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.auth-card .segmented-row {
+  display: flex;
+  width: 100%;
+}
+
+.auth-card .segmented-row .seg-btn {
+  flex: 1;
+  text-align: center;
+  justify-content: center;
+}
+
+.auth-card .seg-btn:focus:not(:focus-visible) {
+  outline: none;
+}
+
+@keyframes kestrelCardEnter {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
 }
 
 .auth-brand {
@@ -2318,6 +2380,33 @@ body.desktop-mode #toggleTerminalBtn {
   display: flex;
   flex-direction: column;
   gap: 14px;
+  animation: kestrelCardEnter 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.auth-card .segmented-row {
+  display: flex;
+  width: 100%;
+}
+
+.auth-card .segmented-row .seg-btn {
+  flex: 1;
+  text-align: center;
+  justify-content: center;
+}
+
+.auth-card .seg-btn:focus:not(:focus-visible) {
+  outline: none;
+}
+
+@keyframes kestrelCardEnter {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
 }
 
 .auth-brand {
@@ -2373,6 +2462,33 @@ body.desktop-mode #toggleTerminalBtn {
   display: flex;
   flex-direction: column;
   gap: 14px;
+  animation: kestrelCardEnter 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.auth-card .segmented-row {
+  display: flex;
+  width: 100%;
+}
+
+.auth-card .segmented-row .seg-btn {
+  flex: 1;
+  text-align: center;
+  justify-content: center;
+}
+
+.auth-card .seg-btn:focus:not(:focus-visible) {
+  outline: none;
+}
+
+@keyframes kestrelCardEnter {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
 }
 
 .auth-brand {
