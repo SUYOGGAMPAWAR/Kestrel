@@ -350,13 +350,24 @@ export function createAppServer({ store, engine } = {}) {
       }
 
       if (req.method === 'GET' && pathname === '/api/auth/status') {
-        const user = getRequestUser(req);
+        let user = getRequestUser(req);
+        const isDesktopReq = url.searchParams.get('desktop') === '1';
+        const authCfg = appStore.ensureAuthState();
+        if (!user && isDesktopReq && authCfg.desktopActiveUserId) {
+          const remembered = appStore.getUserById(authCfg.desktopActiveUserId);
+          if (remembered) {
+            const token = appStore.createSession(remembered.id);
+            setSessionCookie(res, token);
+            user = appStore.sanitizeUser(remembered);
+          }
+        }
         const google = getGoogleConfig();
         return sendJson(res, 200, {
           authenticated: Boolean(user),
           hasUsers: appStore.hasAnyUser(),
           googleConfigured: google.configured,
           user,
+          apiToken: user ? appStore.getGovernance().apiAuthToken || '' : '',
         });
       }
 
@@ -375,6 +386,7 @@ export function createAppServer({ store, engine } = {}) {
             age: body.age,
             provider: 'local',
           });
+          appStore.ensureAuthState().desktopActiveUserId = user.id;
           const token = appStore.createSession(user.id);
           setSessionCookie(res, token);
           return sendJson(res, 200, { ok: true, user });
@@ -395,6 +407,7 @@ export function createAppServer({ store, engine } = {}) {
             pendingTotpChallenges.set(challengeToken, { userId: user.id, expiresAt: Date.now() + 5 * 60_000 });
             return sendJson(res, 200, { requiresTotp: true, challengeToken, email: user.email });
           }
+          appStore.ensureAuthState().desktopActiveUserId = user.id;
           const token = appStore.createSession(user.id);
           setSessionCookie(res, token);
           return sendJson(res, 200, { ok: true, user: appStore.sanitizeUser(user) });
@@ -415,6 +428,7 @@ export function createAppServer({ store, engine } = {}) {
           return sendJson(res, 401, { error: 'Invalid 6-digit Google Authenticator code.' });
         }
         pendingTotpChallenges.delete(String(body.challengeToken || ''));
+        appStore.ensureAuthState().desktopActiveUserId = user.id;
         const token = appStore.createSession(user.id);
         setSessionCookie(res, token);
         return sendJson(res, 200, { ok: true, user: appStore.sanitizeUser(user) });
@@ -422,6 +436,7 @@ export function createAppServer({ store, engine } = {}) {
 
       if (req.method === 'POST' && pathname === '/api/auth/logout') {
         const cookies = parseCookies(req.headers.cookie || '');
+        appStore.ensureAuthState().desktopActiveUserId = '';
         appStore.deleteSession(cookies.kestrel_session || '');
         clearSessionCookie(res);
         return sendJson(res, 200, { ok: true });

@@ -303,6 +303,7 @@ function renderMarkdown(raw) {
 }
 
 function getStoredApiToken() {
+  if (state.sessionApiToken) return state.sessionApiToken;
   try {
     return (
       localStorage.getItem('kestrel.apiToken') ||
@@ -333,11 +334,12 @@ function promptAndStoreApiToken() {
 async function api(url, options = {}) {
   const sendReq = () =>
     fetch(url, {
+      credentials: 'same-origin',
       ...options,
       headers: getAuthHeaders({ 'Content-Type': 'application/json', ...(options.headers || {}) }),
     });
   let res = await sendReq();
-  if (res.status === 401 && promptAndStoreApiToken()) {
+  if (res.status === 401 && !document.body.classList.contains('desktop-mode') && promptAndStoreApiToken()) {
     res = await sendReq();
   }
   const payload = await res.json().catch(() => ({}));
@@ -3476,8 +3478,10 @@ function showAuthGate({ challengeToken = '', email = '', errorMsg = '' } = {}) {
   }
 }
 
-async function finishSignIn() {
-  const status = await api('/api/auth/status');
+async function finishSignIn(prefetchedStatus = null) {
+  const isDesktopMode = document.body.classList.contains('desktop-mode');
+  const status = prefetchedStatus || (await api(`/api/auth/status${isDesktopMode ? '?desktop=1' : ''}`));
+  if (status.apiToken) state.sessionApiToken = status.apiToken;
   authState = { ...authState, ...status };
   updateAccountUi();
   if (el('authGate')) el('authGate').hidden = true;
@@ -3678,7 +3682,9 @@ async function init() {
   if (el('authGate')) {
     shellObserver.observe(el('authGate'), { attributes: true, attributeFilter: ['hidden'] });
   }
-  const status = await api('/api/auth/status');
+  const isDesktopMode = document.body.classList.contains('desktop-mode');
+  const status = await api(`/api/auth/status${isDesktopMode ? '?desktop=1' : ''}`);
+  if (status.apiToken) state.sessionApiToken = status.apiToken;
   authState = { ...authState, ...status };
   updateAccountUi();
   const totpChallenge = params.get('totpChallenge') || '';
@@ -3698,7 +3704,7 @@ async function init() {
     });
     return;
   }
-  await finishSignIn();
+  await finishSignIn(status);
 }
 
 init().catch((err) => {
