@@ -1972,6 +1972,22 @@ async function sendPrompt(prompt, attachments = []) {
   el('stopBtn').hidden = false;
   if (state.liveElapsedTimer) clearInterval(state.liveElapsedTimer);
   state.lastStreamEventAt = Date.now();
+
+  // Optimistic UI: render the user's message immediately before network round-trip
+  if (state.data?.threads) {
+    if (!state.data.threads[ch.id]) state.data.threads[ch.id] = { messages: [], summary: '', stats: {} };
+    state.data.threads[ch.id].messages = [
+      ...(state.data.threads[ch.id].messages || []).filter((m) => !m._optimistic),
+      {
+        id: `opt-${Date.now()}`,
+        _optimistic: true,
+        role: 'user',
+        content: cleanPrompt || (outgoingAttachments.length ? `[Attached ${outgoingAttachments[0].name || 'file'}]` : ''),
+        attachmentsMeta: outgoingAttachments.map((a) => ({ name: a.name || 'attachment', mimeType: a.mimeType || '' })),
+      },
+    ];
+    renderMessages();
+  }
   state.liveElapsedTimer = setInterval(() => {
     const badge = el('liveElapsedBadge');
     if (badge && state.activeBotStream?.statusStartedAt) {
@@ -3740,6 +3756,10 @@ function wireAuthEvents() {
 }
 
 async function init() {
+  const list = el('messageList');
+  if (list && !state.data) {
+    list.innerHTML = '<div class="skeleton-stack" aria-hidden="true"><div class="skeleton-card short"></div><div class="skeleton-card"></div><div class="skeleton-card short"></div></div>';
+  }
   const params = new URLSearchParams(window.location.search);
   const isDesktop = params.get('desktop') === '1';
   const keepWebTerm = params.get('webterm') === '1';

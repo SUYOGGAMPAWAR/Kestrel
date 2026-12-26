@@ -1126,6 +1126,40 @@ button {
   color: var(--text-primary);
 }
 
+.skeleton-stack {
+  max-width: 780px;
+  width: 100%;
+  margin: 18px auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.skeleton-card {
+  height: 76px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: linear-gradient(90deg, var(--surface-1) 25%, var(--surface-2) 50%, var(--surface-1) 75%);
+  background-size: 200% 100%;
+  animation: kestrelShimmer 1.3s ease-in-out infinite;
+}
+
+.skeleton-card.short {
+  height: 52px;
+  width: 68%;
+}
+
+@keyframes kestrelShimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skeleton-card {
+    animation: none;
+  }
+}
+
 .composer-box {
   border: 1px solid var(--border-strong);
   border-radius: 8px;

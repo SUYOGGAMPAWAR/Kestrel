@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { MODEL_CATALOG, PROVIDERS } from './core/catalog.js';
@@ -66,13 +67,38 @@ function readJsonBody(req, maxBytes = 2 * 1024 * 1024) {
   });
 }
 
-function sendJson(res, status, data) {
+function sendCompressed(req, res, status, headers, rawBody) {
+  const buf = Buffer.isBuffer(rawBody) ? rawBody : Buffer.from(String(rawBody), 'utf8');
+  const acceptEnc = String(req?.headers?.['accept-encoding'] || '');
+  let out = buf;
+  const outHeaders = { ...headers };
+
+  if (buf.length >= 1024) {
+    if (/\bbr\b/i.test(acceptEnc)) {
+      out = zlib.brotliCompressSync(buf, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 4 } });
+      outHeaders['Content-Encoding'] = 'br';
+      outHeaders.Vary = 'Accept-Encoding';
+    } else if (/\bgzip\b/i.test(acceptEnc)) {
+      out = zlib.gzipSync(buf);
+      outHeaders['Content-Encoding'] = 'gzip';
+      outHeaders.Vary = 'Accept-Encoding';
+    }
+  }
+  outHeaders['Content-Length'] = out.length;
+  res.writeHead(status, outHeaders);
+  res.end(out);
+}
+
+function sendJson(res, status, data, req = null) {
   const body = JSON.stringify(data);
-  res.writeHead(status, {
-    'Content-Type': 'application/json; charset=utf-8',
-    'Content-Length': Buffer.byteLength(body),
-  });
-  res.end(body);
+  if (req && req._idempotencyKey && req._idempotencyCache && status >= 200 && status < 500) {
+    if (req._idempotencyCache.size >= 200) {
+      const oldest = req._idempotencyCache.keys().next().value;
+      if (oldest) req._idempotencyCache.delete(oldest);
+    }
+    req._idempotencyCache.set(req._idempotencyKey, { status, data, expiresAt: Date.now() + 5 * 60_000 });
+  }
+  sendCompressed(req, res, status, { 'Content-Type': 'application/json; charset=utf-8' }, body);
 }
 
 function writeSse(res, event, data) {
@@ -181,7 +207,26 @@ export function createAppServer({ store, engine } = {}) {
   const pendingTotpChallenges = new Map();
   const pendingOAuthStates = new Map();
   const rateLimiter = new Map();
+  const idempotencyCache = new Map();
+  const latencySamples = [];
+  let totalRequests = 0;
   let terminalCwd = appStore.state.workspaceRoot || process.cwd();
+
+  function recordLatency(durationMs, meta = {}) {
+    totalRequests += 1;
+    latencySamples.push(durationMs);
+    if (latencySamples.length > 500) latencySamples.shift();
+    if (process.env.KESTREL_STRUCTURED_LOGS === '1') {
+      process.stdout.write(`${JSON.stringify({ ts: new Date().toISOString(), level: 'info', ...meta, durationMs: Number(durationMs.toFixed(2)) })}\n`);
+    }
+  }
+
+  function getLatencyStats() {
+    if (!latencySamples.length) return { count: 0, p50: 0, p95: 0, p99: 0 };
+    const sorted = [...latencySamples].sort((a, b) => a - b);
+    const pick = (p) => Number((sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * p))] || 0).toFixed(2));
+    return { count: totalRequests, p50: pick(0.5), p95: pick(0.95), p99: pick(0.99) };
+  }
 
   function getRequestUser(req) {
     const cookies = parseCookies(req.headers.cookie || '');
@@ -244,6 +289,14 @@ export function createAppServer({ store, engine } = {}) {
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url || '/', `http://${req.headers.host || '127.0.0.1'}`);
     const pathname = url.pathname;
+    const traceId = String(req.headers['x-request-id'] || '').trim().slice(0, 64) || crypto.randomBytes(6).toString('hex');
+    res.setHeader('X-Request-Id', traceId);
+    const reqStart = performance.now();
+    res.on('finish', () => {
+      if (pathname.startsWith('/api/') || pathname === '/health') {
+        recordLatency(performance.now() - reqStart, { traceId, method: req.method, path: pathname, status: res.statusCode });
+      }
+    });
 
     try {
       if (req.method === 'GET' && pathname === '/health') {
@@ -263,8 +316,9 @@ export function createAppServer({ store, engine } = {}) {
             indexedAt: ragIdx?.indexedAt || null,
           },
           evalPassRate: appStore.state.evalReport?.passRate ?? null,
+          latencyMs: getLatencyStats(),
           memoryMb: Math.round(process.memoryUsage().rss / (1024 * 1024)),
-        });
+        }, req);
       }
 
       if (req.method === 'GET' && pathname === '/metrics') {
@@ -303,6 +357,12 @@ export function createAppServer({ store, engine } = {}) {
           '# HELP kestrel_eval_pass_ratio Latest automated evaluation suite pass ratio',
           '# TYPE kestrel_eval_pass_ratio gauge',
           `kestrel_eval_pass_ratio ${appStore.state.evalReport?.passRate ?? 0}`,
+          '# HELP kestrel_http_requests_total Total tracked API/health requests',
+          '# TYPE kestrel_http_requests_total counter',
+          `kestrel_http_requests_total ${totalRequests}`,
+          '# HELP kestrel_http_request_duration_ms_p95 95th percentile API latency in milliseconds',
+          '# TYPE kestrel_http_request_duration_ms_p95 gauge',
+          `kestrel_http_request_duration_ms_p95 ${getLatencyStats().p95}`,
         ];
         res.writeHead(200, { 'Content-Type': 'text/plain; version=0.0.4; charset=utf-8' });
         res.end(`${lines.join('\n')}\n`);
@@ -325,6 +385,17 @@ export function createAppServer({ store, engine } = {}) {
         rl.count += 1;
         if (rl.count > 240) {
           return sendJson(res, 429, { error: 'Too many requests. Please slow down.' });
+        }
+        const idemKey = req.method === 'POST' ? String(req.headers['idempotency-key'] || '').trim() : '';
+        if (idemKey && pathname !== '/api/chat/stream' && pathname !== '/api/terminal/exec') {
+          const fullKey = `${pathname}:${idemKey}`;
+          const cached = idempotencyCache.get(fullKey);
+          if (cached && cached.expiresAt > Date.now()) {
+            res.setHeader('X-Idempotent-Replay', 'true');
+            return sendJson(res, cached.status, cached.data, req);
+          }
+          req._idempotencyKey = fullKey;
+          req._idempotencyCache = idempotencyCache;
         }
       }
 
@@ -586,7 +657,30 @@ export function createAppServer({ store, engine } = {}) {
 
       if (req.method === 'GET' && pathname === '/api/state') {
         const reqUser = getRequestUser(req);
-        return sendJson(res, 200, { ...getClientState(reqUser), editHistory: getEditHistoryStatus(appStore.state.workspaceRoot) });
+        return sendJson(res, 200, { ...getClientState(reqUser), editHistory: getEditHistoryStatus(appStore.state.workspaceRoot) }, req);
+      }
+
+      const threadPageMatch = pathname.match(/^\/api\/threads\/([^/]+)\/messages$/);
+      if (req.method === 'GET' && threadPageMatch) {
+        const channelId = decodeURIComponent(threadPageMatch[1]);
+        const reqUser = getRequestUser(req);
+        if (reqUser && !appStore.canUserAccessChannel(reqUser.id, channelId)) {
+          return sendJson(res, 403, { error: 'Forbidden: conversation belongs to another user.' });
+        }
+        const thread = appStore.getThread(channelId);
+        const all = thread?.messages || [];
+        const limit = Math.max(1, Math.min(200, Number(url.searchParams.get('limit') || 50)));
+        const offset = Math.max(0, Number(url.searchParams.get('offset') || 0));
+        const end = Math.max(0, all.length - offset);
+        const start = Math.max(0, end - limit);
+        return sendJson(res, 200, {
+          channelId,
+          total: all.length,
+          limit,
+          offset,
+          hasMore: start > 0,
+          items: all.slice(start, end),
+        }, req);
       }
 
       if (req.method === 'POST' && pathname === '/api/edits/undo') {
@@ -1134,11 +1228,15 @@ export function createAppServer({ store, engine } = {}) {
           if (token) {
             html = html.replace('</head>', `  <meta name="kestrel-token" content="${token}" />\n</head>`);
           }
-          res.writeHead(200, { 'Content-Type': MIME_TYPES[ext] || 'text/html; charset=utf-8' });
-          res.end(html);
+          sendCompressed(req, res, 200, { 'Content-Type': MIME_TYPES[ext] || 'text/html; charset=utf-8' }, html);
           return;
         }
-        res.writeHead(200, { 'Content-Type': MIME_TYPES[ext] || 'application/octet-stream' });
+        const mime = MIME_TYPES[ext] || 'application/octet-stream';
+        if (/\.(html|css|js|json|svg)$/i.test(filePath)) {
+          sendCompressed(req, res, 200, { 'Content-Type': mime }, fs.readFileSync(filePath));
+          return;
+        }
+        res.writeHead(200, { 'Content-Type': mime });
         fs.createReadStream(filePath).pipe(res);
         return;
       }

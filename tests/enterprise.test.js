@@ -411,3 +411,74 @@ test('security hardening: symlink containment, IPv6/CGNAT SSRF, remote Ollama go
     fs.rmSync(base, { recursive: true, force: true });
   }
 });
+
+test('production readiness: brotli compression, p95 latency, X-Request-Id, idempotency keys, and message pagination', async () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'kestrel-prod-'));
+  const homeDir = path.join(base, 'home');
+  const ws = path.join(base, 'ws');
+  fs.mkdirSync(homeDir, { recursive: true });
+  fs.mkdirSync(ws, { recursive: true });
+
+  const { startServer } = await import('../src/server.js');
+  const store = new Store({ homeDir, workspaceRoot: ws });
+  const srv = await startServer({ port: 0, host: '127.0.0.1', store });
+  const token = store.getGovernance().apiAuthToken;
+  const authHeaders = {
+    Authorization: `Bearer ${token}`,
+    'Content-Type': 'application/json',
+  };
+
+  try {
+    // 1. Brotli compression + X-Request-Id on static UI asset
+    const appRes = await fetch(`${srv.url}/app.js`, { headers: { 'Accept-Encoding': 'br' } });
+    assert.equal(appRes.status, 200);
+    assert.equal(appRes.headers.get('content-encoding'), 'br');
+    assert.ok(appRes.headers.get('x-request-id'));
+
+    // 2. Idempotency-Key prevents duplicate chat creation
+    const idemKey = 'idem-chat-001';
+    const c1 = await fetch(`${srv.url}/api/chats`, {
+      method: 'POST',
+      headers: { ...authHeaders, 'Idempotency-Key': idemKey },
+      body: JSON.stringify({ name: 'Idem Chat' }),
+    });
+    const j1 = await c1.json();
+    const c2 = await fetch(`${srv.url}/api/chats`, {
+      method: 'POST',
+      headers: { ...authHeaders, 'Idempotency-Key': idemKey },
+      body: JSON.stringify({ name: 'Idem Chat' }),
+    });
+    const j2 = await c2.json();
+    assert.equal(c1.status, 200);
+    assert.equal(c2.headers.get('x-idempotent-replay'), 'true');
+    assert.equal(j1.channel.id, j2.channel.id);
+
+    // 3. Thread message pagination
+    store.appendMessage(j1.channel.id, { role: 'user', content: 'msg 1' });
+    store.appendMessage(j1.channel.id, { role: 'assistant', content: 'msg 2' });
+    const pageRes = await fetch(`${srv.url}/api/threads/${encodeURIComponent(j1.channel.id)}/messages?limit=1&offset=0`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    const pageJson = await pageRes.json();
+    assert.equal(pageRes.status, 200);
+    assert.equal(pageJson.total, 2);
+    assert.equal(pageJson.hasMore, true);
+    assert.equal(pageJson.items.length, 1);
+    assert.equal(pageJson.items[0].content, 'msg 2');
+
+    // 4. p95 latency in /health and /metrics
+    const healthRes = await fetch(`${srv.url}/health`);
+    const healthJson = await healthRes.json();
+    assert.equal(healthJson.status, 'ok');
+    assert.equal(typeof healthJson.latencyMs.p95, 'number');
+    assert.ok(healthJson.latencyMs.count >= 1);
+
+    const metricsRes = await fetch(`${srv.url}/metrics`);
+    const metricsText = await metricsRes.text();
+    assert.match(metricsText, /kestrel_http_request_duration_ms_p95/);
+  } finally {
+    srv.server.closeAllConnections?.();
+    await new Promise((r) => srv.server.close(r));
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
