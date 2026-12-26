@@ -919,10 +919,84 @@ function renderTopbar() {
       mentionBar.appendChild(toggleBtn);
     }
 
-    if (state.mentionsExpanded) {
-      for (const id of ch.botIds) {
-        appendMentionChip(id);
-      }
+    if (state.mentionsExpanded && ch.botIds.length > 0) {
+      const popover = document.createElement('div');
+      popover.className = 'mention-popover';
+      popover.setAttribute('role', 'dialog');
+      popover.setAttribute('aria-label', 'Select agent to mention');
+
+      const head = document.createElement('div');
+      head.className = 'mention-popover-head';
+      const filterInput = document.createElement('input');
+      filterInput.type = 'search';
+      filterInput.className = 'mention-filter-input mono';
+      filterInput.placeholder = `Filter ${ch.botIds.length} agents…`;
+      const closeBtn = document.createElement('button');
+      closeBtn.type = 'button';
+      closeBtn.className = 'mention-popover-close';
+      closeBtn.setAttribute('aria-label', 'Close agent list');
+      closeBtn.textContent = '×';
+
+      const closePopover = () => {
+        state.mentionsExpanded = false;
+        try {
+          localStorage.setItem('kestrel.mentionsExpanded', '0');
+        } catch {
+          // ignore
+        }
+        renderTopbar();
+      };
+
+      closeBtn.addEventListener('click', closePopover);
+      head.appendChild(filterInput);
+      head.appendChild(closeBtn);
+      popover.appendChild(head);
+
+      const grid = document.createElement('div');
+      grid.className = 'mention-popover-grid';
+
+      const renderFilteredChips = (q = '') => {
+        const needle = q.trim().toLowerCase();
+        grid.innerHTML = '';
+        const list = needle
+          ? ch.botIds.filter((id) => id.toLowerCase().includes(needle))
+          : ch.botIds;
+        if (!list.length) {
+          const empty = document.createElement('span');
+          empty.className = 'mono';
+          empty.style.cssText = 'font-size:11.5px;color:var(--text-muted);padding:4px 2px;';
+          empty.textContent = 'No matching agents';
+          grid.appendChild(empty);
+          return;
+        }
+        for (const id of list) {
+          const item = document.createElement('button');
+          item.type = 'button';
+          item.className = 'mention-grid-chip mono';
+          item.textContent = `@${id}`;
+          item.addEventListener('click', () => {
+            const ta = el('promptInput');
+            ta.value = `${ta.value ? `${ta.value.trimEnd()} ` : ''}@${id} `;
+            closePopover();
+            ta.focus();
+          });
+          grid.appendChild(item);
+        }
+      };
+
+      filterInput.addEventListener('input', () => renderFilteredChips(filterInput.value));
+      filterInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          closePopover();
+          el('promptInput')?.focus();
+        }
+      });
+
+      renderFilteredChips('');
+      popover.appendChild(grid);
+      mentionBar.appendChild(popover);
+      requestAnimationFrame(() => filterInput.focus());
     }
   } else if (isImporter) {
     mentionBar.hidden = false;
