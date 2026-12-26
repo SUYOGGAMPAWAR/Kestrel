@@ -2011,7 +2011,7 @@ test('text-only OpenAI-compatible models flatten image attachments to string and
       });
     };
     const store = new Store({ homeDir, workspaceRoot });
-    store.setProviderKey('groq', 'gsk_test_1234567890');
+    store.setApiKey('groq', 'gsk_test_1234567890');
     const res = await invokeModel({
       store,
       bot: { name: 'Coder' },
