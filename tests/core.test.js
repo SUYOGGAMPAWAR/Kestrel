@@ -1969,3 +1969,22 @@ test('Claude Code features: project memory (/init, CLAUDE.md), slash commands, p
     fs.rmSync(base, { recursive: true, force: true });
   }
 });
+
+test('TOOL_DEFINITIONS array schemas always define items for Gemini function_declarations', async () => {
+  const { TOOL_DEFINITIONS } = await import('../src/core/tools.js');
+  const checkSchema = (schema, pathLabel) => {
+    if (!schema || typeof schema !== 'object') return;
+    if (schema.type === 'array') {
+      assert.ok(schema.items && typeof schema.items === 'object', `Missing items on ${pathLabel}`);
+      checkSchema(schema.items, `${pathLabel}.items`);
+    }
+    if (schema.properties && typeof schema.properties === 'object') {
+      for (const [k, v] of Object.entries(schema.properties)) {
+        checkSchema(v, `${pathLabel}.${k}`);
+      }
+    }
+  };
+  for (const tool of TOOL_DEFINITIONS) {
+    checkSchema(tool.parameters, tool.name);
+  }
+});

@@ -184,7 +184,7 @@ export const TOOL_DEFINITIONS = [
               heading: { type: 'string' },
               body: { type: 'string' },
               bullets: { type: 'array', items: { type: 'string' } },
-              table: { type: 'array' },
+              table: { type: 'array', items: { type: 'array', items: { type: 'string' } } },
             },
           },
         },
