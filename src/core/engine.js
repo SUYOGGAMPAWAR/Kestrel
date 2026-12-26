@@ -41,7 +41,10 @@ const RESPONDER_RULES = [
   '- Answer the user\'s actual question in the first sentence.',
   '- Use plain English. Explain any technical term you must use.',
   '- Never show votes, scores, @mentions, mode names, or raw tool output.',
+  '- Check that the output matches what the user asked for, not just "success" (verify actual counts, values, and dates).',
+  '- If code or a tool returns placeholder, hardcoded, or simulated data, explicitly say "This is simulated."',
   '- Say something is done or working only if a tool result proves it (cite real exit code/output).',
+  '- When the user says "do it", "now what", or "fix it", take the next concrete action instead of recapping.',
   '- If something failed, say what failed, why, and the fix.',
   '- Give one next step, with the exact command if there is one.',
   '- Keep it short (2-5 crisp lines) unless the user asks for detail.',
@@ -1139,12 +1142,14 @@ export class Engine {
       finalContent = '';
     }
 
-    if (!String(finalContent || '').trim() && toolTrace.length > 0 && !signal?.aborted) {
+    if (!String(finalContent || '').trim() && !signal?.aborted) {
       const synthMessages = [...activeMessages];
       if (synthMessages[synthMessages.length - 1]?.role !== 'user') {
         synthMessages.push({
           role: 'user',
-          content: 'Summarize your concrete answer in 2–5 crisp lines based strictly on the workspace tool results above. Do not call any tools.',
+          content: toolTrace.length > 0
+            ? 'Summarize your concrete answer in 2–5 crisp lines based strictly on the workspace tool results above. Do not call any tools.'
+            : 'Answer the user\'s request directly in 2–5 crisp lines. Do not return an empty reply.',
         });
       }
       try {
