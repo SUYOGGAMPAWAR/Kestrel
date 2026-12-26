@@ -385,6 +385,7 @@ test('security hardening: symlink containment, IPv6/CGNAT SSRF, remote Ollama go
     assert.equal(createdUser.email, 'user@example.com');
     assert.equal(createdUser.firstName, 'Suyog');
     assert.equal(createdUser.age, 21);
+    assert.equal(createdUser.role, 'owner');
     assert.ok(authStore.authenticateUser('user@example.com', 'secret-password-123'));
     assert.equal(authStore.authenticateUser('user@example.com', 'wrong-pass'), null);
     const { generateTotpSecret } = await import('../src/core/auth.js');
@@ -405,6 +406,7 @@ test('security hardening: symlink containment, IPv6/CGNAT SSRF, remote Ollama go
       age: 24,
     });
     const viewB = authStore.getUserScopedView(userB.id);
+    assert.equal(userB.role, 'member');
     assert.equal(viewB.channels.some((c) => c.id === userAChat.id), false);
     assert.equal(authStore.canUserAccessChannel(userB.id, userAChat.id), false);
   } finally {
@@ -471,6 +473,7 @@ test('production readiness: brotli compression, p95 latency, X-Request-Id, idemp
     const healthJson = await healthRes.json();
     assert.equal(healthJson.status, 'ok');
     assert.equal(typeof healthJson.latencyMs.p95, 'number');
+    assert.equal(typeof healthJson.jobs.queued, 'number');
     assert.ok(healthJson.latencyMs.count >= 1);
 
     const metricsRes = await fetch(`${srv.url}/metrics`);

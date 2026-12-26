@@ -984,7 +984,11 @@ function renderTopbar() {
         }
       };
 
-      filterInput.addEventListener('input', () => renderFilteredChips(filterInput.value));
+      let filterTimer = 0;
+      filterInput.addEventListener('input', () => {
+        clearTimeout(filterTimer);
+        filterTimer = setTimeout(() => renderFilteredChips(filterInput.value), 90);
+      });
       filterInput.addEventListener('keydown', (e) => {
         if (e.key === 'Escape') {
           e.preventDefault();

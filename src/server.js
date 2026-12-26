@@ -251,10 +251,40 @@ export function createAppServer({ store, engine } = {}) {
     res.setHeader('Set-Cookie', 'kestrel_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0');
   }
 
+  // Sequential background job queue so startup discovery doesn't spike outbound requests
+  const jobQueue = [];
+  let jobRunning = false;
+  function enqueueBackgroundJob(name, fn) {
+    jobQueue.push({ name, fn });
+    if (jobRunning) return;
+    jobRunning = true;
+    (async () => {
+      while (jobQueue.length) {
+        const job = jobQueue.shift();
+        try {
+          await job.fn();
+        } catch {
+          // background job errors are non-fatal
+        }
+      }
+      jobRunning = false;
+    })();
+  }
+
+  function requireOwner(req, res) {
+    const reqUser = getRequestUser(req);
+    const totalUsers = appStore.state.auth?.users?.length || 0;
+    if (reqUser && totalUsers > 1 && reqUser.role === 'member') {
+      sendJson(res, 403, { error: 'Forbidden: owner role required for this workspace setting.' });
+      return false;
+    }
+    return true;
+  }
+
   // Auto-discover Ollama / OpenRouter / Groq / Cerebras models in background when configured without models yet
   for (const autoProv of ['ollama', 'openrouter', 'groq', 'nvidia', 'mistral', 'cerebras']) {
     if (appStore.getApiKey(autoProv) && !(appStore.state.discoveredModels || []).some((m) => m.provider === autoProv)) {
-      verifyProvider(autoProv, appStore).catch(() => null);
+      enqueueBackgroundJob(`discover:${autoProv}`, () => verifyProvider(autoProv, appStore));
     }
   }
 
@@ -318,6 +348,7 @@ export function createAppServer({ store, engine } = {}) {
           },
           evalPassRate: appStore.state.evalReport?.passRate ?? null,
           latencyMs: getLatencyStats(),
+          jobs: { queued: jobQueue.length, running: jobRunning },
           memoryMb: Math.round(process.memoryUsage().rss / (1024 * 1024)),
         }, req);
       }
@@ -767,6 +798,7 @@ export function createAppServer({ store, engine } = {}) {
       }
 
       if (req.method === 'POST' && pathname === '/api/governance') {
+        if (!requireOwner(req, res)) return;
         const body = await readJsonBody(req);
         const updated = appStore.setGovernance(body);
         return sendJson(res, 200, { governance: updated, state: getClientState() });
@@ -990,6 +1022,7 @@ export function createAppServer({ store, engine } = {}) {
       }
 
       if (req.method === 'POST' && pathname === '/api/plugins') {
+        if (!requireOwner(req, res)) return;
         const body = await readJsonBody(req, 36 * 1024 * 1024);
         try {
           const media =
