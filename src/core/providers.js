@@ -13,7 +13,7 @@ export function createProviderError(message, status = 0, bodyText = '') {
   const isAccountExhausted =
     /credit balance|credit_balance_exhausted|insufficient_quota|invalid.*key|authentication|unauthorized/i.test(full);
   const isModelTermsOrMissing =
-    /model_terms_required|requires terms acceptance|accept the terms|model_not_found|model_decommissioned|tool_use_failed|does not support tools|tool choice/i.test(full);
+    /model_terms_required|requires terms acceptance|accept the terms|model_not_found|model_decommissioned|tool_use_failed|does not support tools|tool choice|content must be a string|image_url|does not support image|vision not supported/i.test(full);
   const isAuthOrBilling =
     !isModelTermsOrMissing &&
     (err.status === 401 ||
@@ -267,6 +267,23 @@ export async function callGemini({ apiKey, baseUrl = PROVIDERS.gemini.baseUrl, m
   };
 }
 
+function supportsOpenAiVision(providerId, modelId) {
+  const id = String(modelId || '').toLowerCase();
+  if (providerId === 'openai') {
+    return /\b(gpt-4o|gpt-4\.1|gpt-4\.5|gpt-5|o3|o4|vision)\b/.test(id) || /^o1($|-20)/.test(id);
+  }
+  if (providerId === 'groq') {
+    return /vision|llama-4/.test(id);
+  }
+  if (providerId === 'mistral') {
+    return /pixtral|mistral-small-3|mistral-medium-3/.test(id);
+  }
+  if (providerId === 'zai') {
+    return /4\.6v|4v|vision/.test(id);
+  }
+  return /vision|vl\b|llava|pixtral|gemini|claude|gpt-4o|gpt-4\.1|gpt-5|llama-4|gemma-?3|minicpm-v|muse/i.test(id);
+}
+
 async function callOpenAiCompatible({ providerId, apiKey, customBaseUrl, modelId, rawModelId, system, messages, tools, onToken, signal }) {
   const baseUrl = customBaseUrl
     ? `${customBaseUrl.replace(/\/$/, '')}/v1`
@@ -300,15 +317,23 @@ async function callOpenAiCompatible({ providerId, apiKey, customBaseUrl, modelId
     }
     const imageAtts = (m.attachments || []).filter((a) => /^image\//i.test(a?.mimeType || '') && a?.data);
     if (imageAtts.length && m.role === 'user') {
-      formatted.push({
-        role: 'user',
-        content: [
-          ...(m.content ? [{ type: 'text', text: m.content }] : []),
-          ...imageAtts.map((a) => ({ type: 'image_url', image_url: { url: `data:${a.mimeType};base64,${a.data}` } })),
-        ],
-      });
+      if (supportsOpenAiVision(providerId, effectiveModel)) {
+        formatted.push({
+          role: 'user',
+          content: [
+            ...(m.content ? [{ type: 'text', text: m.content }] : []),
+            ...imageAtts.map((a) => ({ type: 'image_url', image_url: { url: `data:${a.mimeType};base64,${a.data}` } })),
+          ],
+        });
+      } else {
+        const imgNote = imageAtts.map((a) => `[Attached image: ${a.name || a.mimeType}]`).join(' ');
+        formatted.push({
+          role: 'user',
+          content: [m.content, imgNote].filter(Boolean).join('\n'),
+        });
+      }
     } else {
-      formatted.push({ role: m.role, content: m.content || '' });
+      formatted.push({ role: m.role, content: String(m.content || '') });
     }
   }
 

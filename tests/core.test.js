@@ -1988,3 +1988,57 @@ test('TOOL_DEFINITIONS array schemas always define items for Gemini function_dec
     checkSchema(tool.parameters, tool.name);
   }
 });
+
+test('text-only OpenAI-compatible models flatten image attachments to string and 400 content-string errors fail over', async () => {
+  const { createProviderError, invokeModel } = await import('../src/core/providers.js');
+  const err = createProviderError(
+    'Groq API 400: {"error":{"message":"messages[4].content must be a string","type":"invalid_request_error"}}',
+    400,
+    '{"error":{"message":"messages[4].content must be a string"}}'
+  );
+  assert.equal(err.transient, true);
+  assert.equal(err.longCooldown, true);
+
+  const { base, homeDir, workspaceRoot } = makeTempDirs();
+  const originalFetch = globalThis.fetch;
+  let capturedBody = null;
+  try {
+    globalThis.fetch = async (_url, opts) => {
+      capturedBody = JSON.parse(opts.body);
+      return new Response('data: {"choices":[{"delta":{"content":"ok"}}]}\n\ndata: [DONE]\n\n', {
+        status: 200,
+        headers: { 'Content-Type': 'text/event-stream' },
+      });
+    };
+    const store = new Store({ homeDir, workspaceRoot });
+    store.setProviderKey('groq', 'gsk_test_1234567890');
+    const res = await invokeModel({
+      store,
+      bot: { name: 'Coder' },
+      route: {
+        mode: 'tier',
+        tier: 'frontier',
+        model: { id: 'groq:openai/gpt-oss-120b', provider: 'groq', tier: 'frontier' },
+        simulated: false,
+        reasons: [],
+      },
+      systemPrompt: 'sys',
+      summary: '',
+      messages: [
+        {
+          role: 'user',
+          content: 'Check this screenshot',
+          attachments: [{ name: 'image.png', mimeType: 'image/png', data: 'AAAA' }],
+        },
+      ],
+      tools: [],
+    });
+    assert.equal(res.content, 'ok');
+    const userMsg = capturedBody.messages.find((m) => m.role === 'user');
+    assert.equal(typeof userMsg.content, 'string');
+    assert.match(userMsg.content, /\[Attached image: image\.png\]/);
+  } finally {
+    globalThis.fetch = originalFetch;
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
