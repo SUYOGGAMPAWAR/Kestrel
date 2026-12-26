@@ -111,48 +111,67 @@ function runPickerCmd(cmd, args, timeoutMs = 120000) {
 async function pickNativeFolder(startDir) {
   const initial = startDir && fs.existsSync(startDir) ? path.resolve(startDir) : os.homedir();
   const withSlash = initial.endsWith(path.sep) ? initial : `${initial}${path.sep}`;
-  const candidates = [
-    ['zenity', ['--file-selection', '--directory', '--title=Select Project Folder', `--filename=${withSlash}`]],
-    ['kdialog', ['--getexistingdirectory', initial, '--title', 'Select Project Folder']],
-    [
-      'python3',
-      [
-        '-c',
-        [
-          'import sys, gi',
-          'gi.require_version("Gtk","4.0")',
-          'from gi.repository import Gtk, Gio, GLib',
-          'loop = GLib.MainLoop()',
-          'res = [None, 1]',
-          'app = Gtk.Application(application_id="dev.kestrel.folderpicker")',
-          'def on_act(a):',
-          '  d = Gtk.FileDialog(title="Select Project Folder")',
-          '  d.set_initial_folder(Gio.File.new_for_path(sys.argv[1]))',
-          '  def done(obj, r):',
-          '    try:',
-          '      f = obj.select_folder_finish(r)',
-          '      if f: res[0], res[1] = f.get_path(), 0',
-          '    except Exception: pass',
-          '    loop.quit()',
-          '  d.select_folder(None, None, done)',
-          'app.connect("activate", on_act)',
-          'app.register(None)',
-          'app.activate()',
-          'loop.run()',
-          'if res[0]: print(res[0])',
-          'sys.exit(res[1])',
-        ].join('\n'),
-        initial,
-      ],
-    ],
-  ];
+  const candidates =
+    process.platform === 'darwin'
+      ? [
+          [
+            'osascript',
+            ['-e', `POSIX path of (choose folder with prompt "Select Project Folder" default location POSIX file "${initial.replace(/"/g, '\\"')}")`],
+          ],
+        ]
+      : process.platform === 'win32'
+        ? [
+            [
+              'powershell',
+              [
+                '-NoProfile',
+                '-Command',
+                `Add-Type -AssemblyName System.Windows.Forms; $f = New-Object System.Windows.Forms.FolderBrowserDialog; $f.SelectedPath = '${initial.replace(/'/g, "''")}'; if ($f.ShowDialog() -eq 'OK') { Write-Output $f.SelectedPath }`,
+              ],
+            ],
+          ]
+        : [
+            ['zenity', ['--file-selection', '--directory', '--title=Select Project Folder', `--filename=${withSlash}`]],
+            ['kdialog', ['--getexistingdirectory', initial, '--title', 'Select Project Folder']],
+            [
+              'python3',
+              [
+                '-c',
+                [
+                  'import sys, gi',
+                  'gi.require_version("Gtk","4.0")',
+                  'from gi.repository import Gtk, Gio, GLib',
+                  'loop = GLib.MainLoop()',
+                  'res = [None, 1]',
+                  'app = Gtk.Application(application_id="dev.kestrel.folderpicker")',
+                  'def on_act(a):',
+                  '  d = Gtk.FileDialog(title="Select Project Folder")',
+                  '  d.set_initial_folder(Gio.File.new_for_path(sys.argv[1]))',
+                  '  def done(obj, r):',
+                  '    try:',
+                  '      f = obj.select_folder_finish(r)',
+                  '      if f: res[0], res[1] = f.get_path(), 0',
+                  '    except Exception: pass',
+                  '    loop.quit()',
+                  '  d.select_folder(None, None, done)',
+                  'app.connect("activate", on_act)',
+                  'app.register(None)',
+                  'app.activate()',
+                  'loop.run()',
+                  'if res[0]: print(res[0])',
+                  'sys.exit(res[1])',
+                ].join('\n'),
+                initial,
+              ],
+            ],
+          ];
 
   for (const [cmd, args] of candidates) {
     const r = await runPickerCmd(cmd, args);
     if (r.status === 'missing') continue;
     return r;
   }
-  return { status: 'error', error: 'No desktop folder picker (zenity, kdialog, or GTK4) available.' };
+  return { status: 'error', error: 'No native folder picker available on this system.' };
 }
 
 export function createAppServer({ store, engine } = {}) {

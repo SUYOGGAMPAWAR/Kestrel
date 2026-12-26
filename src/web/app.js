@@ -339,7 +339,7 @@ async function api(url, options = {}) {
       headers: getAuthHeaders({ 'Content-Type': 'application/json', ...(options.headers || {}) }),
     });
   let res = await sendReq();
-  if (res.status === 401 && !document.body.classList.contains('desktop-mode') && promptAndStoreApiToken()) {
+  if (res.status === 401 && !window.location.search.includes('desktop=1') && promptAndStoreApiToken()) {
     res = await sendReq();
   }
   const payload = await res.json().catch(() => ({}));
@@ -3668,9 +3668,10 @@ function wireAuthEvents() {
 async function init() {
   const params = new URLSearchParams(window.location.search);
   const isDesktop = params.get('desktop') === '1';
-  if (isDesktop) {
+  const keepWebTerm = params.get('webterm') === '1';
+  if (isDesktop && !keepWebTerm) {
     document.body.classList.add('desktop-mode');
-  } else if ('serviceWorker' in navigator) {
+  } else if (!isDesktop && 'serviceWorker' in navigator) {
     navigator.serviceWorker.register('/sw.js').catch(() => {});
   }
   wireEvents();
@@ -3682,8 +3683,7 @@ async function init() {
   if (el('authGate')) {
     shellObserver.observe(el('authGate'), { attributes: true, attributeFilter: ['hidden'] });
   }
-  const isDesktopMode = document.body.classList.contains('desktop-mode');
-  const status = await api(`/api/auth/status${isDesktopMode ? '?desktop=1' : ''}`);
+  const status = await api(`/api/auth/status${isDesktop ? '?desktop=1' : ''}`);
   if (status.apiToken) state.sessionApiToken = status.apiToken;
   authState = { ...authState, ...status };
   updateAccountUi();

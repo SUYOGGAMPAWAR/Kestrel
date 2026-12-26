@@ -124,7 +124,7 @@ async function createWindow() {
     menu.popup({ window: mainWindow });
   });
 
-  await mainWindow.loadURL(serverHandle.url);
+  await mainWindow.loadURL(`${serverHandle.url}/?desktop=1&webterm=1`);
   mainWindow.on('closed', () => {
     mainWindow = null;
   });

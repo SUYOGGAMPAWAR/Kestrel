@@ -403,10 +403,11 @@ button {
 }
 
 .topbar {
-  min-height: 52px;
-  padding: 6px 20px;
+  min-height: 54px;
+  padding: 8px 18px;
   border-bottom: 1px solid var(--border);
-  background: var(--bg);
+  background: rgba(18, 17, 16, 0.92);
+  backdrop-filter: blur(10px);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -419,26 +420,38 @@ button {
   align-items: center;
   gap: 10px;
   min-width: 0;
+  flex: 1 1 220px;
 }
 
 .channel-title-group {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 10px;
-  flex-wrap: wrap;
   min-width: 0;
+  max-width: 100%;
 }
 
 .channel-title-group h1 {
   margin: 0;
-  font-size: 15px;
+  font-size: 14.5px;
   font-weight: 600;
-  text-wrap: balance;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 260px;
 }
 
 .channel-sub {
-  font-size: 12.5px;
+  font-size: 11.5px;
   color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 300px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--surface-1);
+  border: 1px solid var(--border);
 }
 
 .topbar-actions {
@@ -448,10 +461,67 @@ button {
   flex-wrap: wrap;
 }
 
-.token-meter {
+.topbar-actions .subtle-btn,
+.topbar-actions .route-btn {
+  min-height: 32px;
+  padding: 0 10px;
   font-size: 12px;
-  color: var(--text-muted);
-  padding: 0 6px;
+  border-radius: 8px;
+}
+
+.topbar-actions .segmented-row {
+  padding: 2px;
+  border-radius: 8px;
+}
+
+.topbar-actions .seg-btn {
+  min-height: 28px;
+  padding: 0 10px;
+  font-size: 12px;
+}
+
+.topbar-cluster {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  gap: 2px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--surface-1);
+}
+
+.topbar-cluster .cluster-btn {
+  min-height: 28px;
+  padding: 0 9px;
+  border: 0;
+  background: transparent;
+  border-radius: 7px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.topbar-cluster .cluster-btn:hover:not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.topbar-cluster .cluster-btn.active {
+  background: rgba(212, 163, 89, 0.14);
+  color: var(--accent);
+}
+
+.topbar-cluster .cluster-btn:disabled {
+  opacity: 0.35;
+}
+
+.token-meter {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--surface-1);
+  border: 1px solid var(--border);
+  font-variant-numeric: tabular-nums;
 }
 
 .subtle-btn, .icon-btn, .primary-btn, .danger-btn {

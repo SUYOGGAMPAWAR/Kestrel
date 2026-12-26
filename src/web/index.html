@@ -157,37 +157,19 @@
 
           <span id="tokenMeter" class="token-meter mono" title="Thread tokens and estimated cost">0 tok  $0.00</span>
 
-          <button id="openMindMapBtn" type="button" class="subtle-btn" title="Project architecture mind map (/graph)">
-            Map
-          </button>
+          <div class="topbar-cluster" role="group" aria-label="Workspace tools">
+            <button id="openMindMapBtn" type="button" class="subtle-btn cluster-btn" title="Project architecture mind map (/graph)">Map</button>
+            <button id="openGitDiffBtn" type="button" class="subtle-btn cluster-btn" title="Git status & diff (/review)">Git</button>
+            <button id="undoEditBtn" type="button" class="subtle-btn cluster-btn" title="Undo last file edit (Ctrl+Z)" disabled>Undo</button>
+            <button id="redoEditBtn" type="button" class="subtle-btn cluster-btn" title="Redo file edit (Ctrl+Shift+Z)" disabled>Redo</button>
+          </div>
 
-          <button id="openGitDiffBtn" type="button" class="subtle-btn" title="Git status & diff (/review)">
-            Git
-          </button>
-
-          <button id="undoEditBtn" type="button" class="subtle-btn" title="Undo last file edit (Ctrl+Z)" disabled>
-            Undo
-          </button>
-
-          <button id="redoEditBtn" type="button" class="subtle-btn" title="Redo file edit (Ctrl+Shift+Z)" disabled>
-            Redo
-          </button>
-
-          <button id="compactBtn" type="button" class="subtle-btn" title="Summarize older turns to reduce context tokens">
-            Compact
-          </button>
-
-          <button id="exportChatBtn" type="button" class="subtle-btn" title="Copy whole conversation (Shift+Click to download .md)">
-            Copy chat
-          </button>
-
-          <button id="toggleTerminalBtn" type="button" class="subtle-btn" title="Toggle terminal drawer (Ctrl+J)">
-            Terminal
-          </button>
-
-          <button id="toggleInspectorBtn" type="button" class="subtle-btn" aria-expanded="false" aria-controls="inspector">
-            Configure
-          </button>
+          <div class="topbar-cluster" role="group" aria-label="Session actions">
+            <button id="compactBtn" type="button" class="subtle-btn cluster-btn" title="Summarize older turns to reduce context tokens">Compact</button>
+            <button id="exportChatBtn" type="button" class="subtle-btn cluster-btn" title="Copy whole conversation (Shift+Click to download .md)">Copy chat</button>
+            <button id="toggleTerminalBtn" type="button" class="subtle-btn cluster-btn" title="Toggle terminal drawer (Ctrl+J)">Terminal</button>
+            <button id="toggleInspectorBtn" type="button" class="subtle-btn cluster-btn" aria-expanded="false" aria-controls="inspector">Configure</button>
+          </div>
         </div>
       </header>
 
