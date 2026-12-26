@@ -385,6 +385,47 @@ export function extractGitSources(text) {
   return found;
 }
 
+export function extractBatchPluginEntries(text) {
+  const entries = [];
+  const seen = new Set();
+  const lines = String(text || '')
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+  for (const line of lines) {
+    const gitSources = extractGitSources(line);
+    if (gitSources.length) {
+      const prefixMatch = line.match(/^([a-zA-Z0-9][a-zA-Z0-9._-]{1,63})\s*(?:\(([^)]+)\))?\s*[-–—:]\s*/);
+      const displayName = prefixMatch ? prefixMatch[1].trim() : '';
+      const version = prefixMatch?.[2]?.trim() || '';
+      for (const parsed of gitSources) {
+        const key = `${parsed.cloneUrl}|${parsed.branch}|${parsed.subpath}`.toLowerCase();
+        if (!seen.has(key)) {
+          seen.add(key);
+          entries.push({ kind: 'git', label: parsed.label, git: parsed, displayName, version, lineText: line });
+        }
+      }
+      continue;
+    }
+
+    const namedMatch = line.match(/^([a-zA-Z0-9][a-zA-Z0-9._-]{1,63})\s*(?:\(([^)]+)\))?\s*[-–—:]\s*(.+)$/);
+    if (namedMatch) {
+      const displayName = namedMatch[1].trim();
+      const version = (namedMatch[2] || '').trim();
+      const description = (namedMatch[3] || '').trim();
+      if (description.length >= 3 || version.length >= 1) {
+        const key = `named:${displayName.toLowerCase()}`;
+        if (!seen.has(key)) {
+          seen.add(key);
+          entries.push({ kind: 'named', label: displayName, displayName, version, description, lineText: line });
+        }
+      }
+    }
+  }
+  return entries;
+}
+
 function runShallowClone(cloneUrl, targetDir, branch = '') {
   if (/^https?:\/\//i.test(cloneUrl)) {
     const u = new URL(cloneUrl);
@@ -779,7 +820,7 @@ function extractExtraKeywords(text, limit = 8) {
 
 function isBehaviorPluginSource(rawText, sourceLabel = '', meta = {}, matchedProfile = null) {
   const combined = `${sourceLabel}\n${meta.name || ''}\n${meta.description || ''}\n${meta.role || ''}\n${rawText || ''}`;
-  const strongBehaviorRe = /\b(ponytail|caveman|karpathy|token[- ]?(?:saving|reduction|efficiency|budget|compress)|minimal[- ]?(?:code|diff|change)|no[- ]?overbuild|lazy[- ]?senior|rule[- ]?pack|coding[- ]?(?:guideline|standard|rule)|behavior[- ]?rule|prompt[- ]?compress)\b/i;
+  const strongBehaviorRe = /\b(ponytail|caveman|karpathy|unslop|token[- ]?(?:saving|reduction|efficiency|budget|compress)|minimal[- ]?(?:code|diff|change)|no[- ]?overbuild|lazy[- ]?senior|rule[- ]?pack|coding[- ]?(?:guideline|standard|rule)|behavior[- ]?rule|prompt[- ]?compress)\b/i;
   if (strongBehaviorRe.test(combined)) return true;
   if (!matchedProfile && /\b(?:rules\/AGENTS\.md|CLAUDE\.md|AGENTS\.md)\b/i.test(combined)) {
     return /\b(minimum|never|skip|concise|end your reply|smallest complete|no abstraction)\b/i.test(combined);
@@ -968,7 +1009,7 @@ function selectPluginModelCandidates(media, store) {
 export async function installPluginFromSource(
   sourceInput,
   store,
-  { joinRooms = true, media = null, cloneFn, fetchFn, fetchMediaFn, ytDlpFn, searchFn, onStage, signal } = {}
+  { joinRooms = true, media = null, cloneFn, fetchFn, fetchMediaFn, ytDlpFn, searchFn, onStage, signal, fastBatch = false } = {}
 ) {
   throwIfAborted(signal);
   onStage?.('load', { source: sourceInput });
@@ -979,7 +1020,7 @@ export async function installPluginFromSource(
   let pluginData = fallback;
   let discoveredRepoUrl = '';
 
-  const candidates = selectPluginModelCandidates(loaded.media, store);
+  const candidates = fastBatch && !loaded.media ? [] : selectPluginModelCandidates(loaded.media, store);
   if (candidates.length) {
     const prompt = getRecognitionPrompt(Boolean(loaded.media));
     const userContent = loaded.media
@@ -1179,33 +1220,70 @@ export async function installPluginFromSource(
 }
 
 export async function installPluginsFromSource(sourceInput, store, opts = {}) {
-  const { signal, media = null, onStage } = opts;
+  const { signal, media = null, onStage, joinRooms = true } = opts;
   throwIfAborted(signal);
 
   const raw = String(sourceInput || '').trim();
-  const gitSources = !media && raw ? extractGitSources(raw) : [];
-  if (gitSources.length < 2) {
+  const entries = !media && raw ? extractBatchPluginEntries(raw) : [];
+  if (entries.length < 2) {
     const single = await installPluginFromSource(sourceInput, store, opts);
     return { results: [single], errors: [], batch: false };
   }
 
-  const results = [];
+  const orderedResults = new Array(entries.length);
   const errors = [];
-  for (let i = 0; i < gitSources.length; i += 1) {
-    throwIfAborted(signal);
-    const src = gitSources[i];
-    onStage?.('batch_item', { index: i + 1, total: gitSources.length, source: src.label });
-    try {
-      const installed = await installPluginFromSource(src.label, store, opts);
-      results.push(installed);
-    } catch (err) {
-      if (err?.name === 'AbortError' || signal?.aborted) {
-        throw err;
-      }
-      errors.push({ source: src.label, error: err.message });
-    }
-  }
+  const installNamedEntry = (entry) => {
+    const inlineSpec = [
+      `# ${entry.displayName}`,
+      entry.version ? `Version: ${entry.version}` : '',
+      entry.description || entry.lineText,
+    ]
+      .filter(Boolean)
+      .join('\n');
+    const pluginData = recognizePluginDeterministically(inlineSpec, entry.displayName);
+    onStage?.('install', {
+      name: pluginData.name,
+      pluginType: pluginData.pluginType || 'agent',
+      handle: pluginData.agentSpec?.handle || '',
+    });
+    const installed = store.installPlugin(pluginData, { joinRooms });
+    return { ...installed, recognizedBy: 'batch-manifest', sourceLabel: entry.displayName };
+  };
 
+  let nextIndex = 0;
+  const concurrency = Math.min(4, entries.length);
+  const workers = Array.from({ length: concurrency }, async () => {
+    while (true) {
+      throwIfAborted(signal);
+      const idx = nextIndex;
+      nextIndex += 1;
+      if (idx >= entries.length) return;
+      const entry = entries[idx];
+      onStage?.('batch_item', { index: idx + 1, total: entries.length, source: entry.label });
+      try {
+        if (entry.kind === 'named') {
+          orderedResults[idx] = installNamedEntry(entry);
+        } else {
+          orderedResults[idx] = await installPluginFromSource(entry.label, store, { ...opts, fastBatch: true });
+        }
+      } catch (err) {
+        if (err?.name === 'AbortError' || signal?.aborted) {
+          throw err;
+        }
+        if (entry.kind === 'git' && entry.displayName) {
+          orderedResults[idx] = installNamedEntry({
+            ...entry,
+            description: `Plugin ${entry.displayName} (${entry.label})`,
+          });
+        } else {
+          errors.push({ source: entry.label, error: err.message });
+        }
+      }
+    }
+  });
+  await Promise.all(workers);
+
+  const results = orderedResults.filter(Boolean);
   if (!results.length && errors.length) {
     throw new Error(errors.map((e) => `${e.source}: ${e.error}`).join('\n'));
   }

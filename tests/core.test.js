@@ -1761,6 +1761,50 @@ test('plugin importer installs every .git link when given a batch of repository 
   }
 });
 
+test('plugin importer installs mixed .git and named non-.git plugin bundles with behavior/agent classification', async () => {
+  const { base, homeDir, workspaceRoot } = makeTempDirs();
+  const repoFixtures = {
+    'https://github.com/Graphify-Labs/graphify.git': '# Graphify\nKnowledge graph and project mind map architecture builder.\n',
+    'https://github.com/DietrichGebert/ponytail.git': '# Ponytail\nLazy senior dev mode to reduce token usage and enforce smallest complete change.\n',
+  };
+
+  try {
+    const store = new Store({ homeDir, workspaceRoot });
+    const engine = new Engine(store);
+    const msgs = await engine.sendMessage({
+      channelId: 'channel-plugin-importer',
+      prompt: [
+        'graphify (0.9.121) - https://github.com/Graphify-Labs/graphify.git',
+        'ponytail (1.0.0) - https://github.com/DietrichGebert/ponytail.git',
+        'design-combo (1.0.0) - Composite 5-skill design bundle (no .git URL in bundle)',
+        'gcalendar (0.0.10) - Google Workspace prebuilt binary (no .git URL in bundle)',
+        'unslop (1.0.0) - https://github.com/heydamir/unslop.git',
+      ].join('\n'),
+      pluginDeps: {
+        cloneFn: async (cloneUrl, targetDir) => {
+          if (cloneUrl.includes('unslop')) {
+            throw new Error('offline mirror');
+          }
+          fs.writeFileSync(path.join(targetDir, 'README.md'), repoFixtures[cloneUrl] || '', 'utf8');
+        },
+      },
+    });
+
+    assert.equal(store.state.plugins.length, 5);
+    assert.match(msgs[0].content, /Imported 5 Plugins/);
+    const ponytailPlugin = store.state.plugins.find((p) => /ponytail/i.test(p.name));
+    const unslopPlugin = store.state.plugins.find((p) => /unslop/i.test(p.name));
+    const graphifyPlugin = store.state.plugins.find((p) => /graphify/i.test(p.name));
+    const gcalPlugin = store.state.plugins.find((p) => /gcalendar/i.test(p.name));
+    assert.equal(ponytailPlugin?.pluginType, 'behavior');
+    assert.equal(unslopPlugin?.pluginType, 'behavior');
+    assert.equal(graphifyPlugin?.pluginType, 'agent');
+    assert.equal(Boolean(gcalPlugin), true);
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
 test('debate mode automatically executes consensus edits via write-capable agent instead of only pasting code', async () => {
   const { base, homeDir, workspaceRoot } = makeTempDirs();
   let writeDone = false;
