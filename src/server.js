@@ -89,7 +89,7 @@ function sendCompressed(req, res, status, headers, rawBody) {
   res.end(out);
 }
 
-function sendJson(res, status, data, req = null) {
+function sendJson(res, status, data, req = res._req || null) {
   const body = JSON.stringify(data);
   if (req && req._idempotencyKey && req._idempotencyCache && status >= 200 && status < 500) {
     if (req._idempotencyCache.size >= 200) {
@@ -287,6 +287,7 @@ export function createAppServer({ store, engine } = {}) {
   }
 
   const server = http.createServer(async (req, res) => {
+    res._req = req;
     const url = new URL(req.url || '/', `http://${req.headers.host || '127.0.0.1'}`);
     const pathname = url.pathname;
     const traceId = String(req.headers['x-request-id'] || '').trim().slice(0, 64) || crypto.randomBytes(6).toString('hex');
