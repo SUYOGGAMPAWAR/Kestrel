@@ -529,6 +529,22 @@ test('web edition blocks desktop-only routes, masks server Gemini key, and inclu
     });
     assert.equal(keyRes.status, 403);
 
+    // Strict allowlist blocks /api/workspace and /api/audit/export in webEdition
+    const wsRes = await fetch(`${baseUrl}/api/workspace`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ workspaceRoot: '/etc' }),
+    });
+    assert.equal(wsRes.status, 403);
+    const auditRes = await fetch(`${baseUrl}/api/audit/export`, { headers });
+    assert.equal(auditRes.status, 403);
+
+    // Persistent web quota enforced by IP even across different accounts & store reload
+    const day = new Date().toISOString().slice(0, 10);
+    store.consumeWebQuota(day, 'user-1', '1.2.3.4');
+    const reloaded = new Store({ homeDir, workspaceRoot: ws });
+    assert.equal(reloaded.getWebQuotaUsage(day, 'user-2', '1.2.3.4'), 1);
+
     assert.ok(PRESET_AGENTS.some((p) => p.id === 'qwen-local' && p.pinnedModel === 'ollama:qwen4:35b-a3b'));
     assert.ok(PRESET_AGENTS.some((p) => p.id === 'groq-qwen' && p.pinnedModel === 'groq:qwen/qwen3-32b'));
 

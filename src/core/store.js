@@ -1338,11 +1338,36 @@ export class Store {
 
   canUserAccessChannel(userId, channelId) {
     if (!userId) return true;
-    const ch = this.getChannel(channelId);
+    const ch = this.state.channels.find((c) => c.id === channelId);
     if (!ch) return false;
     if (ch.kind === 'dm' || ch.kind === 'importer') return true;
     const firstUserId = this.ensureAuthState().users[0]?.id || '';
     return (ch.ownerId || firstUserId) === userId;
+  }
+
+  getWebQuotaUsage(day, userId = '', ip = '') {
+    const q = this.state.webQuotas && typeof this.state.webQuotas === 'object' ? this.state.webQuotas : {};
+    const uCount = userId ? Number(q[`${day}:u:${userId}`] || 0) : 0;
+    const ipCount = ip ? Number(q[`${day}:ip:${ip}`] || 0) : 0;
+    return Math.max(uCount, ipCount);
+  }
+
+  consumeWebQuota(day, userId = '', ip = '') {
+    if (!this.state.webQuotas || typeof this.state.webQuotas !== 'object') {
+      this.state.webQuotas = {};
+    }
+    for (const k of Object.keys(this.state.webQuotas)) {
+      if (!k.startsWith(`${day}:`)) delete this.state.webQuotas[k];
+    }
+    if (userId) {
+      const uk = `${day}:u:${userId}`;
+      this.state.webQuotas[uk] = Number(this.state.webQuotas[uk] || 0) + 1;
+    }
+    if (ip) {
+      const ik = `${day}:ip:${ip}`;
+      this.state.webQuotas[ik] = Number(this.state.webQuotas[ik] || 0) + 1;
+    }
+    this.saveState();
   }
 
   canUserAccessProject(userId, projectId) {

@@ -205,7 +205,6 @@ export function createAppServer({ store, engine, webEdition = false } = {}) {
   const appEngine = engine || new Engine(appStore);
   const isWebEdition = Boolean(webEdition || process.env.KESTRYN_WEB_MODE === '1');
   const webDailyLimit = Math.max(1, Number(process.env.KESTRYN_WEB_DAILY_LIMIT || 15));
-  const webQuotaMap = new Map();
   const pendingApprovals = new Map();
   const pendingTotpChallenges = new Map();
   const pendingOAuthStates = new Map();
@@ -300,22 +299,19 @@ export function createAppServer({ store, engine, webEdition = false } = {}) {
     }
   }
 
-  function getWebQuotaKey(req) {
+  function getWebQuota(req) {
     const u = getRequestUser(req);
     const day = new Date().toISOString().slice(0, 10);
-    return `${day}:${u?.id || req.socket?.remoteAddress || 'anon'}`;
-  }
-
-  function getWebQuota(req) {
-    const key = getWebQuotaKey(req);
-    const used = webQuotaMap.get(key) || 0;
+    const ip = req?.socket?.remoteAddress || 'anon';
+    const used = appStore.getWebQuotaUsage(day, u?.id || '', ip);
     return { used, limit: webDailyLimit, remaining: Math.max(0, webDailyLimit - used) };
   }
 
   function consumeWebQuota(req) {
-    const key = getWebQuotaKey(req);
-    if (webQuotaMap.size > 1000) webQuotaMap.clear();
-    webQuotaMap.set(key, (webQuotaMap.get(key) || 0) + 1);
+    const u = getRequestUser(req);
+    const day = new Date().toISOString().slice(0, 10);
+    const ip = req?.socket?.remoteAddress || 'anon';
+    appStore.consumeWebQuota(day, u?.id || '', ip);
   }
 
   function getClientState(reqUser = null, req = null) {
@@ -466,27 +462,17 @@ export function createAppServer({ store, engine, webEdition = false } = {}) {
           req._idempotencyKey = fullKey;
           req._idempotencyCache = idempotencyCache;
         }
-        if (
-          isWebEdition &&
-          (pathname === '/api/terminal/exec' ||
-            pathname === '/api/fs/dirs' ||
-            pathname === '/api/projects' ||
-            pathname.startsWith('/api/projects/') ||
-            pathname === '/api/git/status' ||
-            pathname === '/api/git/diff' ||
-            pathname === '/api/plugins' ||
-            pathname.startsWith('/api/plugins/') ||
-            pathname === '/api/rag/index' ||
-            pathname === '/api/eval/run' ||
-            pathname === '/api/edits/undo' ||
-            pathname === '/api/edits/redo' ||
-            pathname === '/api/mindmap/rebuild' ||
-            (pathname === '/api/keys' && req.method === 'POST'))
-        ) {
-          return sendJson(res, 403, {
-            error: 'Desktop-only feature. Download Kestryn Desktop to unlock local terminal, files, and plugins.',
-            desktopOnly: true,
-          });
+        const WEB_ALLOWED = [
+          /^\/api\/auth\/(status|register|login|logout|firebase|google\/(start|callback)|totp\/[\w-]+)$/,
+          /^\/api\/state$/,
+          /^\/api\/chat\/stream$/,
+          /^\/api\/chats(\/[^/]+)?$/,
+          /^\/api\/channels\/(active|[^/]+\/clear|[^/]+\/compact)$/,
+          /^\/api\/threads\/[^/]+\/messages$/,
+          /^\/api\/messages\/[^/]+\/feedback$/,
+        ];
+        if (isWebEdition && !WEB_ALLOWED.some((r) => r.test(pathname))) {
+          return sendJson(res, 403, { error: 'Desktop-only feature.', desktopOnly: true });
         }
       }
 
@@ -1023,11 +1009,15 @@ export function createAppServer({ store, engine, webEdition = false } = {}) {
 
       if (req.method === 'POST' && pathname === '/api/channels/active') {
         const body = await readJsonBody(req);
+        const reqUser = getRequestUser(req);
+        if (reqUser && body.channelId && !appStore.canUserAccessChannel(reqUser.id, body.channelId)) {
+          return sendJson(res, 403, { error: 'Forbidden: conversation belongs to another user.' });
+        }
         const ch = appStore.setActiveChannel(body.channelId);
         if (ch) {
           terminalCwd = appStore.getChannelWorkspaceRoot(ch);
         }
-        return sendJson(res, 200, { activeChannelId: appStore.state.activeChannelId, state: getClientState() });
+        return sendJson(res, 200, { activeChannelId: appStore.state.activeChannelId, state: getClientState(reqUser, req) });
       }
 
       if (req.method === 'POST' && pathname === '/api/projects') {
@@ -1226,15 +1216,23 @@ export function createAppServer({ store, engine, webEdition = false } = {}) {
       const compactMatch = pathname.match(/^\/api\/channels\/([^/]+)\/compact$/);
       if (req.method === 'POST' && compactMatch) {
         const channelId = decodeURIComponent(compactMatch[1]);
+        const reqUser = getRequestUser(req);
+        if (reqUser && !appStore.canUserAccessChannel(reqUser.id, channelId)) {
+          return sendJson(res, 403, { error: 'Forbidden: conversation belongs to another user.' });
+        }
         const result = await appEngine.compactChannel(channelId);
-        return sendJson(res, 200, { ...result, state: getClientState() });
+        return sendJson(res, 200, { ...result, state: getClientState(reqUser, req) });
       }
 
       const clearMatch = pathname.match(/^\/api\/channels\/([^/]+)\/clear$/);
       if (req.method === 'POST' && clearMatch) {
         const channelId = decodeURIComponent(clearMatch[1]);
+        const reqUser = getRequestUser(req);
+        if (reqUser && !appStore.canUserAccessChannel(reqUser.id, channelId)) {
+          return sendJson(res, 403, { error: 'Forbidden: conversation belongs to another user.' });
+        }
         appStore.clearThread(channelId);
-        return sendJson(res, 200, { ok: true, state: getClientState() });
+        return sendJson(res, 200, { ok: true, state: getClientState(reqUser, req) });
       }
 
       const feedbackMatch = pathname.match(/^\/api\/messages\/([^/]+)\/feedback$/);
@@ -1264,6 +1262,11 @@ export function createAppServer({ store, engine, webEdition = false } = {}) {
 
       if (req.method === 'POST' && pathname === '/api/chat/stream') {
         const body = await readJsonBody(req, 36 * 1024 * 1024);
+        const reqUser = getRequestUser(req);
+        const targetChannelId = body.channelId || appStore.state.activeChannelId;
+        if (reqUser && targetChannelId && !appStore.canUserAccessChannel(reqUser.id, targetChannelId)) {
+          return sendJson(res, 403, { error: 'Forbidden: conversation belongs to another user.' });
+        }
         const prompt = String(body.prompt || '').trim();
         const attachments = Array.isArray(body.attachments)
           ? body.attachments.filter((a) => a && a.data && a.mimeType).slice(0, 3)

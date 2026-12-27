@@ -17,7 +17,7 @@ jobs:
         include:
           - os: windows-latest
             platform: win
-          - os: macos-13
+          - os: macos-14
             platform: mac
           - os: ubuntu-latest
             platform: linux
@@ -37,7 +37,7 @@ jobs:
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: kestrel-${{ matrix.platform }}
+          name: kestryn-${{ matrix.platform }}
           path: |
             dist/*.exe
             dist/*.dmg
@@ -69,9 +69,9 @@ jobs:
           fail_on_unmatched_files: false
           body: |
             ## Downloads
-            - **Windows:** `Kestrel-Setup-*.exe` or `Kestrel-*-Portable.exe` *(unsigned: if SmartScreen prompts, click **Run** or **More info → Run anyway**)*
-            - **macOS:** `Kestrel-*-arm64.dmg` (Apple Silicon) or `Kestrel-*-x64.dmg` (Intel) *(unsigned: Right-click → **Open** if Gatekeeper warns)*
-            - **Linux:** `Kestrel-*-x86_64.AppImage` or `.deb`
+            - **Windows:** `Kestryn-Setup-*.exe` or `Kestryn-*-Portable.exe` *(unsigned: if SmartScreen prompts, click **Run** or **More info → Run anyway**)*
+            - **macOS:** `Kestryn-*-arm64.dmg` (Apple Silicon) or `Kestryn-*-x64.dmg` (Intel) *(unsigned: Right-click → **Open** if Gatekeeper warns)*
+            - **Linux:** `Kestryn-*-x86_64.AppImage` or `.deb`
 
             Verify any installer against `SHA256SUMS.txt`, or run directly from source with Node.js 22.5+ via `npm start`.
           files: |
