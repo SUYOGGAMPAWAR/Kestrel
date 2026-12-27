@@ -587,6 +587,63 @@ test('web edition blocks desktop-only routes, masks server Gemini key, and inclu
     } finally {
       globalThis.fetch = origFetch;
     }
+
+    // Two-user webEdition isolation: Alice vs Bob (no DM access, no chat leak in `done` SSE event, no /compact)
+    const alice = store.createUser({
+      email: 'alice@example.com',
+      password: 'alice-password-1',
+      firstName: 'Alice',
+      lastName: 'One',
+      age: 25,
+    });
+    const bob = store.createUser({
+      email: 'bob@example.com',
+      password: 'bob-password-1',
+      firstName: 'Bob',
+      lastName: 'Two',
+      age: 26,
+    });
+    const aliceChat = store.createConversation({ name: 'Alice Secret Chat', ownerId: alice.id });
+    const bobChat = store.createConversation({ name: 'Bob Chat', ownerId: bob.id });
+    const bobToken = store.createSession(bob.id);
+    const bobHeaders = {
+      Authorization: 'Bearer web-test-token',
+      Cookie: `kestrel_session=${encodeURIComponent(bobToken)}`,
+      'Content-Type': 'application/json',
+    };
+
+    const bobStateRes = await fetch(`${baseUrl}/api/state`, { headers: bobHeaders });
+    const bobState = await bobStateRes.json();
+    assert.equal(bobState.channels.some((c) => c.id === aliceChat.id), false);
+    assert.equal(bobState.channels.some((c) => c.kind === 'dm' || c.kind === 'importer'), false);
+
+    // Bob cannot access Alice's chat or agent DM in webEdition, nor /compact
+    const dmRes = await fetch(`${baseUrl}/api/channels/active`, {
+      method: 'POST',
+      headers: bobHeaders,
+      body: JSON.stringify({ channelId: 'thread-coder' }),
+    });
+    assert.equal(dmRes.status, 403);
+    const compactRes = await fetch(`${baseUrl}/api/channels/${encodeURIComponent(bobChat.id)}/compact`, {
+      method: 'POST',
+      headers: bobHeaders,
+      body: '{}',
+    });
+    assert.equal(compactRes.status, 403);
+
+    // Bob's /api/chat/stream `done` SSE event must NOT include Alice's chat
+    const streamRes = await fetch(`${baseUrl}/api/chat/stream`, {
+      method: 'POST',
+      headers: bobHeaders,
+      body: JSON.stringify({ channelId: bobChat.id, prompt: 'hello' }),
+    });
+    assert.equal(streamRes.status, 200);
+    const sseText = await streamRes.text();
+    const doneMatch = sseText.match(/event: done\ndata: ([^\n]+)/);
+    assert.ok(doneMatch, 'Expected done SSE event');
+    const donePayload = JSON.parse(doneMatch[1]);
+    assert.equal(donePayload.state.channels.some((c) => c.id === aliceChat.id), false);
+    assert.equal(donePayload.state.channels.some((c) => c.kind === 'dm' || c.kind === 'importer'), false);
   } finally {
     server.closeAllConnections?.();
     await new Promise((r) => server.close(r));

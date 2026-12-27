@@ -1305,9 +1305,10 @@ export class Store {
     return this.sanitizeUser(user);
   }
 
-  getUserScopedView(userId) {
+  getUserScopedView(userId, { webEdition = false } = {}) {
     const users = this.ensureAuthState().users;
     const firstUserId = users[0]?.id || '';
+    const isWeb = Boolean(webEdition || process.env.KESTRYN_WEB_MODE === '1');
     const belongs = (item) => {
       if (!userId) return true;
       const owner = item?.ownerId || firstUserId;
@@ -1321,7 +1322,7 @@ export class Store {
     }
 
     const channels = this.state.channels.filter((c) => {
-      if (c.kind === 'dm' || c.kind === 'importer') return true;
+      if (c.kind === 'dm' || c.kind === 'importer') return !isWeb;
       return belongs(c);
     });
     const projects = (this.state.projects || []).filter((p) => belongs(p));
@@ -1336,11 +1337,13 @@ export class Store {
     return { channels, projects, threads, activeChannelId };
   }
 
-  canUserAccessChannel(userId, channelId) {
+  canUserAccessChannel(userId, channelId, { webEdition = false } = {}) {
     if (!userId) return true;
     const ch = this.state.channels.find((c) => c.id === channelId);
     if (!ch) return false;
-    if (ch.kind === 'dm' || ch.kind === 'importer') return true;
+    if (ch.kind === 'dm' || ch.kind === 'importer') {
+      return !(webEdition || process.env.KESTRYN_WEB_MODE === '1');
+    }
     const firstUserId = this.ensureAuthState().users[0]?.id || '';
     return (ch.ownerId || firstUserId) === userId;
   }

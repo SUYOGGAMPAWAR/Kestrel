@@ -299,10 +299,18 @@ export function createAppServer({ store, engine, webEdition = false } = {}) {
     }
   }
 
+  function getClientIp(req) {
+    if (process.env.KESTRYN_TRUST_PROXY === '1') {
+      const xff = String(req?.headers?.['x-forwarded-for'] || '').split(',')[0].trim();
+      if (xff) return xff;
+    }
+    return req?.socket?.remoteAddress || 'anon';
+  }
+
   function getWebQuota(req) {
     const u = getRequestUser(req);
     const day = new Date().toISOString().slice(0, 10);
-    const ip = req?.socket?.remoteAddress || 'anon';
+    const ip = getClientIp(req);
     const used = appStore.getWebQuotaUsage(day, u?.id || '', ip);
     return { used, limit: webDailyLimit, remaining: Math.max(0, webDailyLimit - used) };
   }
@@ -310,7 +318,7 @@ export function createAppServer({ store, engine, webEdition = false } = {}) {
   function consumeWebQuota(req) {
     const u = getRequestUser(req);
     const day = new Date().toISOString().slice(0, 10);
-    const ip = req?.socket?.remoteAddress || 'anon';
+    const ip = getClientIp(req);
     appStore.consumeWebQuota(day, u?.id || '', ip);
   }
 
@@ -318,7 +326,7 @@ export function createAppServer({ store, engine, webEdition = false } = {}) {
     const extraModels = appStore.getAllModels();
     const seenIds = new Set(MODEL_CATALOG.map((m) => m.id));
     const catalog = [...MODEL_CATALOG, ...extraModels.filter((m) => !seenIds.has(m.id))];
-    const scoped = reqUser ? appStore.getUserScopedView(reqUser.id) : null;
+    const scoped = reqUser ? appStore.getUserScopedView(reqUser.id, { webEdition: isWebEdition }) : null;
     const providers = appStore.getConfiguredProviders();
     if (isWebEdition && providers.gemini) {
       providers.gemini = { configured: false, masked: '', source: 'web-disabled' };
@@ -435,7 +443,7 @@ export function createAppServer({ store, engine, webEdition = false } = {}) {
       }
 
       if (pathname.startsWith('/api/')) {
-        const ip = req.socket?.remoteAddress || 'unknown';
+        const ip = getClientIp(req);
         const now = Date.now();
         if (rateLimiter.size > 500) {
           for (const [k, v] of rateLimiter.entries()) {
@@ -467,7 +475,7 @@ export function createAppServer({ store, engine, webEdition = false } = {}) {
           /^\/api\/state$/,
           /^\/api\/chat\/stream$/,
           /^\/api\/chats(\/[^/]+)?$/,
-          /^\/api\/channels\/(active|[^/]+\/clear|[^/]+\/compact)$/,
+          /^\/api\/channels\/(active|[^/]+\/clear)$/,
           /^\/api\/threads\/[^/]+\/messages$/,
           /^\/api\/messages\/[^/]+\/feedback$/,
         ];
@@ -1010,7 +1018,7 @@ export function createAppServer({ store, engine, webEdition = false } = {}) {
       if (req.method === 'POST' && pathname === '/api/channels/active') {
         const body = await readJsonBody(req);
         const reqUser = getRequestUser(req);
-        if (reqUser && body.channelId && !appStore.canUserAccessChannel(reqUser.id, body.channelId)) {
+        if (reqUser && body.channelId && !appStore.canUserAccessChannel(reqUser.id, body.channelId, { webEdition: isWebEdition })) {
           return sendJson(res, 403, { error: 'Forbidden: conversation belongs to another user.' });
         }
         const ch = appStore.setActiveChannel(body.channelId);
@@ -1228,7 +1236,7 @@ export function createAppServer({ store, engine, webEdition = false } = {}) {
       if (req.method === 'POST' && clearMatch) {
         const channelId = decodeURIComponent(clearMatch[1]);
         const reqUser = getRequestUser(req);
-        if (reqUser && !appStore.canUserAccessChannel(reqUser.id, channelId)) {
+        if (reqUser && !appStore.canUserAccessChannel(reqUser.id, channelId, { webEdition: isWebEdition })) {
           return sendJson(res, 403, { error: 'Forbidden: conversation belongs to another user.' });
         }
         appStore.clearThread(channelId);
@@ -1241,7 +1249,7 @@ export function createAppServer({ store, engine, webEdition = false } = {}) {
         const body = await readJsonBody(req);
         try {
           const result = appStore.recordMessageFeedback(messageId, Number(body.vote || 0));
-          return sendJson(res, 200, { ...result, state: getClientState() });
+          return sendJson(res, 200, { ...result, state: getClientState(getRequestUser(req), req) });
         } catch (err) {
           return sendJson(res, 404, { error: err.message });
         }
@@ -1264,7 +1272,7 @@ export function createAppServer({ store, engine, webEdition = false } = {}) {
         const body = await readJsonBody(req, 36 * 1024 * 1024);
         const reqUser = getRequestUser(req);
         const targetChannelId = body.channelId || appStore.state.activeChannelId;
-        if (reqUser && targetChannelId && !appStore.canUserAccessChannel(reqUser.id, targetChannelId)) {
+        if (reqUser && targetChannelId && !appStore.canUserAccessChannel(reqUser.id, targetChannelId, { webEdition: isWebEdition })) {
           return sendJson(res, 403, { error: 'Forbidden: conversation belongs to another user.' });
         }
         const prompt = String(body.prompt || '').trim();
@@ -1347,7 +1355,7 @@ export function createAppServer({ store, engine, webEdition = false } = {}) {
                 writeSse(res, 'approval_request', { id, bot, toolCall, previewDiff });
               }),
           });
-          writeSse(res, 'done', { state: { ...getClientState(), editHistory: getEditHistoryStatus(appStore.state.workspaceRoot) } });
+          writeSse(res, 'done', { state: { ...getClientState(getRequestUser(req), req), editHistory: getEditHistoryStatus(appStore.state.workspaceRoot) } });
         } catch (err) {
           if (!abortController.signal.aborted) {
             writeSse(res, 'error', { message: err.message });
