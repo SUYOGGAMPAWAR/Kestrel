@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Kestryn — Local-First Multi-Agent AI Workstation</title>
+  <meta name="description" content="Download Kestryn for Windows, macOS, and Linux, or try the limited Web Edition in your browser." />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <header class="site-header">
+    <div class="container nav-row">
+      <a href="#" class="brand">
+        <span class="brand-badge" aria-hidden="true">
+          <svg width="16" height="16" viewBox="0 0 128 128" fill="none">
+            <rect x="34" y="28" width="14" height="72" rx="3" fill="#E4E1DA"/>
+            <polygon points="54,63 84,28 98,28 68,64 98,100 83,100" fill="#9E978B"/>
+          </svg>
+        </span>
+        <span>Kestryn</span>
+      </a>
+      <nav class="nav-links" aria-label="Primary">
+        <a class="nav-link" href="#downloads">Download</a>
+        <a class="nav-link" href="#compare">Web vs Desktop</a>
+        <a class="nav-link" href="#models">Qwen &amp; Groq Setup</a>
+        <a class="btn btn-primary" href="#downloads" id="navDownloadBtn">Get Kestryn</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div class="container">
+        <span class="hero-eyebrow mono" id="releasePill">v1.0.0 · Local-first AI workstation</span>
+        <h1>One workspace for your coding agents, local Qwen models, and terminal.</h1>
+        <p>
+          Kestryn routes across Groq, Ollama (Qwen 35B/32B), OpenRouter, and OpenAI with automatic failover,
+          diff-approved file edits, and an integrated shell. Try it in the browser or install the full desktop app.
+        </p>
+        <div class="hero-actions">
+          <a class="btn btn-primary" id="primaryDownloadBtn" href="https://github.com/SUYOGGAMPAWAR/Kestrel/releases/latest">
+            Download for Desktop
+          </a>
+          <a class="btn" id="webEditionBtn" href="https://github.com/SUYOGGAMPAWAR/Kestrel#3-android--cross-device-access-pwa--lan--cloud">
+            Try Web Edition (Limited)
+          </a>
+        </div>
+        <p class="release-note mono" id="osDetectNote">Detecting your platform…</p>
+      </div>
+    </section>
+
+    <section class="section" id="downloads">
+      <div class="container">
+        <h2>Download Kestryn Desktop</h2>
+        <p class="section-sub">Installers are built directly from source via GitHub Actions and published with SHA256 checksums.</p>
+
+        <div class="grid-3">
+          <article class="card" id="card-win">
+            <h3>Windows (x64)</h3>
+            <p>Standalone Electron app with PowerShell / WSL terminal integration and local file editing.</p>
+            <div class="dl-links">
+              <a class="btn" id="dlWinExe" href="https://github.com/SUYOGGAMPAWAR/Kestrel/releases/latest">Installer (.exe)</a>
+              <a class="btn" id="dlWinPortable" href="https://github.com/SUYOGGAMPAWAR/Kestrel/releases/latest">Portable (.exe)</a>
+            </div>
+          </article>
+
+          <article class="card" id="card-mac">
+            <h3>macOS (Apple Silicon &amp; Intel)</h3>
+            <p>Native `.dmg` and `.zip` builds for M-series and Intel Macs.</p>
+            <div class="dl-links">
+              <a class="btn" id="dlMacArm" href="https://github.com/SUYOGGAMPAWAR/Kestrel/releases/latest">Apple Silicon (.dmg)</a>
+              <a class="btn" id="dlMacX64" href="https://github.com/SUYOGGAMPAWAR/Kestrel/releases/latest">Intel (.dmg)</a>
+            </div>
+          </article>
+
+          <article class="card" id="card-linux">
+            <h3>Linux (AppImage, .deb, GTK4)</h3>
+            <p>Runs on Fedora, Ubuntu, Arch, and Debian — or install the native GTK4 + VTE launcher from git.</p>
+            <div class="dl-links">
+              <a class="btn" id="dlLinuxAppImage" href="https://github.com/SUYOGGAMPAWAR/Kestrel/releases/latest">AppImage (x86_64)</a>
+              <a class="btn" id="dlLinuxDeb" href="https://github.com/SUYOGGAMPAWAR/Kestrel/releases/latest">Debian / Ubuntu (.deb)</a>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="compare">
+      <div class="container">
+        <h2>Web Edition vs. Desktop App</h2>
+        <p class="section-sub">The Web Edition lets anyone test Kestryn immediately with a daily free quota; Desktop unlocks full local execution.</p>
+
+        <table class="compare-table">
+          <thead>
+            <tr>
+              <th>Capability</th>
+              <th>Web Edition (Preview)</th>
+              <th>Kestryn Desktop</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Chat &amp; Debate Rooms</td>
+              <td class="tag-ok">Included (15 free/day or BYOK)</td>
+              <td class="tag-ok">Unlimited</td>
+            </tr>
+            <tr>
+              <td>Local Qwen 35B / Ollama</td>
+              <td class="tag-muted">Desktop only</td>
+              <td class="tag-ok">Unlimited local inference</td>
+            </tr>
+            <tr>
+              <td>Workspace File Edits &amp; Undo/Redo</td>
+              <td class="tag-muted">Desktop only</td>
+              <td class="tag-ok">Diff-approved + 50-step Undo</td>
+            </tr>
+            <tr>
+              <td>Built-in Terminal &amp; CLI (`kestryn`)</td>
+              <td class="tag-muted">Desktop only</td>
+              <td class="tag-ok">Full PTY + Shell</td>
+            </tr>
+            <tr>
+              <td>GitHub `.git` Plugin Importer &amp; RAG</td>
+              <td class="tag-muted">Desktop only</td>
+              <td class="tag-ok">Included</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="section" id="models">
+      <div class="container">
+        <h2>Default Qwen 35B &amp; Free Groq Setup</h2>
+        <p class="section-sub">Kestryn ships with built-in presets for <strong>Qwen 35B Local</strong> (`ollama:qwen4:35b-a3b`) and <strong>Groq Qwen 32B</strong> (`groq:qwen/qwen3-32b`).</p>
+        <pre class="code-box mono"><code># 1. Run private local Qwen 35B (no rate limits, no cloud cost)
+ollama pull qwen4:35b-a3b
+
+# 2. Or launch Kestryn in restricted Web Edition mode for public users
+KESTRYN_WEB_MODE=1 npm run web:demo</code></pre>
+      </div>
+    </section>
+  </main>
+
+  <footer class="container site-footer">
+    <span>Kestryn · MIT License</span>
+    <span class="mono">github.com/SUYOGGAMPAWAR/Kestrel</span>
+  </footer>
+
+  <script>
+    (function () {
+      const repo = 'SUYOGGAMPAWAR/Kestrel';
+      const ua = navigator.userAgent || '';
+      const primaryBtn = document.getElementById('primaryDownloadBtn');
+      const note = document.getElementById('osDetectNote');
+      const releasePill = document.getElementById('releasePill');
+
+      let os = 'linux';
+      if (/Win/i.test(ua)) os = 'win';
+      else if (/Mac/i.test(ua)) os = 'mac';
+
+      const card = document.getElementById('card-' + os);
+      if (card) card.classList.add('featured');
+
+      const labels = {
+        win: 'Detected Windows · Recommended: Kestryn Setup (.exe)',
+        mac: 'Detected macOS · Recommended: Kestryn (.dmg)',
+        linux: 'Detected Linux · Recommended: Kestryn (.AppImage / .deb)',
+      };
+      if (note) note.textContent = labels[os];
+
+      fetch('https://api.github.com/repos/' + repo + '/releases/latest')
+        .then((r) => (r.ok ? r.json() : null))
+        .then((rel) => {
+          if (!rel || !Array.isArray(rel.assets)) return;
+          if (releasePill && rel.tag_name) {
+            releasePill.textContent = rel.tag_name + ' · Local-first AI workstation';
+          }
+          const findAsset = (re) => rel.assets.find((a) => re.test(a.name))?.browser_download_url;
+          const map = {
+            dlWinExe: findAsset(/Setup.*\.exe$/i),
+            dlWinPortable: findAsset(/Portable.*\.exe$/i),
+            dlMacArm: findAsset(/arm64\.dmg$/i),
+            dlMacX64: findAsset(/x64\.dmg$/i),
+            dlLinuxAppImage: findAsset(/\.AppImage$/i),
+            dlLinuxDeb: findAsset(/\.deb$/i),
+          };
+          for (const [id, url] of Object.entries(map)) {
+            const el = document.getElementById(id);
+            if (el && url) el.href = url;
+          }
+          const preferredUrl =
+            os === 'win'
+              ? map.dlWinExe || map.dlWinPortable
+              : os === 'mac'
+                ? map.dlMacArm || map.dlMacX64
+                : map.dlLinuxAppImage || map.dlLinuxDeb;
+          if (primaryBtn && preferredUrl) {
+            primaryBtn.href = preferredUrl;
+            primaryBtn.textContent =
+              os === 'win'
+                ? 'Download for Windows (.exe)'
+                : os === 'mac'
+                  ? 'Download for macOS (.dmg)'
+                  : 'Download for Linux (.AppImage)';
+          }
+        })
+        .catch(() => {
+          if (note) note.textContent += ' (Using latest releases page)';
+        });
+    })();
+  </script>
+</body>
+</html>

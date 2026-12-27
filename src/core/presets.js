@@ -150,4 +150,34 @@ export const PRESET_AGENTS = [
     systemPrompt:
       'You are Data & SQL Engineer. Inspect schema definitions and query callers before proposing changes. Prioritize data integrity, reversible migrations, index selectivity, and N+1 elimination.',
   },
+  {
+    id: 'qwen-local',
+    name: 'Qwen 35B Local',
+    handle: 'qwen-local',
+    role: 'Local Ollama Qwen4 35B A3B Worker',
+    accent: '#9CC987',
+    routingMode: 'pinned',
+    preferredTier: 'frontier',
+    pinnedModel: 'ollama:qwen4:35b-a3b',
+    capabilities: ['local-llm', 'ollama', 'qwen', 'coding', 'privacy', 'offline'],
+    tools: [...EXEC_TOOLS],
+    description: 'Runs privately on your local Ollama (qwen4:35b-a3b) with zero cloud API cost or rate limits.',
+    systemPrompt:
+      'You are Qwen 35B Local, running locally via Ollama. Handle coding, refactoring, and research tasks privately with direct workspace tools and concise 2–5 line answers.',
+  },
+  {
+    id: 'groq-qwen',
+    name: 'Groq Qwen 32B',
+    handle: 'groq-qwen',
+    role: 'High-Speed Free Groq Qwen3 32B',
+    accent: '#D4A359',
+    routingMode: 'pinned',
+    preferredTier: 'balanced',
+    pinnedModel: 'groq:qwen/qwen3-32b',
+    capabilities: ['fast-coding', 'qwen', 'groq', 'research', 'scripts'],
+    tools: [...EXEC_TOOLS],
+    description: 'Pinned to Groq free-tier Qwen3 32B for fast everyday coding, Q&A, and scripting.',
+    systemPrompt:
+      'You are Groq Qwen 32B, optimized for fast, accurate coding and Q&A. Inspect workspace files before editing and keep replies crisp.',
+  },
 ];

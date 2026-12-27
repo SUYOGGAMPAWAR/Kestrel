@@ -1,13 +1,14 @@
 {
-  "name": "kestrel",
+  "name": "kestryn",
   "version": "1.0.0",
-  "description": "Kestrel — Local-first multi-agent desktop workstation with smart routing, debate rooms, and built-in CLI",
+  "description": "Kestryn — Local-first multi-agent desktop workstation with smart routing, debate rooms, and built-in CLI",
   "author": "SUYOGGAMPAWAR <suyoggampa@gmail.com>",
   "license": "MIT",
   "homepage": "https://github.com/SUYOGGAMPAWAR/Kestrel",
   "type": "module",
   "main": "src/desktop/electron_main.js",
   "bin": {
+    "kestryn": "./bin/mausbot.js",
     "kestrel": "./bin/mausbot.js",
     "mausbot": "./bin/mausbot.js"
   },
@@ -15,6 +16,7 @@
     "start": "node bin/mausbot.js app",
     "cli": "node bin/mausbot.js cli",
     "web": "node bin/mausbot.js serve",
+    "web:demo": "KESTRYN_WEB_MODE=1 node bin/mausbot.js serve --lan",
     "lan": "node bin/mausbot.js serve --lan",
     "install:app": "bash bin/install-desktop.sh",
     "dist": "electron-builder --publish never",
@@ -28,8 +30,8 @@
     "electron-builder": "^25.1.8"
   },
   "build": {
-    "appId": "dev.kestrel.Desktop",
-    "productName": "Kestrel",
+    "appId": "dev.kestryn.Desktop",
+    "productName": "Kestryn",
     "asar": true,
     "files": [
       "package.json",
@@ -58,10 +60,10 @@
     "nsis": {
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
-      "artifactName": "Kestrel-Setup-${version}.${ext}"
+      "artifactName": "Kestryn-Setup-${version}.${ext}"
     },
     "portable": {
-      "artifactName": "Kestrel-${version}-Portable.${ext}"
+      "artifactName": "Kestryn-${version}-Portable.${ext}"
     },
     "mac": {
       "icon": "assets/kestrel-512.png",
@@ -77,14 +79,14 @@
           "arch": ["arm64", "x64"]
         }
       ],
-      "artifactName": "Kestrel-${version}-${arch}.${ext}"
+      "artifactName": "Kestryn-${version}-${arch}.${ext}"
     },
     "linux": {
       "icon": "assets/kestrel-512.png",
       "maintainer": "SUYOGGAMPAWAR <suyoggampa@gmail.com>",
       "category": "Development",
       "target": ["AppImage", "deb"],
-      "artifactName": "Kestrel-${version}-${arch}.${ext}"
+      "artifactName": "Kestryn-${version}-${arch}.${ext}"
     }
   },
   "engines": {

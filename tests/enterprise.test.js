@@ -485,3 +485,55 @@ test('production readiness: brotli compression, p95 latency, X-Request-Id, idemp
     fs.rmSync(base, { recursive: true, force: true });
   }
 });
+
+test('web edition blocks desktop-only routes, masks server Gemini key, and includes Qwen/Groq presets', async () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'kestrel-web-ed-'));
+  const homeDir = path.join(base, 'home');
+  const ws = path.join(base, 'ws');
+  fs.mkdirSync(homeDir, { recursive: true });
+  fs.mkdirSync(ws, { recursive: true });
+
+  const { createAppServer } = await import('../src/server.js');
+  const { PRESET_AGENTS } = await import('../src/core/presets.js');
+  const store = new Store({ homeDir, workspaceRoot: ws });
+  store.setApiKey('gemini', 'AIza-server-gemini-secret');
+  store.setApiKey('groq', 'gsk_server_groq_key');
+  store.setGovernance({ apiAuthToken: 'web-test-token' });
+
+  const { server } = createAppServer({ store, webEdition: true });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const addr = server.address();
+  const baseUrl = `http://127.0.0.1:${addr.port}`;
+  const headers = { Authorization: 'Bearer web-test-token', 'Content-Type': 'application/json' };
+
+  try {
+    const stateRes = await fetch(`${baseUrl}/api/state`, { headers });
+    const stateJson = await stateRes.json();
+    assert.equal(stateJson.webEdition, true);
+    assert.equal(stateJson.providers.gemini.configured, false);
+    assert.equal(stateJson.providers.groq.configured, true);
+
+    const termRes = await fetch(`${baseUrl}/api/terminal/exec`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ command: 'ls' }),
+    });
+    assert.equal(termRes.status, 403);
+    const termJson = await termRes.json();
+    assert.equal(termJson.desktopOnly, true);
+
+    const keyRes = await fetch(`${baseUrl}/api/keys`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ providerId: 'groq', apiKey: 'overwrite' }),
+    });
+    assert.equal(keyRes.status, 403);
+
+    assert.ok(PRESET_AGENTS.some((p) => p.id === 'qwen-local' && p.pinnedModel === 'ollama:qwen4:35b-a3b'));
+    assert.ok(PRESET_AGENTS.some((p) => p.id === 'groq-qwen' && p.pinnedModel === 'groq:qwen/qwen3-32b'));
+  } finally {
+    server.closeAllConnections?.();
+    await new Promise((r) => server.close(r));
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});

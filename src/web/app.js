@@ -843,6 +843,21 @@ function renderTopbar() {
         : 'Write a message or task…';
   }
 
+  const isWebEd = Boolean(d.webEdition);
+  const webBadge = el('webEditionBadge');
+  if (webBadge) {
+    webBadge.hidden = !isWebEd;
+    if (isWebEd) {
+      const rem = Math.max(0, (d.webDailyLimit || 15) - (d.webQuotaUsed || 0));
+      webBadge.textContent = state.webByok?.apiKey
+        ? `Web (BYOK) · Get Desktop ↗`
+        : `Web ${rem}/${d.webDailyLimit || 15} · Get Desktop ↗`;
+    }
+  }
+  for (const deskId of ['toggleTerminalBtn', 'openMindMapBtn', 'openGitDiffBtn', 'undoEditBtn', 'redoEditBtn', 'newProjectBtn', 'openPluginsBtn', 'switchWorkspaceBtn']) {
+    if (el(deskId)) el(deskId).hidden = isWebEd;
+  }
+
   const routeWrap = el('routeMenuBtn')?.closest('.route-picker-wrap');
   if (routeWrap) routeWrap.hidden = isImporter;
   if (el('compactBtn')) el('compactBtn').hidden = isImporter;
@@ -2019,6 +2034,7 @@ async function sendPrompt(prompt, attachments = []) {
         mode: ch.kind === 'room' || ch.kind === 'chat' ? state.roomMode : 'direct',
         overrideMode,
         overrideModel,
+        ...(state.data?.webEdition && state.webByok?.apiKey ? { byok: state.webByok } : {}),
       }),
       signal: state.abortController.signal,
     });
@@ -2253,7 +2269,20 @@ function openKeysModal() {
   list.querySelectorAll('.save-key-btn').forEach((btn) => {
     btn.addEventListener('click', async () => {
       const prov = btn.dataset.provider;
-      const val = el(`keyInput-${prov}`).value;
+      const val = el(`keyInput-${prov}`).value.trim();
+      if (state.data?.webEdition) {
+        state.webByok = val ? { providerId: prov, apiKey: val } : null;
+        try {
+          if (state.webByok) sessionStorage.setItem('kestryn.webByok', JSON.stringify(state.webByok));
+          else sessionStorage.removeItem('kestryn.webByok');
+        } catch {
+          // ignore
+        }
+        state.verifyStatus[prov] = { ok: true, message: val ? 'Saved in browser session (BYOK)' : 'Cleared session key' };
+        renderTopbar();
+        openKeysModal();
+        return;
+      }
       const res = await api('/api/keys', { method: 'POST', body: JSON.stringify({ providerId: prov, apiKey: val }) });
       state.data = res.state;
       state.verifyStatus[prov] = null;
@@ -3540,7 +3569,7 @@ function setAuthMode(mode) {
 function syncDesktopShellLock() {
   const locked = Boolean(el('authGate') && !el('authGate').hidden);
   const hasModal = Boolean(document.querySelector('dialog[open]'));
-  document.title = locked ? 'Kestrel [locked]' : hasModal ? 'Kestrel [modal]' : 'Kestrel';
+  document.title = locked ? 'Kestryn [locked]' : hasModal ? 'Kestryn [modal]' : 'Kestryn';
 }
 
 function showAuthGate({ challengeToken = '', email = '', errorMsg = '' } = {}) {

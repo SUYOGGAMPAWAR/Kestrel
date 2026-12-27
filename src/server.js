@@ -200,9 +200,12 @@ async function pickNativeFolder(startDir) {
   return { status: 'error', error: 'No native folder picker available on this system.' };
 }
 
-export function createAppServer({ store, engine } = {}) {
+export function createAppServer({ store, engine, webEdition = false } = {}) {
   const appStore = store || new Store();
   const appEngine = engine || new Engine(appStore);
+  const isWebEdition = Boolean(webEdition || process.env.KESTRYN_WEB_MODE === '1');
+  const webDailyLimit = Math.max(1, Number(process.env.KESTRYN_WEB_DAILY_LIMIT || 15));
+  const webQuotaMap = new Map();
   const pendingApprovals = new Map();
   const pendingTotpChallenges = new Map();
   const pendingOAuthStates = new Map();
@@ -288,12 +291,37 @@ export function createAppServer({ store, engine } = {}) {
     }
   }
 
-  function getClientState(reqUser = null) {
+  function getWebQuotaKey(req) {
+    const u = getRequestUser(req);
+    const day = new Date().toISOString().slice(0, 10);
+    return `${day}:${u?.id || req.socket?.remoteAddress || 'anon'}`;
+  }
+
+  function getWebQuota(req) {
+    const key = getWebQuotaKey(req);
+    const used = webQuotaMap.get(key) || 0;
+    return { used, limit: webDailyLimit, remaining: Math.max(0, webDailyLimit - used) };
+  }
+
+  function consumeWebQuota(req) {
+    const key = getWebQuotaKey(req);
+    if (webQuotaMap.size > 1000) webQuotaMap.clear();
+    webQuotaMap.set(key, (webQuotaMap.get(key) || 0) + 1);
+  }
+
+  function getClientState(reqUser = null, req = null) {
     const extraModels = appStore.getAllModels();
     const seenIds = new Set(MODEL_CATALOG.map((m) => m.id));
     const catalog = [...MODEL_CATALOG, ...extraModels.filter((m) => !seenIds.has(m.id))];
     const scoped = reqUser ? appStore.getUserScopedView(reqUser.id) : null;
+    const providers = appStore.getConfiguredProviders();
+    if (isWebEdition && providers.gemini) {
+      providers.gemini = { configured: false, masked: '', source: 'web-disabled' };
+    }
+    const quota = isWebEdition && req ? getWebQuota(req) : null;
     return {
+      webEdition: isWebEdition,
+      ...(quota ? { webDailyLimit: quota.limit, webQuotaUsed: quota.used } : {}),
       workspaceRoot: appStore.state.workspaceRoot,
       recentWorkspaces: appStore.state.recentWorkspaces || [appStore.state.workspaceRoot],
       projects: scoped ? scoped.projects : appStore.state.projects || [],
@@ -308,7 +336,7 @@ export function createAppServer({ store, engine } = {}) {
       governance: appStore.getPublicGovernance(),
       evalReport: appStore.state.evalReport || null,
       routerLogs: appStore.state.routerLogs,
-      providers: appStore.getConfiguredProviders(),
+      providers,
       providerMeta: PROVIDERS,
       catalog,
       presets: PRESET_AGENTS,
@@ -428,6 +456,28 @@ export function createAppServer({ store, engine } = {}) {
           }
           req._idempotencyKey = fullKey;
           req._idempotencyCache = idempotencyCache;
+        }
+        if (
+          isWebEdition &&
+          (pathname === '/api/terminal/exec' ||
+            pathname === '/api/fs/dirs' ||
+            pathname === '/api/projects' ||
+            pathname.startsWith('/api/projects/') ||
+            pathname === '/api/git/status' ||
+            pathname === '/api/git/diff' ||
+            pathname === '/api/plugins' ||
+            pathname.startsWith('/api/plugins/') ||
+            pathname === '/api/rag/index' ||
+            pathname === '/api/eval/run' ||
+            pathname === '/api/edits/undo' ||
+            pathname === '/api/edits/redo' ||
+            pathname === '/api/mindmap/rebuild' ||
+            (pathname === '/api/keys' && req.method === 'POST'))
+        ) {
+          return sendJson(res, 403, {
+            error: 'Desktop-only feature. Download Kestryn Desktop to unlock local terminal, files, and plugins.',
+            desktopOnly: true,
+          });
         }
       }
 
@@ -689,7 +739,7 @@ export function createAppServer({ store, engine } = {}) {
 
       if (req.method === 'GET' && pathname === '/api/state') {
         const reqUser = getRequestUser(req);
-        return sendJson(res, 200, { ...getClientState(reqUser), editHistory: getEditHistoryStatus(appStore.state.workspaceRoot) }, req);
+        return sendJson(res, 200, { ...getClientState(reqUser, req), editHistory: getEditHistoryStatus(appStore.state.workspaceRoot) }, req);
       }
 
       const threadPageMatch = pathname.match(/^\/api\/threads\/([^/]+)\/messages$/);
@@ -1147,6 +1197,37 @@ export function createAppServer({ store, engine } = {}) {
           : [];
         if (!prompt && !attachments.length) return sendJson(res, 400, { error: 'Prompt or attachment is required' });
 
+        const byok =
+          isWebEdition && body.byok && body.byok.providerId && body.byok.apiKey
+            ? { providerId: String(body.byok.providerId), apiKey: String(body.byok.apiKey).trim() }
+            : null;
+        if (isWebEdition && !byok) {
+          const q = getWebQuota(req);
+          if (q.remaining <= 0) {
+            return sendJson(res, 429, {
+              error: `Daily Web Edition limit reached (${q.limit}/${q.limit}). Paste your own key in API Keys or download Kestryn Desktop for unlimited local use.`,
+              desktopOnly: true,
+            });
+          }
+          consumeWebQuota(req);
+        }
+
+        let turnEngine = appEngine;
+        if (isWebEdition) {
+          const reqStore = Object.create(appStore);
+          reqStore.keys = {
+            ...appStore.keys,
+            gemini: '',
+            ...(byok ? { [byok.providerId]: byok.apiKey } : {}),
+          };
+          reqStore.getApiKey = (pid) => {
+            if (byok && pid === byok.providerId) return byok.apiKey;
+            if (pid === 'gemini') return '';
+            return appStore.getApiKey(pid);
+          };
+          turnEngine = new Engine(reqStore);
+        }
+
         res.writeHead(200, {
           'Content-Type': 'text/event-stream; charset=utf-8',
           'Cache-Control': 'no-cache, no-transform',
@@ -1166,13 +1247,14 @@ export function createAppServer({ store, engine } = {}) {
         }, 10_000);
 
         try {
-          await appEngine.sendMessage({
+          await turnEngine.sendMessage({
             channelId: body.channelId || appStore.state.activeChannelId,
             prompt,
             attachments,
             mode: body.mode || 'direct',
             overrideMode: body.overrideMode,
             overrideModel: body.overrideModel,
+            ...(isWebEdition ? { maxToolRounds: 0 } : {}),
             signal: abortController.signal,
             onEvent: (evt) => writeSse(res, evt.type, evt),
             requestApproval: ({ id, bot, toolCall, previewDiff }) =>
