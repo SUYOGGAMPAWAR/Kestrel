@@ -132,11 +132,6 @@ export const MODEL_CATALOG = [
   { id: 'groq:openai/gpt-oss-120b', rawId: 'openai/gpt-oss-120b', provider: 'groq', tier: 'frontier', label: 'Groq · GPT-OSS 120B', inputPer1M: 0, outputPer1M: 0, contextWindow: 131072 },
   { id: 'groq:llama-3.1-8b-instant', rawId: 'llama-3.1-8b-instant', provider: 'groq', tier: 'fast', label: 'Groq · Llama 3.1 8B', inputPer1M: 0, outputPer1M: 0, contextWindow: 131072 },
 
-  // Local Ollama Qwen defaults
-  { id: 'ollama:qwen4:35b-a3b', rawId: 'qwen4:35b-a3b', provider: 'ollama', tier: 'frontier', label: 'Ollama · Qwen4 35B A3B', inputPer1M: 0, outputPer1M: 0, contextWindow: 65536 },
-  { id: 'ollama:qwen3:32b', rawId: 'qwen3:32b', provider: 'ollama', tier: 'frontier', label: 'Ollama · Qwen3 32B', inputPer1M: 0, outputPer1M: 0, contextWindow: 65536 },
-  { id: 'ollama:qwen2.5-coder:14b', rawId: 'qwen2.5-coder:14b', provider: 'ollama', tier: 'balanced', label: 'Ollama · Qwen 2.5 Coder 14B', inputPer1M: 0, outputPer1M: 0, contextWindow: 65536 },
-
   // Cerebras (fast open-weight inference)
   { id: 'cerebras:gpt-oss-120b', rawId: 'gpt-oss-120b', provider: 'cerebras', tier: 'frontier', label: 'Cerebras · GPT-OSS 120B', inputPer1M: 0, outputPer1M: 0, contextWindow: 131072 },
 
