@@ -631,6 +631,8 @@ test('web edition blocks desktop-only routes, masks server Gemini key, and inclu
     });
     assert.equal(compactRes.status, 403);
 
+    // Clear fake groq key so simulated responder completes offline and emits `done`
+    store.setApiKey('groq', '');
     // Bob's /api/chat/stream `done` SSE event must NOT include Alice's chat
     const streamRes = await fetch(`${baseUrl}/api/chat/stream`, {
       method: 'POST',
