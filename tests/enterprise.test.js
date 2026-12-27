@@ -548,7 +548,7 @@ test('web edition blocks desktop-only routes, masks server Gemini key, and inclu
     assert.ok(PRESET_AGENTS.some((p) => p.id === 'qwen-local' && p.pinnedModel === 'ollama:qwen4:35b-a3b'));
     assert.ok(PRESET_AGENTS.some((p) => p.id === 'groq-qwen' && p.pinnedModel === 'groq:qwen/qwen3-32b'));
 
-    // Firebase Google Auth config + ID token verification
+    // Firebase config route is blocked in webEdition; configure server-side and verify ID token login
     const fbCfgRes = await fetch(`${baseUrl}/api/auth/firebase/config`, {
       method: 'POST',
       headers,
@@ -558,7 +558,12 @@ test('web edition blocks desktop-only routes, masks server Gemini key, and inclu
         projectId: 'kestryn-demo',
       }),
     });
-    assert.equal(fbCfgRes.status, 200);
+    assert.equal(fbCfgRes.status, 403);
+    store.ensureAuthState().firebaseConfig = {
+      apiKey: 'AIzaSyFakeFirebaseKey',
+      authDomain: 'kestryn-demo.firebaseapp.com',
+      projectId: 'kestryn-demo',
+    };
     const origFetch = globalThis.fetch;
     try {
       globalThis.fetch = async (urlArg, opts) => {
