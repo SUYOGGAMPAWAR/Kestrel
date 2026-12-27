@@ -3681,10 +3681,49 @@ function wireAuthEvents() {
 
   el('authTotpBackBtn')?.addEventListener('click', () => showAuthGate());
 
-  el('googleAuthBtn')?.addEventListener('click', () => {
+  el('googleAuthBtn')?.addEventListener('click', async () => {
+    if (el('authError')) el('authError').hidden = true;
+    if (authState.firebaseConfigured && authState.firebaseConfig) {
+      const btn = el('googleAuthBtn');
+      const prevText = btn ? btn.textContent : '';
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = 'Connecting to Google…';
+      }
+      try {
+        const [{ initializeApp, getApps }, { getAuth, GoogleAuthProvider, signInWithPopup }] = await Promise.all([
+          import('https://www.gstatic.com/firebasejs/11.0.2/firebase-app.js'),
+          import('https://www.gstatic.com/firebasejs/11.0.2/firebase-auth.js'),
+        ]);
+        const fbApp = getApps().length ? getApps()[0] : initializeApp(authState.firebaseConfig);
+        const fbAuth = getAuth(fbApp);
+        const cred = await signInWithPopup(fbAuth, new GoogleAuthProvider());
+        const idToken = await cred.user.getIdToken();
+        const res = await api('/api/auth/firebase', {
+          method: 'POST',
+          body: JSON.stringify({ idToken }),
+        });
+        if (res.requiresTotp) {
+          showAuthGate({ challengeToken: res.challengeToken, email: res.email });
+          return;
+        }
+        await finishSignIn();
+      } catch (err) {
+        if (el('authError')) {
+          el('authError').textContent = err.message || 'Firebase Google sign-in failed.';
+          el('authError').hidden = false;
+        }
+      } finally {
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = prevText || 'Continue with Google';
+        }
+      }
+      return;
+    }
     if (!authState.googleConfigured) {
       if (el('authError')) {
-        el('authError').textContent = 'Google OAuth is not configured yet. Sign in with email first, then set GOOGLE_CLIENT_ID & GOOGLE_CLIENT_SECRET in Account & 2FA settings.';
+        el('authError').textContent = 'Google sign-in is not configured yet. Sign in with email first, then add Firebase Google Auth (or Google OAuth) in Account & 2FA settings.';
         el('authError').hidden = false;
       }
       return;
@@ -3770,6 +3809,28 @@ function wireAuthEvents() {
       });
       authState.googleConfigured = Boolean(res.googleConfigured);
       showCompletionToast('Google OAuth saved', authState.googleConfigured ? 'Ready' : 'Incomplete');
+    } catch (err) {
+      if (el('accountError')) {
+        el('accountError').textContent = err.message;
+        el('accountError').hidden = false;
+      }
+    }
+  });
+
+  el('saveFirebaseCfgBtn')?.addEventListener('click', async () => {
+    if (el('accountError')) el('accountError').hidden = true;
+    try {
+      const res = await api('/api/auth/firebase/config', {
+        method: 'POST',
+        body: JSON.stringify({
+          apiKey: el('firebaseApiKeyInput')?.value.trim() || '',
+          authDomain: el('firebaseAuthDomainInput')?.value.trim() || '',
+          projectId: el('firebaseProjectIdInput')?.value.trim() || '',
+        }),
+      });
+      authState.firebaseConfigured = Boolean(res.firebaseConfigured);
+      authState.firebaseConfig = res.firebaseConfig || null;
+      showCompletionToast('Firebase Auth saved', authState.firebaseConfigured ? 'Ready for Google Sign-In' : 'Incomplete');
     } catch (err) {
       if (el('accountError')) {
         el('accountError').textContent = err.message;

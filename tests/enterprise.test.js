@@ -531,6 +531,41 @@ test('web edition blocks desktop-only routes, masks server Gemini key, and inclu
 
     assert.ok(PRESET_AGENTS.some((p) => p.id === 'qwen-local' && p.pinnedModel === 'ollama:qwen4:35b-a3b'));
     assert.ok(PRESET_AGENTS.some((p) => p.id === 'groq-qwen' && p.pinnedModel === 'groq:qwen/qwen3-32b'));
+
+    // Firebase Google Auth config + ID token verification
+    const fbCfgRes = await fetch(`${baseUrl}/api/auth/firebase/config`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        apiKey: 'AIzaSyFakeFirebaseKey',
+        authDomain: 'kestryn-demo.firebaseapp.com',
+        projectId: 'kestryn-demo',
+      }),
+    });
+    assert.equal(fbCfgRes.status, 200);
+    const origFetch = globalThis.fetch;
+    try {
+      globalThis.fetch = async (urlArg, opts) => {
+        if (String(urlArg).includes('identitytoolkit.googleapis.com')) {
+          return new Response(
+            JSON.stringify({ users: [{ localId: 'fb-uid-1', email: 'fb@example.com', displayName: 'Firebase User' }] }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
+        return origFetch(urlArg, opts);
+      };
+      const fbLoginRes = await origFetch(`${baseUrl}/api/auth/firebase`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ idToken: 'mock-firebase-id-token' }),
+      });
+      assert.equal(fbLoginRes.status, 200);
+      const fbLoginJson = await fbLoginRes.json();
+      assert.equal(fbLoginJson.user.email, 'fb@example.com');
+      assert.match(fbLoginRes.headers.get('set-cookie') || '', /kestrel_session=/);
+    } finally {
+      globalThis.fetch = origFetch;
+    }
   } finally {
     server.closeAllConnections?.();
     await new Promise((r) => server.close(r));

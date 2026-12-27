@@ -589,6 +589,16 @@
       </div>
 
       <details class="key-row">
+        <summary style="cursor:pointer;font-size:12.5px;font-weight:500">Firebase Google Auth (Recommended)</summary>
+        <div class="form-stack" style="margin-top:8px">
+          <input id="firebaseApiKeyInput" class="input-control mono" placeholder="FIREBASE_API_KEY (AIza...)" autocomplete="off" />
+          <input id="firebaseAuthDomainInput" class="input-control mono" placeholder="FIREBASE_AUTH_DOMAIN (your-app.firebaseapp.com)" autocomplete="off" />
+          <input id="firebaseProjectIdInput" class="input-control mono" placeholder="FIREBASE_PROJECT_ID" autocomplete="off" />
+          <button type="button" id="saveFirebaseCfgBtn" class="subtle-btn" style="align-self:flex-start">Save Firebase Auth</button>
+        </div>
+      </details>
+
+      <details class="key-row">
         <summary style="cursor:pointer;font-size:12.5px;font-weight:500">Google OAuth Client Settings (optional)</summary>
         <div class="form-stack" style="margin-top:8px">
           <input id="googleClientIdInput" class="input-control mono" placeholder="GOOGLE_CLIENT_ID" autocomplete="off" />

@@ -243,6 +243,15 @@ export function createAppServer({ store, engine, webEdition = false } = {}) {
     return { clientId, clientSecret, configured: Boolean(clientId && clientSecret) };
   }
 
+  function getFirebaseConfig() {
+    const authCfg = appStore.ensureAuthState();
+    const saved = authCfg.firebaseConfig || {};
+    const apiKey = String(process.env.FIREBASE_API_KEY || saved.apiKey || '').trim();
+    const authDomain = String(process.env.FIREBASE_AUTH_DOMAIN || saved.authDomain || '').trim();
+    const projectId = String(process.env.FIREBASE_PROJECT_ID || saved.projectId || '').trim();
+    return { apiKey, authDomain, projectId, configured: Boolean(apiKey && authDomain && projectId) };
+  }
+
   function setSessionCookie(res, token) {
     res.setHeader(
       'Set-Cookie',
@@ -487,6 +496,7 @@ export function createAppServer({ store, engine, webEdition = false } = {}) {
         '/api/auth/login',
         '/api/auth/totp/verify-login',
         '/api/auth/logout',
+        '/api/auth/firebase',
         '/api/auth/google/start',
         '/api/auth/google/callback',
       ]);
@@ -534,10 +544,13 @@ export function createAppServer({ store, engine, webEdition = false } = {}) {
           }
         }
         const google = getGoogleConfig();
+        const fb = getFirebaseConfig();
         return sendJson(res, 200, {
           authenticated: Boolean(user),
           hasUsers: appStore.hasAnyUser(),
           googleConfigured: google.configured,
+          firebaseConfigured: fb.configured,
+          firebaseConfig: fb.configured ? { apiKey: fb.apiKey, authDomain: fb.authDomain, projectId: fb.projectId } : null,
           user,
           apiToken: user ? appStore.getGovernance().apiAuthToken || '' : '',
         });
@@ -648,12 +661,72 @@ export function createAppServer({ store, engine, webEdition = false } = {}) {
       }
 
       if (req.method === 'POST' && pathname === '/api/auth/google/config') {
+        if (!requireOwner(req, res)) return;
         const body = await readJsonBody(req);
         const authCfg = appStore.ensureAuthState();
         authCfg.googleClientId = String(body.clientId || '').trim();
         authCfg.googleClientSecret = String(body.clientSecret || '').trim();
         appStore.saveState();
         return sendJson(res, 200, { ok: true, googleConfigured: getGoogleConfig().configured });
+      }
+
+      if (req.method === 'POST' && pathname === '/api/auth/firebase/config') {
+        if (!requireOwner(req, res)) return;
+        const body = await readJsonBody(req);
+        const authCfg = appStore.ensureAuthState();
+        authCfg.firebaseConfig = {
+          apiKey: String(body.apiKey || '').trim(),
+          authDomain: String(body.authDomain || '').trim(),
+          projectId: String(body.projectId || '').trim(),
+        };
+        appStore.saveState();
+        const fb = getFirebaseConfig();
+        return sendJson(res, 200, {
+          ok: true,
+          firebaseConfigured: fb.configured,
+          firebaseConfig: fb.configured ? { apiKey: fb.apiKey, authDomain: fb.authDomain, projectId: fb.projectId } : null,
+        });
+      }
+
+      if (req.method === 'POST' && pathname === '/api/auth/firebase') {
+        const fb = getFirebaseConfig();
+        if (!fb.configured) {
+          return sendJson(res, 400, { error: 'Firebase Google Auth is not configured yet.' });
+        }
+        const body = await readJsonBody(req);
+        const idToken = String(body.idToken || '').trim();
+        if (!idToken) return sendJson(res, 400, { error: 'Firebase idToken is required.' });
+        try {
+          const verifyRes = await fetch(
+            `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(fb.apiKey)}`,
+            {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ idToken }),
+            }
+          );
+          const verifyJson = await verifyRes.json();
+          const fbUser = verifyJson?.users?.[0];
+          if (!verifyRes.ok || !fbUser?.email) {
+            throw new Error(verifyJson?.error?.message || 'Invalid Firebase ID token.');
+          }
+          const user = appStore.upsertGoogleUser({
+            email: fbUser.email,
+            name: fbUser.displayName || '',
+            googleId: fbUser.localId || '',
+          });
+          if (user.totpEnabled && user.totpSecret) {
+            const challengeToken = crypto.randomBytes(20).toString('hex');
+            pendingTotpChallenges.set(challengeToken, { userId: user.id, expiresAt: Date.now() + 5 * 60_000 });
+            return sendJson(res, 200, { requiresTotp: true, challengeToken, email: user.email });
+          }
+          appStore.ensureAuthState().desktopActiveUserId = user.id;
+          const sessionToken = appStore.createSession(user.id);
+          setSessionCookie(res, sessionToken);
+          return sendJson(res, 200, { ok: true, user: appStore.sanitizeUser(user) });
+        } catch (err) {
+          return sendJson(res, 401, { error: err.message });
+        }
       }
 
       if (req.method === 'GET' && pathname === '/api/auth/google/start') {
