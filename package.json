@@ -1,6 +1,6 @@
 {
   "name": "kestryn",
-  "version": "1.0.12",
+  "version": "1.0.13",
   "description": "Kestryn — Local-first multi-agent desktop workstation with smart routing, debate rooms, and built-in CLI",
   "author": "SUYOGGAMPAWAR <suyoggampa@gmail.com>",
   "license": "MIT",
@@ -49,11 +49,15 @@
       "target": [
         {
           "target": "nsis",
-          "arch": ["x64"]
+          "arch": [
+            "x64"
+          ]
         },
         {
           "target": "portable",
-          "arch": ["x64"]
+          "arch": [
+            "x64"
+          ]
         }
       ]
     },
@@ -72,11 +76,17 @@
       "target": [
         {
           "target": "dmg",
-          "arch": ["arm64", "x64"]
+          "arch": [
+            "arm64",
+            "x64"
+          ]
         },
         {
           "target": "zip",
-          "arch": ["arm64", "x64"]
+          "arch": [
+            "arm64",
+            "x64"
+          ]
         }
       ],
       "artifactName": "Kestryn-${version}-${arch}.${ext}"
@@ -85,7 +95,10 @@
       "icon": "assets/kestrel-512.png",
       "maintainer": "SUYOGGAMPAWAR <suyoggampa@gmail.com>",
       "category": "Development",
-      "target": ["AppImage", "deb"],
+      "target": [
+        "AppImage",
+        "deb"
+      ],
       "artifactName": "Kestryn-${version}-${arch}.${ext}"
     }
   },
