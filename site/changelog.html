@@ -116,6 +116,11 @@
           .replace(/`([^`]+)`/g, '<code class="inline-code">$1</code>');
 
       const FALLBACK_NOTES = {
+        '1.0.19': [
+          '**Temporary agents from chat:** Use `/temp <task>` or `"use a temporary agent to ..."` — spawns an ephemeral agent and deletes it automatically when done.',
+          '**Linux `K` dock icon:** Added `StartupWMClass=kestryn` and `app.setDesktopName` so GNOME/KDE docks show the `K` icon.',
+          '**UI & CSS polish:** Fixed duplicated auth CSS, duplicate Inspector IDs, Electron `will-navigate` guard, and WCAG contrast.',
+        ],
         '1.0.18': [
           '**Dedicated update page:** Clicking the in-app `Update` button now opens `update.html` with release notes and OS-detected downloads.',
           '**macOS & Linux fixes:** Ad-hoc signed macOS `.app` (`codesign`) + `xattr` instructions, and enabled external link / auth popups in the GTK4 launcher.',
@@ -138,7 +143,7 @@
           .filter(
             (l) =>
               l &&
-              !/^##\s*(Downloads|Full Changelog)/i.test(l) &&
+              !/^##\s*(Downloads|Full Changelog|What's Changed)/i.test(l) &&
               !/^\*\*Full Changelog\*\*/i.test(l) &&
               !/^[-*]\s*\*\*(Windows|macOS|Linux):\*\*/i.test(l) &&
               !/Verify any installer/i.test(l)
