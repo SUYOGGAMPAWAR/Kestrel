@@ -141,8 +141,8 @@ function runPickerCmd(cmd, args, timeoutMs = 120000) {
   });
 }
 
-async function pickNativeFolder(startDir) {
-  const initial = startDir && fs.existsSync(startDir) ? path.resolve(startDir) : os.homedir();
+async function pickNativeFolder(_startDir) {
+  const initial = os.homedir();
   const withSlash = initial.endsWith(path.sep) ? initial : `${initial}${path.sep}`;
   const candidates =
     process.platform === 'darwin'
@@ -159,7 +159,7 @@ async function pickNativeFolder(startDir) {
               [
                 '-NoProfile',
                 '-Command',
-                `Add-Type -AssemblyName System.Windows.Forms; $f = New-Object System.Windows.Forms.FolderBrowserDialog; $f.SelectedPath = '${initial.replace(/'/g, "''")}'; if ($f.ShowDialog() -eq 'OK') { Write-Output $f.SelectedPath }`,
+                `Add-Type -AssemblyName System.Windows.Forms; $f = New-Object System.Windows.Forms.FolderBrowserDialog; $f.RootFolder = [System.Environment+SpecialFolder]::MyComputer; if ($f.ShowDialog() -eq 'OK') { Write-Output $f.SelectedPath }`,
               ],
             ],
           ]
