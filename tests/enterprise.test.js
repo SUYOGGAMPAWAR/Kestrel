@@ -901,3 +901,80 @@ test('phase 3 enterprise RBAC: viewer is read-only, admin updates user roles, an
     fs.rmSync(base, { recursive: true, force: true });
   }
 });
+
+test('enterprise OIDC SSO: discovery, auth redirect, and callback session creation', async () => {
+  const { base, homeDir, workspaceRoot } = makeTempDirs();
+  const prevIssuer = process.env.OIDC_ISSUER;
+  const prevCid = process.env.OIDC_CLIENT_ID;
+  const prevCsec = process.env.OIDC_CLIENT_SECRET;
+
+  const mockIdp = http.createServer((req, res) => {
+    const u = new URL(req.url, 'http://127.0.0.1');
+    if (u.pathname === '/.well-known/openid-configuration') {
+      const port = mockIdp.address().port;
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(
+        JSON.stringify({
+          authorization_endpoint: `http://127.0.0.1:${port}/authorize`,
+          token_endpoint: `http://127.0.0.1:${port}/token`,
+          userinfo_endpoint: `http://127.0.0.1:${port}/userinfo`,
+        })
+      );
+      return;
+    }
+    if (u.pathname === '/token') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ access_token: 'oidc_tok_123' }));
+      return;
+    }
+    if (u.pathname === '/userinfo') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ sub: 'entra-u1', email: 'sso@corp.dev', name: 'SSO User' }));
+      return;
+    }
+    res.writeHead(404).end();
+  });
+  await new Promise((r) => mockIdp.listen(0, '127.0.0.1', r));
+  const idpPort = mockIdp.address().port;
+
+  process.env.OIDC_ISSUER = `http://127.0.0.1:${idpPort}`;
+  process.env.OIDC_CLIENT_ID = 'kestryn-corp';
+  process.env.OIDC_CLIENT_SECRET = 'kestryn-secret';
+
+  const store = new Store({ homeDir, workspaceRoot });
+  const { server } = await startServer({ port: 0, host: '127.0.0.1', store });
+  try {
+    const baseUrl = `http://127.0.0.1:${server.address().port}`;
+    const startRes = await fetch(`${baseUrl}/api/auth/oidc/start`, { redirect: 'manual' });
+    assert.equal(startRes.status, 302);
+    const loc = new URL(startRes.headers.get('location'));
+    assert.equal(loc.pathname, '/authorize');
+    const stateParam = loc.searchParams.get('state');
+    assert.ok(stateParam);
+
+    const cbRes = await fetch(`${baseUrl}/api/auth/oidc/callback?code=ok_code&state=${encodeURIComponent(stateParam)}`, {
+      redirect: 'manual',
+    });
+    assert.equal(cbRes.status, 302);
+    const cookie = cbRes.headers.get('set-cookie').split(';')[0];
+    assert.match(cookie, /^kestrel_session=/);
+
+    const statusRes = await fetch(`${baseUrl}/api/auth/status`, { headers: { cookie } });
+    const statusJson = await statusRes.json();
+    assert.equal(statusJson.authenticated, true);
+    assert.equal(statusJson.user.email, 'sso@corp.dev');
+    assert.equal(statusJson.oidcConfigured, true);
+  } finally {
+    if (prevIssuer === undefined) delete process.env.OIDC_ISSUER;
+    else process.env.OIDC_ISSUER = prevIssuer;
+    if (prevCid === undefined) delete process.env.OIDC_CLIENT_ID;
+    else process.env.OIDC_CLIENT_ID = prevCid;
+    if (prevCsec === undefined) delete process.env.OIDC_CLIENT_SECRET;
+    else process.env.OIDC_CLIENT_SECRET = prevCsec;
+    server.closeAllConnections?.();
+    await new Promise((r) => server.close(r));
+    mockIdp.closeAllConnections?.();
+    await new Promise((r) => mockIdp.close(r));
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});

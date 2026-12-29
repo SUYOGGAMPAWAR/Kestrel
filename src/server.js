@@ -249,6 +249,15 @@ export function createAppServer({ store, engine, webEdition = false } = {}) {
     return { clientId, clientSecret, configured: Boolean(clientId && clientSecret) };
   }
 
+  function getOidcConfig() {
+    const authCfg = appStore.ensureAuthState();
+    const saved = authCfg.oidcConfig || {};
+    const issuer = String(process.env.OIDC_ISSUER || saved.issuer || '').trim().replace(/\/+$/, '');
+    const clientId = String(process.env.OIDC_CLIENT_ID || saved.clientId || '').trim();
+    const clientSecret = String(process.env.OIDC_CLIENT_SECRET || saved.clientSecret || '').trim();
+    return { issuer, clientId, clientSecret, configured: Boolean(issuer && clientId && clientSecret) };
+  }
+
   function getFirebaseConfig() {
     const authCfg = appStore.ensureAuthState();
     const saved = authCfg.firebaseConfig || {};
@@ -488,7 +497,7 @@ export function createAppServer({ store, engine, webEdition = false } = {}) {
           req._idempotencyCache = idempotencyCache;
         }
         const WEB_ALLOWED = [
-          /^\/api\/auth\/(status|register|login|logout|firebase|google\/(start|callback)|totp\/[\w-]+)$/,
+          /^\/api\/auth\/(status|register|login|logout|firebase|(google|oidc)\/(start|callback)|totp\/[\w-]+)$/,
           /^\/api\/state$/,
           /^\/api\/chat\/stream$/,
           /^\/api\/chats(\/[^/]+)?$/,
@@ -510,6 +519,8 @@ export function createAppServer({ store, engine, webEdition = false } = {}) {
         '/api/auth/firebase',
         '/api/auth/google/start',
         '/api/auth/google/callback',
+        '/api/auth/oidc/start',
+        '/api/auth/oidc/callback',
       ]);
 
       if (
@@ -560,6 +571,7 @@ export function createAppServer({ store, engine, webEdition = false } = {}) {
           authenticated: Boolean(user),
           hasUsers: appStore.hasAnyUser(),
           googleConfigured: google.configured,
+          oidcConfigured: getOidcConfig().configured,
           firebaseConfigured: fb.configured,
           firebaseConfig: fb.configured ? { apiKey: fb.apiKey, authDomain: fb.authDomain, projectId: fb.projectId } : null,
           user,
@@ -738,6 +750,90 @@ export function createAppServer({ store, engine, webEdition = false } = {}) {
         } catch (err) {
           return sendJson(res, 401, { error: err.message });
         }
+      }
+
+      if (req.method === 'GET' && pathname === '/api/auth/oidc/start') {
+        const oidc = getOidcConfig();
+        if (!oidc.configured) {
+          res.writeHead(302, { Location: '/?authError=oidc_not_configured' });
+          res.end();
+          return;
+        }
+        try {
+          const discRes = await fetch(`${oidc.issuer}/.well-known/openid-configuration`);
+          if (!discRes.ok) throw new Error('OIDC discovery failed');
+          const disc = await discRes.json();
+          const origin = `http://${req.headers.host || '127.0.0.1'}`;
+          const redirectUri = `${origin}/api/auth/oidc/callback`;
+          const oauthState = crypto.randomBytes(16).toString('hex');
+          pendingOAuthStates.set(oauthState, { redirectUri, oidc: disc, expiresAt: Date.now() + 10 * 60_000 });
+          const authUrl = new URL(disc.authorization_endpoint);
+          authUrl.searchParams.set('client_id', oidc.clientId);
+          authUrl.searchParams.set('redirect_uri', redirectUri);
+          authUrl.searchParams.set('response_type', 'code');
+          authUrl.searchParams.set('scope', 'openid email profile');
+          authUrl.searchParams.set('state', oauthState);
+          res.writeHead(302, { Location: authUrl.toString() });
+          res.end();
+        } catch {
+          res.writeHead(302, { Location: '/?authError=oidc_failed' });
+          res.end();
+        }
+        return;
+      }
+
+      if (req.method === 'GET' && pathname === '/api/auth/oidc/callback') {
+        const oidc = getOidcConfig();
+        const code = url.searchParams.get('code') || '';
+        const oauthState = url.searchParams.get('state') || '';
+        const stateEntry = pendingOAuthStates.get(oauthState);
+        pendingOAuthStates.delete(oauthState);
+        if (!oidc.configured || !code || !stateEntry || stateEntry.expiresAt < Date.now() || !stateEntry.oidc) {
+          res.writeHead(302, { Location: '/?authError=oidc_failed' });
+          res.end();
+          return;
+        }
+        try {
+          const tokenRes = await fetch(stateEntry.oidc.token_endpoint, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: new URLSearchParams({
+              code,
+              client_id: oidc.clientId,
+              client_secret: oidc.clientSecret,
+              redirect_uri: stateEntry.redirectUri,
+              grant_type: 'authorization_code',
+            }),
+          });
+          const tokenData = await tokenRes.json();
+          if (!tokenRes.ok || !tokenData.access_token) throw new Error('OIDC token exchange failed');
+          const profileRes = await fetch(stateEntry.oidc.userinfo_endpoint, {
+            headers: { Authorization: `Bearer ${tokenData.access_token}` },
+          });
+          const profile = await profileRes.json();
+          if (!profileRes.ok || !profile.email) throw new Error('OIDC userinfo missing email');
+          const user = appStore.upsertGoogleUser({
+            email: profile.email,
+            name: profile.name || '',
+            googleId: profile.sub || '',
+          });
+          if (user.totpEnabled && user.totpSecret) {
+            const challengeToken = crypto.randomBytes(20).toString('hex');
+            pendingTotpChallenges.set(challengeToken, { userId: user.id, expiresAt: Date.now() + 5 * 60_000 });
+            res.writeHead(302, { Location: `/?totpChallenge=${encodeURIComponent(challengeToken)}&email=${encodeURIComponent(user.email)}` });
+            res.end();
+            return;
+          }
+          appStore.ensureAuthState().desktopActiveUserId = user.id;
+          const sessionToken = appStore.createSession(user.id);
+          setSessionCookie(res, sessionToken);
+          res.writeHead(302, { Location: '/' });
+          res.end();
+        } catch {
+          res.writeHead(302, { Location: '/?authError=oidc_failed' });
+          res.end();
+        }
+        return;
       }
 
       if (req.method === 'GET' && pathname === '/api/auth/google/start') {

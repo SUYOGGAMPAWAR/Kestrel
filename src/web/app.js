@@ -1523,15 +1523,19 @@ function renderMessages() {
             })
             .join('\n')}</pre>`
         : `<pre class="tool-args">${escapeHtml(JSON.stringify(ap.toolCall.args, null, 2))}</pre>`;
+      const riskHtml = ap.risk?.risky
+        ? `<div class="inline-error" style="margin:6px 0"><strong>High-risk (${escapeHtml(ap.risk.category || 'policy')}):</strong> ${escapeHtml(ap.risk.reason || 'Requires explicit approval')}</div>`
+        : '';
       card.innerHTML = `
         <div class="tool-card-head">
           <strong>Approval required: ${escapeHtml(ap.bot.name)} wants to run <span class="mono">${escapeHtml(ap.toolCall.name)}</span></strong>
         </div>
+        ${riskHtml}
         ${previewHtml}
         <div class="approval-actions">
-          <button type="button" class="primary-btn" data-decision="once">Allow once</button>
-          <button type="button" class="subtle-btn" data-decision="always">Allow in session</button>
-          <button type="button" class="danger-btn" data-decision="deny">Deny</button>
+          <button type="button" class="primary-btn" data-decision="once">Approve</button>
+          ${ap.risk?.risky ? '' : '<button type="button" class="subtle-btn" data-decision="always">Allow in session</button>'}
+          <button type="button" class="danger-btn" data-decision="deny">Reject</button>
         </div>
       `;
       card.querySelectorAll('button').forEach((btn) => {
