@@ -671,11 +671,10 @@ test('security & smart keys: encrypted keys.json, scrubbed shell env, smart key 
 
     // 2. executeShellCommand scrubs API keys from child env
     process.env.GROQ_API_KEY = 'gsk_should_not_leak_to_shell';
-    const shellRes = await executeShellCommand('node -p "Boolean(process.env.GROQ_API_KEY)"', {
+    const shellRes = await executeShellCommand('node -e "process.exit(process.env.GROQ_API_KEY?2:0)"', {
       cwd: workspaceRoot,
     });
     assert.equal(shellRes.exitCode, 0);
-    assert.equal(shellRes.stdout.trim(), 'false');
     if (prevGroq === undefined) delete process.env.GROQ_API_KEY;
     else process.env.GROQ_API_KEY = prevGroq;
 
