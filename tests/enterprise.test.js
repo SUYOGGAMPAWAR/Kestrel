@@ -8,8 +8,8 @@ import { Store } from '../src/core/store.js';
 import { buildRagIndex, queryRagIndex } from '../src/core/rag.js';
 import { applyGovernanceToRequest, redactSensitiveText } from '../src/core/governance.js';
 import { runEvaluationSuite } from '../src/core/eval.js';
-import { runToolCall } from '../src/core/tools.js';
-import { invokeModel, createProviderError } from '../src/core/providers.js';
+import { runToolCall, executeShellCommand } from '../src/core/tools.js';
+import { invokeModel, createProviderError, detectAndSaveApiKey, detectLocalModels } from '../src/core/providers.js';
 import { startServer } from '../src/server.js';
 
 function makeTempDirs() {
@@ -649,6 +649,74 @@ test('web edition blocks desktop-only routes, masks server Gemini key, and inclu
   } finally {
     server.closeAllConnections?.();
     await new Promise((r) => server.close(r));
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test('security & smart keys: encrypted keys.json, scrubbed shell env, smart key detection, and local model import', async () => {
+  const { base, homeDir, workspaceRoot } = makeTempDirs();
+  const prevFetch = globalThis.fetch;
+  const prevGroq = process.env.GROQ_API_KEY;
+  try {
+    // 1. keys.json is encrypted at rest and decrypted on reload
+    const store = new Store({ homeDir, workspaceRoot });
+    const secretKey = 'gsk_secret_test_1234567890abcdef';
+    store.setApiKey('groq', secretKey);
+    const rawKeysFile = fs.readFileSync(store.keysPath, 'utf8');
+    const parsedKeys = JSON.parse(rawKeysFile);
+    assert.equal(parsedKeys.v, 1);
+    assert.equal(rawKeysFile.includes(secretKey), false);
+    const reloaded = new Store({ homeDir, workspaceRoot });
+    assert.equal(reloaded.getApiKey('groq'), secretKey);
+
+    // 2. executeShellCommand scrubs API keys from child env
+    process.env.GROQ_API_KEY = 'gsk_should_not_leak_to_shell';
+    const shellRes = await executeShellCommand('node -e "console.log(process.env.GROQ_API_KEY || \'SCRUBBED\')"', {
+      cwd: workspaceRoot,
+    });
+    assert.equal(shellRes.exitCode, 0);
+    assert.equal(shellRes.stdout.trim(), 'SCRUBBED');
+
+    // 3. detectAndSaveApiKey rejects invalid keys without saving, and auto-detects valid Groq key
+    globalThis.fetch = async (url, init = {}) => {
+      const target = String(url);
+      if (target.includes('api.groq.com/openai/v1/models')) {
+        const auth = init.headers?.Authorization || init.headers?.authorization || '';
+        if (auth === 'Bearer gsk_valid_key_999999999999') {
+          return new Response(JSON.stringify({ data: [{ id: 'openai/gpt-oss-120b' }] }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          });
+        }
+        return new Response(JSON.stringify({ error: { message: 'Invalid API key' } }), { status: 401 });
+      }
+      if (target.includes('127.0.0.1:11434/api/tags')) {
+        return new Response(JSON.stringify({ models: [{ name: 'qwen3:8b' }] }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      return new Response('{}', { status: 404 });
+    };
+
+    const store2 = new Store({ homeDir: path.join(base, 'home2'), workspaceRoot });
+    const badRes = await detectAndSaveApiKey('gsk_invalid_key_000000000000', store2);
+    assert.equal(badRes.ok, false);
+    assert.equal(store2.getApiKey('groq'), '');
+
+    const goodRes = await detectAndSaveApiKey('gsk_valid_key_999999999999', store2);
+    assert.equal(goodRes.ok, true);
+    assert.equal(goodRes.providerId, 'groq');
+    assert.equal(store2.getApiKey('groq'), 'gsk_valid_key_999999999999');
+
+    // 4. detectLocalModels imports local Ollama models
+    const localRes = await detectLocalModels(store2);
+    assert.equal(localRes.ok, true);
+    assert.ok(localRes.models.some((m) => m.providerId === 'ollama' && m.modelId === 'qwen3:8b'));
+  } finally {
+    globalThis.fetch = prevFetch;
+    if (prevGroq === undefined) delete process.env.GROQ_API_KEY;
+    else process.env.GROQ_API_KEY = prevGroq;
     fs.rmSync(base, { recursive: true, force: true });
   }
 });

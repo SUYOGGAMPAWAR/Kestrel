@@ -332,7 +332,16 @@
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg>
         </button>
       </div>
-      <p class="modal-desc">Stored locally in <code class="mono">~/.mausbot/keys.json</code> with mode 0600, or inherited from environment variables.</p>
+      <p class="modal-desc">Paste any valid API key — Kestryn auto-detects the provider, verifies it, and encrypts it locally (<code class="mono">0600</code>). Or click <strong>+ Local</strong> to import installed Ollama/local models.</p>
+      <div class="key-row" style="margin-bottom:10px">
+        <div class="key-row-controls">
+          <label for="smartKeyInput" class="sr-only">Paste API key</label>
+          <input id="smartKeyInput" type="password" class="input-control mono" placeholder="Paste API key (Groq, Gemini, OpenAI, OpenRouter, NVIDIA…)" autocomplete="off" spellcheck="false" />
+          <button type="button" id="smartKeyAddBtn" class="primary-btn">Verify &amp; Add</button>
+          <button type="button" id="detectLocalBtn" class="subtle-btn" title="Scan and import locally installed Ollama / Unsloth / LM Studio models">+ Local</button>
+        </div>
+        <div id="smartKeyStatus" class="mono" style="font-size:11.5px;margin-top:6px" hidden></div>
+      </div>
       <div id="keysList" class="keys-list"></div>
     </form>
   </dialog>

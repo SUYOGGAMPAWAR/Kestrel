@@ -2225,71 +2225,134 @@ function openKeysModal() {
   const list = el('keysList');
   const providers = state.data.providers || {};
   const meta = state.data.providerMeta || {};
-  list.innerHTML = '';
+  const statusEl = el('smartKeyStatus');
+  const smartInput = el('smartKeyInput');
+  const addBtn = el('smartKeyAddBtn');
+  const localBtn = el('detectLocalBtn');
 
-  for (const [id, info] of Object.entries(meta)) {
+  const setSmartStatus = (ok, msg) => {
+    if (!statusEl) return;
+    if (!msg) {
+      statusEl.hidden = true;
+      return;
+    }
+    statusEl.textContent = msg;
+    statusEl.style.color = ok ? 'var(--ok)' : 'var(--danger)';
+    statusEl.hidden = false;
+  };
+
+  if (addBtn && !addBtn.dataset.wired) {
+    addBtn.dataset.wired = '1';
+    addBtn.addEventListener('click', async () => {
+      const val = smartInput?.value.trim() || '';
+      if (!val) {
+        setSmartStatus(false, 'Paste an API key first.');
+        return;
+      }
+      addBtn.disabled = true;
+      addBtn.textContent = 'Verifying…';
+      setSmartStatus(true, '');
+      try {
+        if (state.data?.webEdition) {
+          const prov = val.startsWith('gsk_')
+            ? 'groq'
+            : val.startsWith('sk-or-')
+              ? 'openrouter'
+              : val.startsWith('AIza')
+                ? 'gemini'
+                : 'openai';
+          state.webByok = { providerId: prov, apiKey: val };
+          try {
+            sessionStorage.setItem('kestryn.webByok', JSON.stringify(state.webByok));
+          } catch {}
+          if (smartInput) smartInput.value = '';
+          setSmartStatus(true, `Saved ${prov} key for this browser session.`);
+          renderTopbar();
+          openKeysModal();
+          return;
+        }
+        const res = await api('/api/keys/detect', {
+          method: 'POST',
+          body: JSON.stringify({ apiKey: val }),
+        });
+        state.data = res.state;
+        state.verifyStatus[res.providerId] = { ok: true, message: res.message };
+        if (smartInput) smartInput.value = '';
+        setSmartStatus(true, `Added ${res.providerName}: ${res.message}`);
+        renderAll();
+        openKeysModal();
+      } catch (err) {
+        setSmartStatus(false, err.message);
+      } finally {
+        addBtn.disabled = false;
+        addBtn.textContent = 'Verify & Add';
+      }
+    });
+  }
+
+  if (localBtn && !localBtn.dataset.wired) {
+    localBtn.dataset.wired = '1';
+    localBtn.hidden = Boolean(state.data?.webEdition);
+    localBtn.addEventListener('click', async () => {
+      localBtn.disabled = true;
+      localBtn.textContent = 'Scanning…';
+      setSmartStatus(true, '');
+      try {
+        const res = await api('/api/keys/local', { method: 'POST', body: '{}' });
+        state.data = res.state;
+        state.verifyStatus.ollama = { ok: true, message: res.message };
+        setSmartStatus(true, res.message);
+        renderAll();
+        openKeysModal();
+      } catch (err) {
+        setSmartStatus(false, err.message);
+      } finally {
+        localBtn.disabled = false;
+        localBtn.textContent = '+ Local';
+      }
+    });
+  }
+
+  list.innerHTML = '';
+  const catalog = state.data.catalog || [];
+  const activeIds = Object.keys(meta).filter((id) => {
+    const st = providers[id];
+    const hasLocalModels = (id === 'ollama' || id === 'unsloth') && catalog.some((m) => m.provider === id);
+    return st?.configured || hasLocalModels;
+  });
+
+  if (!activeIds.length) {
+    list.innerHTML = '<p class="modal-desc">No providers connected yet. Paste any API key above or click <strong>+ Local</strong> to import local models.</p>';
+  }
+
+  for (const id of activeIds) {
+    const info = meta[id];
     const status = providers[id] || { configured: false, source: 'none', masked: '' };
     const verifyMsg = state.verifyStatus[id];
-    const placeholder =
-      id === 'ollama'
-        ? 'Paste OLLAMA_API_KEY (cloud) or http://127.0.0.1:11434 (local)…'
-        : id === 'groq'
-          ? 'Paste GROQ_API_KEY (free, no card at console.groq.com)…'
-          : id === 'nvidia'
-            ? 'Paste nvapi-… key (free, no card at build.nvidia.com)…'
-            : id === 'mistral'
-              ? 'Paste MISTRAL_API_KEY (free Experiment tier at console.mistral.ai)…'
-              : id === 'cerebras'
-                ? 'Paste CEREBRAS_API_KEY (cloud.cerebras.ai)…'
-                : id === 'openrouter'
-                  ? 'Paste OPENROUTER_API_KEY (:free models at openrouter.ai)…'
-                  : `Paste ${info.envKey}…`;
+    const importedModels = catalog.filter((m) => m.provider === id && (id === 'ollama' || id === 'unsloth' || id === 'openrouter' || id === 'groq'));
+    const modelPreview =
+      (id === 'ollama' || id === 'unsloth') && importedModels.length
+        ? `<div class="cap-pills" style="margin-top:6px">${importedModels.slice(0, 6).map((m) => `<span class="cap-pill mono">${escapeHtml(m.rawId || m.id)}</span>`).join('')}</div>`
+        : '';
 
     const row = document.createElement('div');
     row.className = 'key-row';
     row.innerHTML = `
       <div class="key-row-head">
         <span>${escapeHtml(info.name)}</span>
-        <span class="mono" style="font-size:11.5px;color:${status.configured ? 'var(--ok)' : 'var(--text-muted)'}">
-          ${status.configured ? `${escapeHtml(status.masked)} (${escapeHtml(status.source)})` : id === 'ollama' ? 'Click Test for local' : 'Not set'}
+        <span class="mono" style="font-size:11.5px;color:var(--ok)">
+          ${status.configured ? `${escapeHtml(status.masked || 'connected')} (${escapeHtml(status.source)})` : `${importedModels.length} local models`}
         </span>
       </div>
-      <div class="key-row-controls">
-        <label for="keyInput-${id}" class="sr-only">${escapeHtml(info.name)} configuration</label>
-        <input id="keyInput-${id}" type="password" class="input-control mono" placeholder="${escapeHtml(placeholder)}" autocomplete="off" spellcheck="false" />
-        <button type="button" class="primary-btn save-key-btn" data-provider="${id}">Save</button>
+      <div class="key-row-controls" style="justify-content:flex-end">
         <button type="button" class="subtle-btn test-key-btn" data-provider="${id}">Test</button>
-        <button type="button" class="danger-btn rm-key-btn" data-provider="${id}">Clear</button>
+        <button type="button" class="danger-btn rm-key-btn" data-provider="${id}">Remove</button>
       </div>
+      ${modelPreview}
       ${verifyMsg ? `<div class="mono" style="font-size:11.5px;color:${verifyMsg.ok ? 'var(--ok)' : 'var(--danger)'}">${escapeHtml(verifyMsg.message)}</div>` : ''}
     `;
     list.appendChild(row);
   }
-
-  list.querySelectorAll('.save-key-btn').forEach((btn) => {
-    btn.addEventListener('click', async () => {
-      const prov = btn.dataset.provider;
-      const val = el(`keyInput-${prov}`).value.trim();
-      if (state.data?.webEdition) {
-        state.webByok = val ? { providerId: prov, apiKey: val } : null;
-        try {
-          if (state.webByok) sessionStorage.setItem('kestryn.webByok', JSON.stringify(state.webByok));
-          else sessionStorage.removeItem('kestryn.webByok');
-        } catch {
-          // ignore
-        }
-        state.verifyStatus[prov] = { ok: true, message: val ? 'Saved in browser session (BYOK)' : 'Cleared session key' };
-        renderTopbar();
-        openKeysModal();
-        return;
-      }
-      const res = await api('/api/keys', { method: 'POST', body: JSON.stringify({ providerId: prov, apiKey: val }) });
-      state.data = res.state;
-      state.verifyStatus[prov] = null;
-      renderSidebar();
-      openKeysModal();
-    });
-  });
 
   list.querySelectorAll('.test-key-btn').forEach((btn) => {
     btn.addEventListener('click', async () => {

@@ -236,12 +236,35 @@ export class Store {
     }
   }
 
+  getKeystoreSecret() {
+    const keyFile = path.join(this.homeDir, '.keystore.key');
+    if (fs.existsSync(keyFile)) {
+      try {
+        const hex = fs.readFileSync(keyFile, 'utf8').trim();
+        if (/^[0-9a-f]{64}$/i.test(hex)) return Buffer.from(hex, 'hex');
+      } catch {
+        // regenerate below if unreadable
+      }
+    }
+    const secret = crypto.randomBytes(32);
+    fs.writeFileSync(keyFile, secret.toString('hex'), { mode: 0o600 });
+    return secret;
+  }
+
   loadKeys() {
     if (!fs.existsSync(this.keysPath)) {
       return {};
     }
     try {
-      return JSON.parse(fs.readFileSync(this.keysPath, 'utf8')) || {};
+      const parsed = JSON.parse(fs.readFileSync(this.keysPath, 'utf8')) || {};
+      if (parsed && parsed.v === 1 && parsed.iv && parsed.tag && parsed.data) {
+        const secret = this.getKeystoreSecret();
+        const decipher = crypto.createDecipheriv('aes-256-gcm', secret, Buffer.from(parsed.iv, 'hex'));
+        decipher.setAuthTag(Buffer.from(parsed.tag, 'hex'));
+        const plain = Buffer.concat([decipher.update(Buffer.from(parsed.data, 'hex')), decipher.final()]).toString('utf8');
+        return JSON.parse(plain) || {};
+      }
+      return parsed;
     } catch {
       try {
         fs.copyFileSync(this.keysPath, `${this.keysPath}.corrupt-${Date.now()}.bak`);
@@ -250,6 +273,20 @@ export class Store {
       }
       return {};
     }
+  }
+
+  saveKeysEncrypted() {
+    const secret = this.getKeystoreSecret();
+    const iv = crypto.randomBytes(12);
+    const cipher = crypto.createCipheriv('aes-256-gcm', secret, iv);
+    const enc = Buffer.concat([cipher.update(JSON.stringify(this.keys), 'utf8'), cipher.final()]);
+    const payload = {
+      v: 1,
+      iv: iv.toString('hex'),
+      tag: cipher.getAuthTag().toString('hex'),
+      data: enc.toString('hex'),
+    };
+    this.writeJson(this.keysPath, payload, 0o600);
   }
 
   writeJson(filePath, data, mode = 0o600) {
@@ -285,7 +322,7 @@ export class Store {
   }
 
   saveKeys() {
-    this.writeJson(this.keysPath, this.keys, 0o600);
+    this.saveKeysEncrypted();
   }
 
   recordWorkspace(dirPath) {

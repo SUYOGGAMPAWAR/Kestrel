@@ -13,7 +13,7 @@ import { generateAgentSpec } from './core/factory.js';
 import { verifyApiRequestAuth } from './core/governance.js';
 import { PRESET_AGENTS } from './core/presets.js';
 import { installPluginFromSource, installPluginsFromSource } from './core/plugins.js';
-import { verifyProvider } from './core/providers.js';
+import { detectAndSaveApiKey, detectLocalModels, verifyProvider } from './core/providers.js';
 import { buildRagIndex, queryRagIndex } from './core/rag.js';
 import { Store } from './core/store.js';
 import { buildOtpAuthUri, generateTotpSecret, parseCookies, verifyTotpCode } from './core/auth.js';
@@ -1209,6 +1209,27 @@ export function createAppServer({ store, engine, webEdition = false } = {}) {
         const roomId = decodeURIComponent(roomMatch[1]);
         appStore.deleteRoom(roomId);
         return sendJson(res, 200, { ok: true, state: getClientState() });
+      }
+
+      if (req.method === 'POST' && pathname === '/api/keys/detect') {
+        if (!requireOwner(req, res)) return;
+        const body = await readJsonBody(req);
+        const out = await detectAndSaveApiKey(body.apiKey, appStore);
+        return sendJson(res, out.ok ? 200 : 400, {
+          ...out,
+          providers: appStore.getConfiguredProviders(),
+          state: getClientState(),
+        });
+      }
+
+      if (req.method === 'POST' && pathname === '/api/keys/local') {
+        if (!requireOwner(req, res)) return;
+        const out = await detectLocalModels(appStore);
+        return sendJson(res, out.ok ? 200 : 404, {
+          ...out,
+          providers: appStore.getConfiguredProviders(),
+          state: getClientState(),
+        });
       }
 
       if (req.method === 'POST' && pathname === '/api/keys') {

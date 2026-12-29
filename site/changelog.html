@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>What's New in Kestryn — Release Notes</title>
+  <meta name="description" content="Release notes and updates for Kestryn across Windows, macOS, and Linux." />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <header class="site-header">
+    <div class="container nav-row">
+      <a href="./index.html" class="brand">
+        <span class="brand-badge" aria-hidden="true">
+          <svg width="16" height="16" viewBox="0 0 128 128" fill="none">
+            <rect x="34" y="28" width="14" height="72" rx="3" fill="#E4E1DA"/>
+            <polygon points="54,63 84,28 98,28 68,64 98,100 83,100" fill="#9E978B"/>
+          </svg>
+        </span>
+        <span>Kestryn</span>
+      </a>
+      <nav class="nav-links" aria-label="Primary">
+        <a class="nav-link" href="./index.html#downloads">Download</a>
+        <a class="nav-link" href="./index.html#models">Models</a>
+        <a class="nav-link" href="./changelog.html">Release Notes</a>
+        <a class="btn btn-primary" href="./index.html#downloads">Get Kestryn</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div class="container">
+        <span class="hero-meta mono">Changelog · Desktop &amp; CLI</span>
+        <h1>What's new in Kestryn</h1>
+        <p class="hero-copy">
+          Every release ships verified builds for Windows, macOS, and Linux. Your chats, accounts, and encrypted keys stay intact when updating.
+        </p>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="container">
+        <div class="card featured">
+          <div class="card-head">
+            <h3>v1.0.13 — Smart API key bar, local model auto-import, and encrypted keystore</h3>
+            <span class="mono tag-ok">Next release</span>
+          </div>
+          <p><strong>Single API key bar:</strong> Paste any key (Groq, Gemini, OpenAI, Anthropic, OpenRouter, NVIDIA, Mistral, Cerebras, Z.AI); Kestryn detects the provider, verifies the key live, and rejects invalid keys.</p>
+          <p><strong>+ Local auto-import:</strong> One click scans local Ollama, Unsloth/vLLM, and LM Studio ports and imports installed models automatically.</p>
+          <p><strong>Security hardening:</strong> Encrypted <code class="inline-code">keys.json</code> at rest (AES-256-GCM), scrubbed API key env vars from shell tool subprocesses, and native dark Electron frames on Windows and macOS.</p>
+          <p><strong>Google Sign-In:</strong> Built-in Firebase Google Auth account selector and quieter topbar chrome.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="container">
+        <div class="card">
+          <div class="card-head">
+            <h3>v1.0.12 — Active Groq models, privacy isolation, and update check</h3>
+            <span class="mono">Current release</span>
+          </div>
+          <p><strong>Groq model refresh:</strong> Switched default Groq routing to <code class="inline-code">openai/gpt-oss-120b</code> (balanced) and <code class="inline-code">openai/gpt-oss-20b</code> (fast), replacing retired models.</p>
+          <p><strong>Update notice &amp; support:</strong> Added non-blocking GitHub Release update detection in the topbar and a sidebar bug report link.</p>
+          <p><strong>Web Edition isolation:</strong> Strict route allowlist, persistent IP + user daily quota, and per-user stream state isolation.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="container">
+        <div class="card">
+          <div class="card-head">
+            <h3>v1.0.7 — Kestryn rename, Brotli compression, and Gemini schema fix</h3>
+            <span class="mono">Previous</span>
+          </div>
+          <p><strong>Performance &amp; reliability:</strong> Added Brotli/Gzip compression, p95 latency metrics, <code class="inline-code">Idempotency-Key</code> replay protection, and fixed Gemini <code class="inline-code">create_document</code> tool schema validation.</p>
+          <p><strong>UI &amp; plugins:</strong> Searchable <code class="inline-code">@agents</code> popover, skeleton loaders, optimistic message rendering, and mixed <code class="inline-code">.git</code> + named bundle plugin imports.</p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="container site-footer">
+    <span>Kestryn · MIT License · Keys, chats, and files stay local on your machine</span>
+    <span class="mono footer-links">
+      <a href="./index.html">Home</a>
+      <a href="https://github.com/SUYOGGAMPAWAR/Kestrel/issues/new" target="_blank" rel="noreferrer">Report a bug</a>
+      <a href="https://github.com/SUYOGGAMPAWAR/Kestrel" target="_blank" rel="noreferrer">GitHub</a>
+    </span>
+  </footer>
+</body>
+</html>

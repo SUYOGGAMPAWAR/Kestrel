@@ -577,16 +577,21 @@ export function executeShellCommand(command, { cwd, timeoutMs = 60000, onData, s
   return new Promise((resolve) => {
     const start = Date.now();
     const isWin = process.platform === 'win32';
+    const safeEnv = {};
+    for (const [k, v] of Object.entries(process.env)) {
+      if (/(_API_KEY|_SECRET|_TOKEN|^FIREBASE_|^GOOGLE_CLIENT_|^KESTREL_|^KESTRYN_)/i.test(k)) continue;
+      safeEnv[k] = v;
+    }
     const unixShell = !isWin && fs.existsSync('/bin/bash') ? '/bin/bash' : '/bin/sh';
     const child = isWin
       ? spawn(process.env.COMSPEC || 'cmd.exe', ['/d', '/s', '/c', command], {
           cwd: cwd || process.cwd(),
-          env: process.env,
+          env: safeEnv,
           windowsHide: true,
         })
       : spawn(unixShell, [unixShell.endsWith('bash') ? '-lc' : '-c', command], {
           cwd: cwd || process.cwd(),
-          env: process.env,
+          env: safeEnv,
           detached: true,
         });
 

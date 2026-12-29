@@ -761,25 +761,6 @@ export async function verifyProvider(providerId, store) {
   const meta = PROVIDERS[providerId];
   if (!meta) throw new Error(`Unknown provider: ${providerId}`);
 
-  if (providerId === 'custom' || providerId === 'unsloth') {
-    const target = store.getCustomTarget(providerId);
-    if (!target.apiKey) {
-      return callSimulated({ bot, route: { ...route, simulated: true }, messages: prepared, onToken });
-    }
-    return callOpenAiCompatible({
-      providerId,
-      apiKey: target.apiKey,
-      customBaseUrl: target.baseUrl,
-      modelId: route.model.id,
-      rawModelId: route.model.rawId,
-      system: gov.system,
-      messages: gov.messages,
-      tools,
-      onToken,
-      signal,
-    });
-  }
-
   const apiKey = store.getApiKey(providerId);
   if (meta.requiresKey && !apiKey) {
     return { ok: false, providerId, message: `No key configured for ${meta.name}.`, models: [] };
@@ -980,4 +961,128 @@ export async function verifyProvider(providerId, store) {
   } finally {
     clearTimeout(timer);
   }
+}
+
+export function guessProvidersFromApiKey(rawInput) {
+  const key = String(rawInput || '').trim();
+  if (!key) return [];
+  if (/^https?:\/\/.+\|.+/i.test(key)) return ['custom'];
+  if (/^AIza[0-9A-Za-z_-]{20,}$/.test(key) || /^AQ\./.test(key)) return ['gemini'];
+  if (/^sk-ant-/i.test(key)) return ['anthropic'];
+  if (/^sk-or-/i.test(key)) return ['openrouter'];
+  if (/^gsk_/i.test(key)) return ['groq'];
+  if (/^nvapi-/i.test(key)) return ['nvidia'];
+  if (/^csk-/i.test(key)) return ['cerebras'];
+  if (/^sk-(?:proj-|svcacct-|[A-Za-z0-9_-]{20,})/.test(key)) return ['openai'];
+  // Ambiguous keys (Mistral, Z.AI, etc.): probe in order
+  return ['mistral', 'zai', 'openai', 'openrouter'];
+}
+
+export async function detectAndSaveApiKey(rawInput, store) {
+  const cleanKey = String(rawInput || '').trim();
+  if (cleanKey.length < 12) {
+    return { ok: false, error: 'Key looks too short. Paste a valid provider API key.' };
+  }
+  const candidates = guessProvidersFromApiKey(cleanKey);
+  const errors = [];
+
+  for (const providerId of candidates) {
+    const tempStore = Object.create(store);
+    tempStore.getApiKey = (pid) => (pid === providerId ? cleanKey : '');
+    tempStore.getCustomTarget = (pid) => {
+      if (pid === providerId) {
+        const parts = cleanKey.split('|').map((s) => s.trim());
+        if (parts.length >= 2 && /^https?:\/\//i.test(parts[0])) {
+          return { baseUrl: parts[0].replace(/\/+$/, ''), apiKey: parts[1], modelId: parts[2] || '' };
+        }
+      }
+      return store.getCustomTarget(pid);
+    };
+    let discovered = [];
+    tempStore.setDiscoveredModels = (_pid, list) => {
+      discovered = Array.isArray(list) ? list : [];
+    };
+
+    const res = await verifyProvider(providerId, tempStore);
+    if (res.ok) {
+      store.setApiKey(providerId, cleanKey);
+      if (discovered.length) {
+        store.setDiscoveredModels(providerId, discovered);
+      }
+      return {
+        ok: true,
+        providerId,
+        providerName: PROVIDERS[providerId]?.name || providerId,
+        message: res.message,
+        models: res.models || discovered,
+      };
+    }
+    errors.push(`${PROVIDERS[providerId]?.name || providerId}: ${res.message}`);
+  }
+
+  return {
+    ok: false,
+    error: `Could not verify API key (${errors[0] || 'invalid or unreachable'}). Only valid keys are saved.`,
+  };
+}
+
+export async function detectLocalModels(store) {
+  const discoveredAll = [];
+  const sources = [];
+
+  // 1. Check Local Ollama (default 127.0.0.1:11434 or configured host)
+  const ollamaRes = await verifyProvider('ollama', store);
+  if (ollamaRes.ok && ollamaRes.models?.length) {
+    discoveredAll.push(...ollamaRes.models);
+    sources.push(`Ollama (${ollamaRes.models.length})`);
+  }
+
+  // 2. Probe common local OpenAI-compatible runtimes (Unsloth/vLLM :8000, LM Studio :1234)
+  for (const [port, label] of [
+    [8000, 'Unsloth'],
+    [1234, 'LM Studio'],
+  ]) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 1800);
+    try {
+      const res = await fetch(`http://127.0.0.1:${port}/v1/models`, { signal: controller.signal });
+      if (res.ok) {
+        const json = await res.json().catch(() => ({}));
+        const models = (json.data || []).slice(0, 14).map((m) => ({
+          id: `unsloth:${m.id}`,
+          rawId: m.id,
+          provider: 'unsloth',
+          tier: 'balanced',
+          label: `${label} · ${m.id}`,
+          inputPer1M: 0,
+          outputPer1M: 0,
+          contextWindow: Number(m.context_window) || 65536,
+        }));
+        if (models.length) {
+          store.setApiKey('unsloth', `http://127.0.0.1:${port}/v1|local|${models[0].rawId}`);
+          store.setDiscoveredModels('unsloth', models);
+          discoveredAll.push(...models);
+          sources.push(`${label} (${models.length})`);
+        }
+      }
+    } catch {
+      // runtime not running on this port
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  if (!discoveredAll.length) {
+    return {
+      ok: false,
+      models: [],
+      message: 'No local models detected. Start Ollama (ollama serve) or pull a model (ollama pull qwen2.5-coder:7b) and retry.',
+    };
+  }
+
+  return {
+    ok: true,
+    models: discoveredAll,
+    message: `Imported ${discoveredAll.length} local model${discoveredAll.length === 1 ? '' : 's'} from ${sources.join(', ')}`,
+  };
 }
