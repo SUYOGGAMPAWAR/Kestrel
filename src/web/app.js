@@ -2782,6 +2782,7 @@ function wireEvents() {
   });
 
   const SLASH_COMMANDS = [
+    { cmd: '/temp', desc: 'Spawn a temporary one-off agent (auto-deletes when done)' },
     { cmd: '/init', desc: 'Generate KESTREL.md project memory' },
     { cmd: '/plan', desc: 'Read-only planning mode for next task' },
     { cmd: '/review', desc: 'Review git diff for bugs & security' },

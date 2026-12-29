@@ -96,6 +96,12 @@
       "icon": "assets/kestrel-512.png",
       "maintainer": "SUYOGGAMPAWAR <suyoggampa@gmail.com>",
       "category": "Development",
+      "desktop": {
+        "entry": {
+          "Name": "Kestryn",
+          "StartupWMClass": "kestryn"
+        }
+      },
       "target": [
         "AppImage",
         "deb"

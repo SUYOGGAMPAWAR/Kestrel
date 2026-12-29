@@ -7,6 +7,10 @@ import { Store } from '../core/store.js';
 import { startServer } from '../server.js';
 
 const { app, BrowserWindow, Menu, shell, dialog, nativeTheme } = electron;
+app.setName('Kestryn');
+if (process.platform === 'linux' && typeof app.setDesktopName === 'function') {
+  app.setDesktopName('kestryn.desktop');
+}
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ICON_PATH = path.resolve(__dirname, '../../assets/kestrel-512.png');
