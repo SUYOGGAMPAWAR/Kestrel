@@ -131,6 +131,18 @@ async function createWindow() {
     return { action: 'deny' };
   });
 
+  mainWindow.webContents.on('will-navigate', (event, navUrl) => {
+    if (
+      /^https?:\/\//i.test(navUrl) &&
+      !navUrl.startsWith(serverHandle.url) &&
+      !navUrl.startsWith(localOrigin) &&
+      !/^https:\/\/(accounts\.google\.com|[^/]+\.(?:firebaseapp|web)\.app)\//i.test(navUrl)
+    ) {
+      event.preventDefault();
+      shell.openExternal(navUrl);
+    }
+  });
+
   mainWindow.webContents.on('context-menu', (_event, params) => {
     const menu = Menu.buildFromTemplate([
       ...(params.isEditable

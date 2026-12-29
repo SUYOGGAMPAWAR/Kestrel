@@ -224,7 +224,7 @@ class KestrelWindow(Adw.ApplicationWindow):
         term_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         term_bar.add_css_class("term-toolbar")
 
-        self.btn_cli_tab = Gtk.Button(label="Kestrel CLI")
+        self.btn_cli_tab = Gtk.Button(label="Kestryn CLI")
         self.btn_cli_tab.add_css_class("tab-btn")
         self.btn_cli_tab.add_css_class("active")
 

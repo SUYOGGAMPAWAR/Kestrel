@@ -2042,3 +2042,41 @@ test('text-only OpenAI-compatible models flatten image attachments to string and
     fs.rmSync(base, { recursive: true, force: true });
   }
 });
+
+test('chat-driven temporary agent (/temp or natural phrase) executes task and auto-deletes afterward', async () => {
+  const { base, homeDir, workspaceRoot } = makeTempDirs();
+  const originalFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = async (url) => {
+      if (String(url).includes('/chat/completions')) {
+        return new Response(
+          'data: ' + JSON.stringify({ choices: [{ delta: { content: 'Temporary task completed.' }, finish_reason: 'stop' }] }) + '\n\ndata: [DONE]\n\n',
+          { status: 200, headers: { 'content-type': 'text/event-stream' } }
+        );
+      }
+      return new Response('{}', { status: 404 });
+    };
+
+    const store = new Store({ homeDir, workspaceRoot });
+    store.setApiKey('groq', 'gsk_temp_agent_test_123456');
+    const initialBotCount = store.state.bots.length;
+    const engine = new Engine(store);
+    const statuses = [];
+
+    const msgs = await engine.sendMessage({
+      channelId: 'thread-coder',
+      prompt: 'use a temporary agent to audit README.md',
+      onEvent: (e) => {
+        if (e.type === 'bot_status') statuses.push(e.status);
+      },
+    });
+
+    assert.equal(msgs[0].content, 'Temporary task completed.');
+    assert.ok(statuses.some((s) => /Spawned temporary agent @temp-/.test(s)));
+    assert.equal(store.state.bots.length, initialBotCount);
+    assert.equal(store.state.bots.some((b) => String(b.handle || '').startsWith('temp-')), false);
+  } finally {
+    globalThis.fetch = originalFetch;
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});

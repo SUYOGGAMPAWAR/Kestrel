@@ -20,9 +20,7 @@
         <span>Kestryn</span>
       </a>
       <nav class="nav-links" aria-label="Primary">
-        <a class="nav-link" href="./index.html#downloads">Download</a>
         <a class="nav-link" href="./index.html#models">Models</a>
-        <a class="nav-link" href="./changelog.html">Release Notes</a>
         <a class="btn btn-primary" href="./index.html#downloads">Get Kestryn</a>
       </nav>
     </div>
@@ -46,22 +44,7 @@
             <h3 id="latestRelTitle">Latest release — loading…</h3>
             <span class="mono tag-ok" id="latestRelTag">Latest</span>
           </div>
-          <p>Fetching the latest release notes and changes from GitHub…</p>
-        </div>
-      </div>
-    </section>
-
-    <section class="section">
-      <div class="container">
-        <div class="card">
-          <div class="card-head">
-            <h3>v1.0.17 — Update page, macOS signing, Linux link fix, and Google Sign-In popup fix</h3>
-            <span class="mono">Archive</span>
-          </div>
-          <p><strong>Dedicated update page:</strong> Clicking the in-app <code class="inline-code">Update</code> button opens <a href="./update.html">update.html</a> with release notes and direct OS-detected installer downloads.</p>
-          <p><strong>macOS packaging:</strong> Ad-hoc signed the macOS <code class="inline-code">.app</code> bundle (<code class="inline-code">codesign</code>) and documented <code class="inline-code">xattr -cr /Applications/Kestryn.app</code> for browser-quarantined downloads.</p>
-          <p><strong>Linux GTK launcher:</strong> Added <code class="inline-code">WebKit.WebView</code> external link and auth popup handling so <code class="inline-code">Update</code> and <code class="inline-code">Report bug</code> open in your browser.</p>
-          <p><strong>Google Sign-In fix:</strong> Switched Electron's local origin to <code class="inline-code">localhost</code> and allowed <code class="inline-code">about:blank</code> popups for Firebase Google Auth.</p>
+          <p id="latestRelStatus">Fetching the latest release notes and changes from GitHub…</p>
         </div>
       </div>
     </section>
@@ -193,7 +176,14 @@
             })
             .join('');
         })
-        .catch(() => {});
+        .catch(() => {
+          const title = document.getElementById('latestRelTitle');
+          const status = document.getElementById('latestRelStatus');
+          if (title) title.textContent = 'Latest releases on GitHub';
+          if (status) {
+            status.innerHTML = 'Could not load live release notes right now. <a href="https://github.com/SUYOGGAMPAWAR/Kestrel/releases" target="_blank" rel="noreferrer">View all releases on GitHub ↗</a>';
+          }
+        });
     })();
   </script>
 </body>

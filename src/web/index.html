@@ -195,10 +195,8 @@
             <div class="composer-inner">
               <div id="mentionBar" class="mention-bar" hidden></div>
               <div id="workflowBar" class="mention-bar">
-                <button type="button" class="quiet-chip" data-workflow="/review">Review Diff</button>
                 <button type="button" class="quiet-chip" data-workflow="Write unit tests for the recent changes and run npm test">Write Tests</button>
                 <button type="button" class="quiet-chip" data-workflow="Audit the active project for security, SSRF, and auth edge cases">Security Audit</button>
-                <button type="button" class="quiet-chip" data-workflow="/graph">Architecture Map</button>
               </div>
               <div id="slashMenu" class="popover-menu slash-menu" role="listbox" aria-label="Slash commands" hidden></div>
               <div class="composer-box">
@@ -286,20 +284,6 @@
       <div class="inspector-footer">
         <button id="clearThreadBtn" type="button" class="danger-btn">Clear chat</button>
         <button id="saveBotBtn" type="button" class="primary-btn">Save changes</button>
-        <button id="openAccountBtn" type="button" class="keys-btn">
-          <span class="status-dot" id="accountStatusDot" aria-hidden="true"></span>
-          <span class="keys-btn-text">
-            <strong>Account &amp; 2FA</strong>
-            <small id="accountStatusSub">Sign in…</small>
-          </span>
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
-            <path d="M9 18l6-6-6-6"/>
-          </svg>
-        </button>
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:4px 4px 0;font-size:11px;color:var(--text-muted)">
-          <span title="API keys and chats stay local on your machine; cloud calls redact detected secrets.">Local-first · Secrets redacted</span>
-          <a href="https://github.com/SUYOGGAMPAWAR/Kestrel/issues/new" target="_blank" rel="noreferrer" style="color:var(--text-secondary);text-decoration:none">Report bug ↗</a>
-        </div>
       </div>
     </aside>
   </div>

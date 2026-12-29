@@ -95,24 +95,16 @@ jobs:
         if: needs.prepare.outputs.is_tag == 'false'
         run: |
           VER="${{ needs.prepare.outputs.version }}"
+          BUILT_SHA="${{ needs.prepare.outputs.sha }}"
           npm version "$VER" --no-git-tag-version --allow-same-version
-          node -e "
-            const fs = require('fs');
-            const p = 'site/changelog.html';
-            if (fs.existsSync(p)) {
-              let h = fs.readFileSync(p, 'utf8');
-              h = h.replace('<span class=\"mono tag-ok\">Next release</span>', '<span class=\"mono tag-ok\">Latest</span>');
-              fs.writeFileSync(p, h);
-            }
-          "
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add package.json site/changelog.html
+          git add package.json
           [ -f package-lock.json ] && git add package-lock.json || true
           git commit -m "chore(release): v${VER} [skip ci]"
           git pull --rebase origin main
           git push origin main
-          git tag -f "v${VER}"
+          git tag -f "v${VER}" "$BUILT_SHA"
           git push -f origin "v${VER}"
       - uses: actions/download-artifact@v4
         with:

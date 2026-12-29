@@ -8,7 +8,7 @@
   --border-strong: #3C3832;
   --text-primary: #ECE8DF;
   --text-secondary: #ABA498;
-  --text-muted: #767067;
+  --text-muted: #938C82;
   --accent: #D4A359;
   --accent-hover: #DFB16B;
   --accent-tint: rgba(212, 163, 89, 0.12);
@@ -1889,7 +1889,7 @@ body.mac-electron select {
     flex-wrap: wrap;
     gap: 8px;
   }
-  .topbar-right {
+  .topbar-actions {
     width: 100%;
     overflow-x: auto;
     padding-bottom: 2px;
@@ -2344,296 +2344,6 @@ body.desktop-mode #toggleTerminalBtn {
   flex-direction: column-reverse;
 }
 
-.toast-stack .auth-gate {
-  position: fixed;
-  inset: 0;
-  z-index: 120;
-  background: rgba(12, 11, 10, 0.94);
-  backdrop-filter: blur(8px);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 20px;
-}
-
-.auth-gate[hidden] {
-  display: none;
-}
-
-.auth-card {
-  width: min(420px, 100%);
-  padding: 24px;
-  border-radius: 12px;
-  border: 1px solid var(--border-strong);
-  background: var(--surface-1);
-  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.7);
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  animation: kestrelCardEnter 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
-}
-
-.auth-card .segmented-row {
-  display: flex;
-  width: 100%;
-}
-
-.auth-card .segmented-row .seg-btn {
-  flex: 1;
-  text-align: center;
-  justify-content: center;
-}
-
-.auth-card .seg-btn:focus:not(:focus-visible) {
-  outline: none;
-}
-
-@keyframes kestrelCardEnter {
-  from {
-    opacity: 0;
-    transform: translateY(6px) scale(0.985);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0) scale(1);
-  }
-}
-
-.auth-brand {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-
-.auth-divider {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  color: var(--text-muted);
-  font-size: 11.5px;
-}
-
-.auth-divider::before,
-.auth-divider::after {
-  content: '';
-  flex: 1;
-  height: 1px;
-  background: var(--border);
-}
-
-.completion-toast {
-  position: static;
-  margin-top: -26px;
-  transform: scale(0.96);
-  transition: margin 140ms cubic-bezier(0.2, 0.9, 0.3, 1), transform 140ms cubic-bezier(0.2, 0.9, 0.3, 1), opacity 120ms ease;
-}
-
-.toast-stack .completion-toast:last-child {
-  margin-top: 0;
-  transform: scale(1);
-}
-
-.toast-stack:hover .auth-gate {
-  position: fixed;
-  inset: 0;
-  z-index: 120;
-  background: rgba(12, 11, 10, 0.94);
-  backdrop-filter: blur(8px);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 20px;
-}
-
-.auth-gate[hidden] {
-  display: none;
-}
-
-.auth-card {
-  width: min(420px, 100%);
-  padding: 24px;
-  border-radius: 12px;
-  border: 1px solid var(--border-strong);
-  background: var(--surface-1);
-  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.7);
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  animation: kestrelCardEnter 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
-}
-
-.auth-card .segmented-row {
-  display: flex;
-  width: 100%;
-}
-
-.auth-card .segmented-row .seg-btn {
-  flex: 1;
-  text-align: center;
-  justify-content: center;
-}
-
-.auth-card .seg-btn:focus:not(:focus-visible) {
-  outline: none;
-}
-
-@keyframes kestrelCardEnter {
-  from {
-    opacity: 0;
-    transform: translateY(6px) scale(0.985);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0) scale(1);
-  }
-}
-
-.auth-brand {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-
-.auth-divider {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  color: var(--text-muted);
-  font-size: 11.5px;
-}
-
-.auth-divider::before,
-.auth-divider::after {
-  content: '';
-  flex: 1;
-  height: 1px;
-  background: var(--border);
-}
-
-.completion-toast {
-  margin-top: 8px;
-  transform: scale(1);
-}
-
-.toast-stack .completion-toast.toast-leaving {
-  opacity: 0;
-  transform: translateY(4px) scale(0.96);
-}
-
-.check-draw-circle {
-  stroke-dasharray: 64;
-  stroke-dashoffset: 64;
-  animation: kestrelStrokeDraw 170ms cubic-bezier(0.2, 0.9, 0.3, 1) forwards;
-}
-
-.check-draw-tick {
-  stroke-dasharray: 20;
-  stroke-dashoffset: 20;
-  animation: kestrelStrokeDraw 140ms cubic-bezier(0.2, 0.9, 0.3, 1) 90ms forwards;
-}
-
-@keyframes kestrelStrokeDraw {
-  to { stroke-dashoffset: 0; }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .nav-item-btn:hover,
-  .project-folder-row:hover,
-  .key-row:hover,
-  .preset-row:hover,
-  .starter-row:hover,
-  .quiet-chip:hover {
-    transform: none;
-  }
-  .pulse-confirm,
-  .check-draw-circle,
-  .check-draw-tick {
-    animation: none;
-    stroke-dashoffset: 0;
-  }
-  .row-collapsing,
-  .toast-stack .auth-gate {
-  position: fixed;
-  inset: 0;
-  z-index: 120;
-  background: rgba(12, 11, 10, 0.94);
-  backdrop-filter: blur(8px);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 20px;
-}
-
-.auth-gate[hidden] {
-  display: none;
-}
-
-.auth-card {
-  width: min(420px, 100%);
-  padding: 24px;
-  border-radius: 12px;
-  border: 1px solid var(--border-strong);
-  background: var(--surface-1);
-  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.7);
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  animation: kestrelCardEnter 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
-}
-
-.auth-card .segmented-row {
-  display: flex;
-  width: 100%;
-}
-
-.auth-card .segmented-row .seg-btn {
-  flex: 1;
-  text-align: center;
-  justify-content: center;
-}
-
-.auth-card .seg-btn:focus:not(:focus-visible) {
-  outline: none;
-}
-
-@keyframes kestrelCardEnter {
-  from {
-    opacity: 0;
-    transform: translateY(6px) scale(0.985);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0) scale(1);
-  }
-}
-
-.auth-brand {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-
-.auth-divider {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  color: var(--text-muted);
-  font-size: 11.5px;
-}
-
-.auth-divider::before,
-.auth-divider::after {
-  content: '';
-  flex: 1;
-  height: 1px;
-  background: var(--border);
-}
-
-.completion-toast {
-    transition: none;
-  }
-}
-
 .auth-gate {
   position: fixed;
   inset: 0;
@@ -2689,6 +2399,17 @@ body.desktop-mode #toggleTerminalBtn {
   }
 }
 
+@keyframes kestrelMsgIn {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
 .auth-brand {
   display: flex;
   align-items: center;
@@ -2712,10 +2433,7 @@ body.desktop-mode #toggleTerminalBtn {
 }
 
 .completion-toast {
-  position: fixed;
-  right: 20px;
-  bottom: 20px;
-  z-index: 95;
+  position: relative;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -2726,11 +2444,64 @@ body.desktop-mode #toggleTerminalBtn {
   color: var(--text-primary);
   box-shadow: 0 10px 28px rgba(0, 0, 0, 0.48);
   cursor: pointer;
+  margin-top: -26px;
+  transform: scale(0.96);
+  transition: margin 140ms cubic-bezier(0.2, 0.9, 0.3, 1), transform 140ms cubic-bezier(0.2, 0.9, 0.3, 1), opacity 120ms ease;
   animation: kestrelMsgIn 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.toast-stack .completion-toast:last-child,
+.toast-stack:hover .completion-toast {
+  margin-top: 8px;
+  transform: scale(1);
+}
+
+.toast-stack .completion-toast.toast-leaving {
+  opacity: 0;
+  transform: translateY(4px) scale(0.96);
 }
 
 .completion-toast[hidden] {
   display: none;
+}
+
+.check-draw-circle {
+  stroke-dasharray: 64;
+  stroke-dashoffset: 64;
+  animation: kestrelStrokeDraw 170ms cubic-bezier(0.2, 0.9, 0.3, 1) forwards;
+}
+
+.check-draw-tick {
+  stroke-dasharray: 20;
+  stroke-dashoffset: 20;
+  animation: kestrelStrokeDraw 140ms cubic-bezier(0.2, 0.9, 0.3, 1) 90ms forwards;
+}
+
+@keyframes kestrelStrokeDraw {
+  to { stroke-dashoffset: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nav-item-btn:hover,
+  .project-folder-row:hover,
+  .key-row:hover,
+  .preset-row:hover,
+  .starter-row:hover,
+  .quiet-chip:hover {
+    transform: none;
+  }
+  .pulse-confirm,
+  .check-draw-circle,
+  .check-draw-tick,
+  .auth-card,
+  .completion-toast {
+    animation: none;
+    stroke-dashoffset: 0;
+    transition: none;
+  }
+  .row-collapsing {
+    transition: none;
+  }
 }
 
 .completion-toast-icon {

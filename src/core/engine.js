@@ -50,6 +50,28 @@ const RESPONDER_RULES = [
   '- Keep it short (2-5 crisp lines) unless the user asks for detail.',
 ].join('\n');
 
+function parseTemporaryAgentRequest(prompt) {
+  const raw = String(prompt || '').trim();
+  if (!raw) return null;
+  const slashMatch = raw.match(/^\/(?:temp|tmp|temp-agent)\b(?:\s+([\s\S]+))?$/i);
+  if (slashMatch) {
+    const body = String(slashMatch[1] || '').trim();
+    if (!body) return { task: '', roleHint: 'Temporary Specialist', empty: true };
+    const split = body.split(/\s*::\s*/);
+    return split.length > 1
+      ? { roleHint: split[0].trim(), task: split.slice(1).join(' :: ').trim() }
+      : { roleHint: 'Temporary Specialist', task: body };
+  }
+  const naturalMatch = raw.match(
+    /^(?:please\s+)?(?:use|spawn|create|spin\s+up|make|run)\s+(?:a|an)\s+(?:temp|temporary|ephemeral|one-off)\s+(?:agent|bot|worker|specialist)\s+(?:to|for|that)\s+([\s\S]+)$/i
+  );
+  if (naturalMatch) {
+    const task = String(naturalMatch[1] || '').trim();
+    return task ? { roleHint: 'Temporary Specialist', task } : null;
+  }
+  return null;
+}
+
 function isMalformedModelOutput(text) {
   const s = String(text || '').trim();
   if (!s) return false;
@@ -1711,6 +1733,68 @@ export class Engine {
 
     if (channel.kind === 'importer') {
       return this.runPluginImportTurn({ channel, prompt, attachments, pluginDeps, onEvent, signal });
+    }
+
+    const tempReq = parseTemporaryAgentRequest(prompt);
+    if (tempReq) {
+      if (tempReq.empty || !tempReq.task) {
+        onEvent?.({ type: 'token', botId: 'kestrel', delta: 'Usage: `/temp <task>` or `"use a temporary agent to <task>"`. The agent is deleted automatically when done.' });
+        const sysMsg = this.store.appendMessage(channel.id, {
+          role: 'assistant',
+          botId: 'kestrel',
+          botName: 'Kestrel',
+          content: 'Usage: `/temp <task>` or `"use a temporary agent to <task>"`. The agent is deleted automatically when done.',
+        });
+        onEvent?.({ type: 'bot_done', bot: { id: 'kestrel', name: 'Kestrel' }, message: sysMsg });
+        return [sysMsg];
+      }
+      const isReadOnlyTask = /\b(review|audit|check|inspect|explain|find|search|analyze)\b/i.test(tempReq.task) &&
+        !/\b(fix|edit|write|create|patch|implement|refactor|delete)\b/i.test(tempReq.task);
+      const tempBot = this.store.createBot({
+        name: tempReq.roleHint || 'Temporary Specialist',
+        handle: `temp-${crypto.randomBytes(2).toString('hex')}`,
+        role: 'Ephemeral task specialist (auto-removed after completion)',
+        preferredTier: 'balanced',
+        tools: isReadOnlyTask
+          ? ['read_file', 'find_files', 'grep_search', 'list_dir']
+          : ['read_file', 'find_files', 'grep_search', 'list_dir', 'write_file', 'edit_file', 'run_shell'],
+        systemPrompt: [
+          'You are a temporary single-task specialist agent created for this request only.',
+          'Complete the task accurately using your workspace tools if needed, then report the verified result concisely.',
+          RESPONDER_RULES,
+        ].join('\n\n'),
+      });
+      onEvent?.({
+        type: 'bot_status',
+        botId: tempBot.id,
+        status: `Spawned temporary agent @${tempBot.handle} (auto-deletes after task)…`,
+      });
+      try {
+        const { message } = await this.runSingleBotTurn({
+          channel,
+          bot: tempBot,
+          turnPrompt: tempReq.task,
+          delegatedBy: null,
+          depth: 0,
+          roomBots: [tempBot],
+          allowDelegation: false,
+          attachments,
+          overrideMode,
+          overrideModel,
+          onEvent,
+          requestApproval,
+          signal,
+        });
+        return [message];
+      } finally {
+        try {
+          if (this.store.getBot(tempBot.id) && this.store.state.bots.length > 1) {
+            this.store.deleteBot(tempBot.id);
+          }
+        } catch {
+          // ignore cleanup error
+        }
+      }
     }
 
     const trimmedCmd = String(prompt || '').trim();

@@ -65,21 +65,21 @@
           Installers are currently unsigned: on Windows SmartScreen click <strong>More info → Run anyway</strong>; on macOS drag Kestryn to Applications and run <code class="inline-code">xattr -cr /Applications/Kestryn.app</code> in Terminal.
         </p>
         <div class="grid-3">
-          <article class="card">
+          <article class="card" id="card-win">
             <div class="card-head"><h3>Windows (x64)</h3></div>
             <div class="dl-links">
               <a class="btn" id="dlWinExe" href="https://github.com/SUYOGGAMPAWAR/Kestrel/releases/latest">Kestryn-Setup.exe (Installer)</a>
               <a class="btn" id="dlWinPortable" href="https://github.com/SUYOGGAMPAWAR/Kestrel/releases/latest">Kestryn-Portable.exe</a>
             </div>
           </article>
-          <article class="card">
+          <article class="card" id="card-mac">
             <div class="card-head"><h3>macOS</h3></div>
             <div class="dl-links">
               <a class="btn" id="dlMacArm" href="https://github.com/SUYOGGAMPAWAR/Kestrel/releases/latest">Apple Silicon (arm64.dmg)</a>
               <a class="btn" id="dlMacX64" href="https://github.com/SUYOGGAMPAWAR/Kestrel/releases/latest">Intel (x64.zip)</a>
             </div>
           </article>
-          <article class="card">
+          <article class="card" id="card-linux">
             <div class="card-head"><h3>Linux</h3></div>
             <div class="dl-links">
               <a class="btn" id="dlLinuxAppImage" href="https://github.com/SUYOGGAMPAWAR/Kestrel/releases/latest">AppImage (x86_64)</a>
@@ -105,6 +105,8 @@
       const repo = 'SUYOGGAMPAWAR/Kestrel';
       const ua = navigator.userAgent || '';
       const os = /Windows/i.test(ua) ? 'win' : /Mac OS X|Macintosh/i.test(ua) ? 'mac' : 'linux';
+      const osCard = document.getElementById('card-' + os);
+      if (osCard) osCard.classList.add('featured');
       const params = new URLSearchParams(window.location.search);
       const reqVer = (params.get('v') || '').replace(/^v/, '');
       if (reqVer) {

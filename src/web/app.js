@@ -321,7 +321,7 @@ function getAuthHeaders(extra = {}) {
 }
 
 function promptAndStoreApiToken() {
-  const entered = window.prompt('Enter Kestrel API token (configured in Governance settings):', getStoredApiToken());
+  const entered = window.prompt('Enter Kestryn API token:', getStoredApiToken());
   if (entered === null) return false;
   try {
     localStorage.setItem('kestrel.apiToken', entered.trim());
@@ -1632,7 +1632,7 @@ function renderInspector() {
     </div>
     <div class="field-group">
       <label for="inspPinned">Pinned model ID (optional)</label>
-      <input id="inspPinned" class="input-control mono" placeholder="gemini-4-carbon…" value="${escapeHtml(bot.pinnedModel || '')}" spellcheck="false" autocomplete="off" />
+      <input id="inspPinned" class="input-control mono" placeholder="groq:openai/gpt-oss-120b…" value="${escapeHtml(bot.pinnedModel || '')}" spellcheck="false" autocomplete="off" />
     </div>
     <div class="field-group">
       <label for="inspPrompt">System instructions</label>
@@ -2367,6 +2367,7 @@ function openKeysModal() {
         openKeysModal();
       } finally {
         btn.disabled = false;
+        btn.textContent = 'Test';
       }
     });
   });
@@ -3969,7 +3970,12 @@ async function init() {
   const totpChallenge = params.get('totpChallenge') || '';
   const authError = params.get('authError') || '';
   if (totpChallenge || authError) {
-    window.history.replaceState({}, '', isDesktop ? '/?desktop=1' : '/');
+    const cleanParams = new URLSearchParams();
+    if (isDesktop) cleanParams.set('desktop', '1');
+    if (params.get('webterm') === '1') cleanParams.set('webterm', '1');
+    if (params.get('platform')) cleanParams.set('platform', params.get('platform'));
+    const qs = cleanParams.toString();
+    window.history.replaceState({}, '', qs ? `/?${qs}` : '/');
   }
   if (!status.authenticated) {
     showAuthGate({
