@@ -3880,6 +3880,9 @@ async function init() {
   const params = new URLSearchParams(window.location.search);
   const isDesktop = params.get('desktop') === '1';
   const keepWebTerm = params.get('webterm') === '1';
+  if (params.get('platform') === 'mac') {
+    document.body.classList.add('mac-electron');
+  }
   if (isDesktop && !keepWebTerm) {
     document.body.classList.add('desktop-mode');
   } else if (!isDesktop && 'serviceWorker' in navigator) {

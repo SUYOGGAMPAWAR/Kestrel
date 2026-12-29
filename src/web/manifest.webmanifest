@@ -1,6 +1,6 @@
 {
-  "name": "Kestrel",
-  "short_name": "Kestrel",
+  "name": "Kestryn",
+  "short_name": "Kestryn",
   "description": "Local-first multi-agent workstation with smart model routing, RAG retrieval, debate rooms, and integrated CLI.",
   "start_url": "/",
   "scope": "/",

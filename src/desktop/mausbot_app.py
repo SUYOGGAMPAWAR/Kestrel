@@ -69,7 +69,7 @@ def make_vte_terminal(cwd: str, argv: list[str]) -> Vte.Terminal:
 
 class KestrelWindow(Adw.ApplicationWindow):
     def __init__(self, app: Adw.Application, url: str, cwd: str, cli_argv: list[str]):
-        super().__init__(application=app, title="Kestrel")
+        super().__init__(application=app, title="Kestryn")
         self.set_default_size(1380, 880)
         self.url = url
         self.cwd = cwd
@@ -146,7 +146,7 @@ class KestrelWindow(Adw.ApplicationWindow):
         self.set_content(root_box)
 
         header = Adw.HeaderBar()
-        title_widget = Adw.WindowTitle(title="Kestrel", subtitle=os.path.basename(cwd) or cwd)
+        title_widget = Adw.WindowTitle(title="Kestryn", subtitle=os.path.basename(cwd) or cwd)
         header.set_title_widget(title_widget)
 
         self.toggle_term_btn = Gtk.ToggleButton(label="Terminal & CLI")
@@ -170,15 +170,23 @@ class KestrelWindow(Adw.ApplicationWindow):
         self.paned.set_position(920)
         root_box.append(self.paned)
 
-        self.webview = WebKit.WebView()
         try:
             kestrel_dir = os.environ.get("KESTREL_HOME") or os.path.join(os.path.expanduser("~"), ".kestrel")
-            os.makedirs(kestrel_dir, exist_ok=True)
-            cookie_path = os.path.join(kestrel_dir, "webkit-cookies.sqlite")
-            ns = WebKit.NetworkSession.get_default() if hasattr(WebKit, "NetworkSession") else self.webview.get_network_session()
-            ns.get_cookie_manager().set_persistent_storage(cookie_path, WebKit.CookiePersistentStorage.SQLITE)
+            data_dir = os.path.join(kestrel_dir, "webkit-data")
+            cache_dir = os.path.join(kestrel_dir, "webkit-cache")
+            os.makedirs(data_dir, exist_ok=True)
+            os.makedirs(cache_dir, exist_ok=True)
+            ns = WebKit.NetworkSession.new(data_dir, cache_dir) if hasattr(WebKit, "NetworkSession") else None
+            if ns is not None:
+                ns.get_cookie_manager().set_persistent_storage(
+                    os.path.join(data_dir, "cookies.sqlite"),
+                    WebKit.CookiePersistentStorage.SQLITE,
+                )
+                self.webview = WebKit.WebView(network_session=ns)
+            else:
+                self.webview = WebKit.WebView()
         except Exception:
-            pass
+            self.webview = WebKit.WebView()
         settings = self.webview.get_settings()
         settings.set_enable_developer_extras(os.environ.get("KESTREL_DEVTOOLS") == "1")
         self.webview.set_background_color(rgba("#121110"))
@@ -365,7 +373,7 @@ class KestrelWindow(Adw.ApplicationWindow):
 
 class KestrelDesktopApp(Adw.Application):
     def __init__(self, url: str, cwd: str, cli_argv: list[str]):
-        super().__init__(application_id="dev.kestrel.Desktop", flags=Gio.ApplicationFlags.NON_UNIQUE)
+        super().__init__(application_id="dev.kestryn.Desktop", flags=Gio.ApplicationFlags.NON_UNIQUE)
         self.url = url
         self.cwd = cwd
         self.cli_argv = cli_argv
@@ -380,13 +388,13 @@ class KestrelDesktopApp(Adw.Application):
             for p in (local_icons, repo_assets):
                 if os.path.isdir(p):
                     theme.add_search_path(p)
-        Gtk.Window.set_default_icon_name("dev.kestrel.Desktop")
+        Gtk.Window.set_default_icon_name("dev.kestryn.Desktop")
         win = KestrelWindow(self, self.url, self.cwd, self.cli_argv)
         win.present()
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Kestrel Native Desktop Window")
+    parser = argparse.ArgumentParser(description="Kestryn Native Desktop Window")
     parser.add_argument("--url", required=True)
     parser.add_argument("--cwd", default=os.getcwd())
     parser.add_argument("--node-bin", default="node")

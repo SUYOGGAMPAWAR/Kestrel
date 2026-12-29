@@ -1,4 +1,4 @@
-# Kestrel
+# Kestryn
 
 A local-first, cross-platform multi-agent workstation with **smart 3-tier model routing**, **peer-aware ensemble & debate rooms**, **approved-source RAG retrieval**, **PII/secret redaction governance**, **automated evals**, and a **built-in CLI & terminal**.
 
@@ -10,9 +10,9 @@ Works across **Linux** (native GTK4/WebKitGTK app), **Windows & macOS** (standal
 
 ### 0. Download Prebuilt Installers (`.exe`, `.dmg`, `.AppImage`, `.deb`)
 - Download ready-to-run installers from the repository's **Releases** page (built automatically by [`.github/workflows/release.yml`](.github/workflows/release.yml) whenever a `v*` tag is pushed or triggered manually in **Actions**):
-  - **Windows:** `Kestrel-Setup-1.0.0.exe` (installer) or `Kestrel-1.0.0-Portable.exe` *(unsigned: if Windows SmartScreen prompts, click **Run** or **More info → Run anyway**)*
-  - **macOS:** `Kestrel-1.0.0-arm64.dmg` (Apple Silicon) or `Kestrel-1.0.0-x64.dmg` (Intel) *(unsigned: if Gatekeeper warns, Right-click / Control-click → **Open**)*
-  - **Linux:** `Kestrel-1.0.0-x86_64.AppImage` or `.deb`
+  - **Windows:** `Kestryn-Setup-1.0.0.exe` (installer) or `Kestryn-1.0.0-Portable.exe` *(unsigned: if Windows SmartScreen prompts, click **Run** or **More info → Run anyway**)*
+  - **macOS:** `Kestryn-1.0.0-arm64.dmg` (Apple Silicon) or `Kestryn-1.0.0-x64.dmg` (Intel) *(unsigned: if Gatekeeper warns, Right-click / Control-click → **Open**)*
+  - **Linux:** `Kestryn-1.0.0-x86_64.AppImage` or `.deb`
 - Verify downloads with the `SHA256SUMS.txt` file attached to each release (`certutil -hashfile <file> SHA256` on Windows, `shasum -a 256` on macOS, `sha256sum` on Linux).
 
 To publish a release on GitHub:

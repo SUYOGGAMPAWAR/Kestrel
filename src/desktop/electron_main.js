@@ -6,7 +6,7 @@ import electron from 'electron';
 import { Store } from '../core/store.js';
 import { startServer } from '../server.js';
 
-const { app, BrowserWindow, Menu, shell, dialog } = electron;
+const { app, BrowserWindow, Menu, shell, dialog, nativeTheme } = electron;
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ICON_PATH = path.resolve(__dirname, '../../assets/kestrel-512.png');
@@ -28,7 +28,7 @@ function resolveInitialWorkspace() {
   if (!isUnusableRoot && fs.existsSync(cwd)) {
     return cwd;
   }
-  const defaultWs = path.join(os.homedir(), 'KestrelWorkspace');
+  const defaultWs = path.join(os.homedir(), 'KestrynWorkspace');
   fs.mkdirSync(defaultWs, { recursive: true });
   return defaultWs;
 }
@@ -82,20 +82,28 @@ async function createWindow() {
   const store = new Store({ workspaceRoot });
   serverHandle = await startServer({ port: 0, host: '127.0.0.1', store });
 
+  nativeTheme.themeSource = 'dark';
+  const isMac = process.platform === 'darwin';
   mainWindow = new BrowserWindow({
     width: 1380,
     height: 880,
     minWidth: 900,
     minHeight: 620,
-    title: 'Kestrel',
+    title: 'Kestryn',
     backgroundColor: '#121110',
     icon: ICON_PATH,
-    autoHideMenuBar: process.platform !== 'darwin',
+    autoHideMenuBar: !isMac,
+    ...(isMac
+      ? {
+          titleBarStyle: 'hiddenInset',
+          trafficLightPosition: { x: 14, y: 18 },
+        }
+      : {}),
     webPreferences: {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
-      devTools: process.env.KESTREL_DEVTOOLS === '1',
+      devTools: process.env.KESTRYN_DEVTOOLS === '1' || process.env.KESTREL_DEVTOOLS === '1',
     },
   });
 
@@ -124,7 +132,7 @@ async function createWindow() {
     menu.popup({ window: mainWindow });
   });
 
-  await mainWindow.loadURL(`${serverHandle.url}/?desktop=1&webterm=1`);
+  await mainWindow.loadURL(`${serverHandle.url}/?desktop=1&webterm=1${isMac ? '&platform=mac' : ''}`);
   mainWindow.on('closed', () => {
     mainWindow = null;
   });
@@ -141,8 +149,8 @@ app.whenReady()
     });
   })
   .catch((err) => {
-    console.error('Kestrel startup failed:', err);
-    dialog?.showErrorBox?.('Kestrel failed to start', String(err?.stack || err));
+    console.error('Kestryn startup failed:', err);
+    dialog?.showErrorBox?.('Kestryn failed to start', String(err?.stack || err));
     app.quit();
   });
 

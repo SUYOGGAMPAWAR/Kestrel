@@ -1,4 +1,4 @@
-const CACHE_NAME = 'kestrel-shell-v1';
+const CACHE_NAME = 'kestryn-shell-v1';
 const SHELL_ASSETS = ['/', '/styles.css', '/app.js', '/manifest.webmanifest', '/assets/kestrel-192.png', '/assets/kestrel.svg'];
 
 self.addEventListener('install', (event) => {
