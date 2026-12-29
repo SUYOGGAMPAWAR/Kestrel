@@ -34,7 +34,7 @@
         <span class="hero-eyebrow mono" id="releasePill">v1.0.12 · Local-first AI workstation</span>
         <h1>A coding assistant for students &amp; builders that runs on free models and tells you when something didn't work.</h1>
         <p>
-          Kestryn routes across Groq (`openai/gpt-oss-120b` &amp; `20b`), local Ollama (`qwen2.5-coder:7b`), OpenRouter, and OpenAI with automatic failover,
+          Kestryn routes across Groq (<code class="mono">openai/gpt-oss-120b</code> &amp; <code class="mono">20b</code>), local Ollama (<code class="mono">qwen2.5-coder:7b</code>), OpenRouter, and OpenAI with automatic failover,
           diff-approved file edits, and an integrated shell.
         </p>
         <div class="hero-actions">
@@ -203,10 +203,37 @@ ollama pull qwen2.5-coder:7b
       };
       if (note) note.textContent = labels[os];
 
-      fetch('https://api.github.com/repos/' + repo + '/releases/latest')
+      const defaultUrls = {
+        win: 'https://github.com/SUYOGGAMPAWAR/Kestrel/releases/download/v1.0.12/Kestryn-Setup-1.0.12.exe',
+        mac: 'https://github.com/SUYOGGAMPAWAR/Kestrel/releases/download/v1.0.12/Kestryn-1.0.12-arm64.dmg',
+        linux: 'https://github.com/SUYOGGAMPAWAR/Kestrel/releases/download/v1.0.12/Kestryn-1.0.12-x86_64.AppImage',
+      };
+      if (primaryBtn) {
+        primaryBtn.href = defaultUrls[os];
+        primaryBtn.textContent =
+          os === 'win'
+            ? 'Download for Windows (.exe)'
+            : os === 'mac'
+              ? 'Download for macOS (.dmg)'
+              : 'Download for Linux (.AppImage)';
+      }
+
+      const verNum = (t) => String(t || '').replace(/^v/, '').split('.').map((n) => parseInt(n, 10) || 0);
+      const isAtLeast = (a, b) => {
+        const pa = verNum(a);
+        const pb = verNum(b);
+        for (let i = 0; i < 3; i += 1) {
+          if (pa[i] !== pb[i]) return pa[i] > pb[i];
+        }
+        return true;
+      };
+
+      fetch('https://api.github.com/repos/' + repo + '/releases?per_page=10')
         .then((r) => (r.ok ? r.json() : null))
-        .then((rel) => {
-          if (!rel || !Array.isArray(rel.assets)) return;
+        .then((list) => {
+          if (!Array.isArray(list)) return;
+          const rel = list.find((r) => !r.draft && Array.isArray(r.assets) && r.assets.length > 0 && isAtLeast(r.tag_name, '1.0.12'));
+          if (!rel) return;
           if (releasePill && rel.tag_name) {
             releasePill.textContent = rel.tag_name + ' · Local-first AI workstation';
           }
