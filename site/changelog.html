@@ -127,15 +127,29 @@
       const esc = (s) =>
         String(s || '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
+      const renderInlineMd = (line) =>
+        esc(line)
+          .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+          .replace(/`([^`]+)`/g, '<code class="inline-code">$1</code>');
+
       const formatBody = (raw) => {
         const lines = String(raw || '')
           .split(/\r?\n/)
           .map((l) => l.trim())
-          .filter((l) => l && !/^##\s*Downloads/i.test(l) && !/Verify any installer/i.test(l));
-        if (!lines.length) return '<p>Verified multi-OS desktop build ready to download.</p>';
+          .filter(
+            (l) =>
+              l &&
+              !/^##\s*(Downloads|Full Changelog)/i.test(l) &&
+              !/^\*\*Full Changelog\*\*/i.test(l) &&
+              !/^[-*]\s*\*\*(Windows|macOS|Linux):\*\*/i.test(l) &&
+              !/Verify any installer/i.test(l)
+          );
+        if (!lines.length) {
+          return '<p>Verified multi-OS desktop build for Windows, macOS, and Linux. Click Download below for installers and notes.</p>';
+        }
         return lines
           .slice(0, 8)
-          .map((l) => `<p>${esc(l.replace(/^[-*]\s*/, '').replace(/^###?\s*/, ''))}</p>`)
+          .map((l) => `<p>${renderInlineMd(l.replace(/^[-*]\s*/, '').replace(/^###?\s*/, ''))}</p>`)
           .join('');
       };
 
