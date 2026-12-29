@@ -1923,6 +1923,14 @@ export class Engine {
         prompt = argText;
       } else if (cmd === '/review') {
         prompt = 'Run `git diff` via run_shell and review all uncommitted changes for bugs, security issues, and missing tests.';
+      } else if (cmd === '/pr') {
+        prompt = [
+          'Prepare a GitHub pull request for the current workspace changes:',
+          '1. Run `git status -sb` and `git diff --stat` via run_shell.',
+          '2. Run the project test suite (e.g. `npm test` or `pytest`) and verify it passes.',
+          argText ? `3. Summarize changes for: ${argText}` : '3. Summarize the changes clearly.',
+          '4. Only if tests pass and user approves pushing, run `gh pr create` with the verified test summary.',
+        ].join('\n');
       }
     }
 

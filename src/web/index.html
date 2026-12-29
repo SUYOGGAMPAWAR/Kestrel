@@ -600,6 +600,17 @@
         </div>
       </div>
 
+      <details id="adminControlsSection" class="key-row" hidden>
+        <summary style="cursor:pointer;font-size:12.5px;font-weight:500">Admin: Team Roles &amp; Audit Integrity</summary>
+        <div class="form-stack" style="margin-top:8px">
+          <div class="key-row-controls">
+            <button type="button" id="verifyAuditBtn" class="subtle-btn">Verify Audit Log</button>
+            <span id="auditVerifyStatus" class="mono" style="font-size:11.5px;color:var(--text-muted)"></span>
+          </div>
+          <div id="adminUsersList" class="form-stack"></div>
+        </div>
+      </details>
+
       <details class="key-row">
         <summary style="cursor:pointer;font-size:12.5px;font-weight:500">Firebase Google Auth (Recommended)</summary>
         <div class="form-stack" style="margin-top:8px">

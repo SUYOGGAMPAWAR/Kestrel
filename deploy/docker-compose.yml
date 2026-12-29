@@ -1,0 +1,23 @@
+services:
+  kestryn:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    image: kestryn:latest
+    restart: unless-stopped
+    ports:
+      - "4173:4173"
+    environment:
+      KESTRYN_WEB_MODE: "1"
+      KESTREL_HOME: "/data"
+      KESTRYN_TRUST_PROXY: "1"
+    volumes:
+      - kestryn_data:/data
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4173/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+volumes:
+  kestryn_data:

@@ -2862,6 +2862,7 @@ function wireEvents() {
 
   const SLASH_COMMANDS = [
     { cmd: '/temp', desc: 'Spawn a temporary one-off agent (auto-deletes when done)' },
+    { cmd: '/pr', desc: 'Run tests, summarize diff, and open a GitHub PR' },
     { cmd: '/init', desc: 'Generate KESTREL.md project memory' },
     { cmd: '/plan', desc: 'Read-only planning mode for next task' },
     { cmd: '/review', desc: 'Review git diff for bugs & security' },
@@ -3939,11 +3940,58 @@ function wireAuthEvents() {
     window.location.href = '/api/auth/google/start';
   });
 
-  el('openAccountBtn')?.addEventListener('click', () => {
+  el('openAccountBtn')?.addEventListener('click', async () => {
     if (el('accountError')) el('accountError').hidden = true;
     if (el('totpSetupPanel')) el('totpSetupPanel').hidden = true;
     updateAccountUi();
+    const isAdmin = authState?.user?.role === 'owner' || authState?.user?.role === 'admin';
+    const adminSec = el('adminControlsSection');
+    if (adminSec) {
+      adminSec.hidden = !isAdmin;
+      if (isAdmin && el('adminUsersList')) {
+        try {
+          const res = await api('/api/admin/users');
+          el('adminUsersList').innerHTML = (res.users || [])
+            .map(
+              (u) => `
+              <div class="key-row-head" style="gap:8px;padding:4px 0">
+                <span class="mono" style="font-size:11.5px">${escapeHtml(u.email)}</span>
+                <select class="input-control admin-role-select" data-user-id="${escapeHtml(u.id)}" style="width:auto;min-height:28px;padding:2px 6px;font-size:11.5px">
+                  ${['owner', 'admin', 'developer', 'viewer'].map((r) => `<option value="${r}"${u.role === r ? ' selected' : ''}>${r}</option>`).join('')}
+                </select>
+              </div>`
+            )
+            .join('');
+          el('adminUsersList').querySelectorAll('.admin-role-select').forEach((sel) => {
+            sel.addEventListener('change', async () => {
+              await api(`/api/admin/users/${encodeURIComponent(sel.dataset.userId)}/role`, {
+                method: 'PATCH',
+                body: JSON.stringify({ role: sel.value }),
+              });
+              showCompletionToast('Role updated', `${sel.value}`);
+            });
+          });
+        } catch {
+          el('adminUsersList').innerHTML = '';
+        }
+      }
+    }
     el('accountModal')?.showModal();
+  });
+  el('verifyAuditBtn')?.addEventListener('click', async () => {
+    const out = el('auditVerifyStatus');
+    try {
+      const res = await api('/api/audit/verify');
+      if (out) {
+        out.textContent = res.ok ? `Verified (${res.count} records)` : `Tamper detected: ${res.reason}`;
+        out.style.color = res.ok ? 'var(--ok)' : 'var(--danger)';
+      }
+    } catch (err) {
+      if (out) {
+        out.textContent = err.message;
+        out.style.color = 'var(--danger)';
+      }
+    }
   });
   el('closeAccountModalBtn')?.addEventListener('click', () => el('accountModal')?.close());
 
