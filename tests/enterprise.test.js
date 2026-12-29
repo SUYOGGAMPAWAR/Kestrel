@@ -676,8 +676,11 @@ test('security & smart keys: encrypted keys.json, scrubbed shell env, smart key 
     });
     assert.equal(shellRes.exitCode, 0);
     assert.equal(shellRes.stdout.trim(), 'SCRUBBED');
+    if (prevGroq === undefined) delete process.env.GROQ_API_KEY;
+    else process.env.GROQ_API_KEY = prevGroq;
 
     // 3. detectAndSaveApiKey rejects invalid keys without saving, and auto-detects valid Groq key
+    delete process.env.GROQ_API_KEY;
     globalThis.fetch = async (url, init = {}) => {
       const target = String(url);
       if (target.includes('api.groq.com/openai/v1/models')) {
