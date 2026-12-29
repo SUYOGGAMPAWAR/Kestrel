@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Update Kestryn — Release Notes &amp; Download</title>
+  <meta name="description" content="Download the latest version of Kestryn and read what's new." />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <header class="site-header">
+    <div class="container nav-row">
+      <a href="./index.html" class="brand">
+        <span class="brand-badge" aria-hidden="true">
+          <svg width="16" height="16" viewBox="0 0 128 128" fill="none">
+            <rect x="34" y="28" width="14" height="72" rx="3" fill="#E4E1DA"/>
+            <polygon points="54,63 84,28 98,28 68,64 98,100 83,100" fill="#9E978B"/>
+          </svg>
+        </span>
+        <span>Kestryn</span>
+      </a>
+      <nav class="nav-links" aria-label="Primary">
+        <a class="nav-link" href="./index.html#downloads">All Downloads</a>
+        <a class="nav-link" href="./changelog.html">Full Changelog</a>
+        <a class="btn btn-primary" id="navDownloadBtn" href="#download-update">Download Update</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div class="container">
+        <span class="hero-meta mono" id="updatePill">Update available · Windows, macOS, Linux</span>
+        <h1 id="updateTitle">A new version of Kestryn is ready</h1>
+        <p class="hero-copy">
+          Install the new version over your existing copy — your accounts, chats, and encrypted <code class="inline-code">keys.json</code> stay intact.
+        </p>
+        <div class="hero-actions" id="download-update">
+          <a class="btn btn-primary" id="primaryUpdateBtn" href="https://github.com/SUYOGGAMPAWAR/Kestrel/releases/latest">Download Latest Installer</a>
+          <a class="btn" href="./changelog.html">View All Release Notes</a>
+        </div>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="container">
+        <div class="card featured">
+          <div class="card-head">
+            <h3 id="notesHeading">What's new in this update</h3>
+            <span class="mono tag-ok" id="notesTag">Latest</span>
+          </div>
+          <div id="notesBody">
+            <p><strong>Single API key bar &amp; + Local:</strong> Paste any provider key to auto-detect and verify it, or click <code class="inline-code">+ Local</code> to import Ollama, LM Studio, and Unsloth models.</p>
+            <p><strong>Firebase Google Sign-In:</strong> Fixed desktop popup origin (<code class="inline-code">localhost</code>) and <code class="inline-code">about:blank</code> popup handling so Google Sign-In completes cleanly.</p>
+            <p><strong>macOS &amp; Linux fixes:</strong> Ad-hoc signed macOS <code class="inline-code">.app</code> bundle and enabled external link opening in the GTK4/WebKitGTK launcher.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="container">
+        <h2>Download for your system</h2>
+        <p class="section-sub">
+          Installers are currently unsigned: on Windows SmartScreen click <strong>More info → Run anyway</strong>; on macOS drag Kestryn to Applications and run <code class="inline-code">xattr -cr /Applications/Kestryn.app</code> in Terminal.
+        </p>
+        <div class="grid-3">
+          <article class="card">
+            <div class="card-head"><h3>Windows (x64)</h3></div>
+            <div class="dl-links">
+              <a class="btn" id="dlWinExe" href="https://github.com/SUYOGGAMPAWAR/Kestrel/releases/latest">Kestryn-Setup.exe (Installer)</a>
+              <a class="btn" id="dlWinPortable" href="https://github.com/SUYOGGAMPAWAR/Kestrel/releases/latest">Kestryn-Portable.exe</a>
+            </div>
+          </article>
+          <article class="card">
+            <div class="card-head"><h3>macOS</h3></div>
+            <div class="dl-links">
+              <a class="btn" id="dlMacArm" href="https://github.com/SUYOGGAMPAWAR/Kestrel/releases/latest">Apple Silicon (arm64.dmg)</a>
+              <a class="btn" id="dlMacX64" href="https://github.com/SUYOGGAMPAWAR/Kestrel/releases/latest">Intel (x64.zip)</a>
+            </div>
+          </article>
+          <article class="card">
+            <div class="card-head"><h3>Linux</h3></div>
+            <div class="dl-links">
+              <a class="btn" id="dlLinuxAppImage" href="https://github.com/SUYOGGAMPAWAR/Kestrel/releases/latest">AppImage (x86_64)</a>
+              <a class="btn" id="dlLinuxDeb" href="https://github.com/SUYOGGAMPAWAR/Kestrel/releases/latest">Debian / Ubuntu (.deb)</a>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="container site-footer">
+    <span>Kestryn · MIT License · Keys, chats, and files stay local on your machine</span>
+    <span class="mono footer-links">
+      <a href="./index.html">Home</a>
+      <a href="./changelog.html">Changelog</a>
+      <a href="https://github.com/SUYOGGAMPAWAR/Kestrel/issues/new" target="_blank" rel="noreferrer">Report a bug</a>
+    </span>
+  </footer>
+
+  <script>
+    (function () {
+      const repo = 'SUYOGGAMPAWAR/Kestrel';
+      const ua = navigator.userAgent || '';
+      const os = /Windows/i.test(ua) ? 'win' : /Mac OS X|Macintosh/i.test(ua) ? 'mac' : 'linux';
+      const params = new URLSearchParams(window.location.search);
+      const reqVer = (params.get('v') || '').replace(/^v/, '');
+      if (reqVer) {
+        document.getElementById('updateTitle').textContent = 'Update Kestryn to v' + reqVer;
+        document.getElementById('notesHeading').textContent = "What's new in v" + reqVer;
+        document.getElementById('notesTag').textContent = 'v' + reqVer;
+      }
+
+      fetch('https://api.github.com/repos/' + repo + '/releases?per_page=10')
+        .then((r) => (r.ok ? r.json() : null))
+        .then((list) => {
+          if (!Array.isArray(list)) return;
+          const rel =
+            (reqVer && list.find((r) => !r.draft && String(r.tag_name || '').replace(/^v/, '') === reqVer && r.assets?.length)) ||
+            list.find((r) => !r.draft && Array.isArray(r.assets) && r.assets.length > 0);
+          if (!rel) return;
+
+          const ver = String(rel.tag_name || '').replace(/^v/, '');
+          document.getElementById('updatePill').textContent = 'v' + ver + ' · Ready to download';
+          document.getElementById('updateTitle').textContent = 'Update Kestryn to v' + ver;
+          document.getElementById('notesHeading').textContent = "What's new in v" + ver;
+          document.getElementById('notesTag').textContent = 'v' + ver;
+
+          const findAsset = (re) => rel.assets.find((a) => re.test(a.name))?.browser_download_url;
+          const map = {
+            dlWinExe: findAsset(/Setup.*\.exe$/i),
+            dlWinPortable: findAsset(/Portable.*\.exe$/i),
+            dlMacArm: findAsset(/arm64\.dmg$/i),
+            dlMacX64: findAsset(/x64\.(dmg|zip)$/i),
+            dlLinuxAppImage: findAsset(/\.AppImage$/i),
+            dlLinuxDeb: findAsset(/\.deb$/i),
+          };
+          for (const [id, url] of Object.entries(map)) {
+            const el = document.getElementById(id);
+            if (el && url) el.href = url;
+          }
+          const preferred =
+            os === 'win'
+              ? map.dlWinExe || map.dlWinPortable
+              : os === 'mac'
+                ? map.dlMacArm || map.dlMacX64
+                : map.dlLinuxAppImage || map.dlLinuxDeb;
+          const primaryBtn = document.getElementById('primaryUpdateBtn');
+          const navBtn = document.getElementById('navDownloadBtn');
+          if (primaryBtn && preferred) {
+            primaryBtn.href = preferred;
+            primaryBtn.textContent =
+              os === 'win'
+                ? 'Download v' + ver + ' for Windows (.exe)'
+                : os === 'mac'
+                  ? 'Download v' + ver + ' for macOS (.dmg)'
+                  : 'Download v' + ver + ' for Linux (.AppImage)';
+          }
+          if (navBtn && preferred) navBtn.href = preferred;
+        })
+        .catch(() => {});
+    })();
+  </script>
+</body>
+</html>

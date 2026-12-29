@@ -3692,7 +3692,7 @@ async function finishSignIn(prefetchedStatus = null) {
         if (tag && isNewer(tag, cur)) {
           const badge = el('updateBadge');
           badge.textContent = `Update v${tag} ↗`;
-          if (rel?.html_url) badge.href = rel.html_url;
+          badge.href = `https://kestryn-psi.vercel.app/update.html?v=${encodeURIComponent(tag)}`;
           badge.hidden = false;
         }
       })
