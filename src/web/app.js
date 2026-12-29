@@ -1292,11 +1292,23 @@ function renderMessages() {
     const debateTag = m.debateMeta ? `<span class="popover-option-meta">${escapeHtml(m.debateMeta.phaseLabel)}</span>` : '';
     const route = m.route;
     const usage = m.usage;
+    const hasToolFailure = Array.isArray(m.toolTrace) && m.toolTrace.some((t) => t.status === 'error' || t.status === 'rejected');
+    const hasToolOk = Array.isArray(m.toolTrace) && m.toolTrace.some((t) => t.status === 'ok');
+    const statusPillHtml =
+      m.role === 'assistant'
+        ? route?.simulated
+          ? '<span class="status-pill simulated">Simulated</span>'
+          : hasToolFailure
+            ? '<span class="status-pill failed">Failed</span>'
+            : hasToolOk
+              ? '<span class="status-pill verified">Verified</span>'
+              : ''
+        : '';
     const badgeHtml = route
-      ? `<span class="route-pill${route.simulated ? ' sim' : ''} mono">${escapeHtml(
-          route.simulated ? `Simulated (${route.modelId})` : `${route.modelId} (${route.tier})`
+      ? `${statusPillHtml}<span class="route-pill${route.simulated ? ' sim' : ''} mono">${escapeHtml(
+          route.simulated ? `${route.modelId}` : `${route.modelId} (${route.tier})`
         )}</span>`
-      : '';
+      : statusPillHtml;
     const tokHtml = usage
       ? `<span class="mono">${(usage.inputTokens || 0) + (usage.outputTokens || 0)} tok  ${route?.latencyMs || 0}ms</span>`
       : '';

@@ -292,8 +292,17 @@ export function createAppServer({ store, engine, webEdition = false } = {}) {
   function requireOwner(req, res) {
     const reqUser = getRequestUser(req);
     const totalUsers = appStore.state.auth?.users?.length || 0;
-    if (reqUser && totalUsers > 1 && reqUser.role === 'member') {
-      sendJson(res, 403, { error: 'Forbidden: owner role required for this workspace setting.' });
+    if (reqUser && totalUsers > 1 && reqUser.role !== 'owner' && reqUser.role !== 'admin') {
+      sendJson(res, 403, { error: 'Forbidden: admin or owner role required for this action.' });
+      return false;
+    }
+    return true;
+  }
+
+  function requireDeveloper(req, res) {
+    const reqUser = getRequestUser(req);
+    if (reqUser && reqUser.role === 'viewer') {
+      sendJson(res, 403, { error: 'Forbidden: viewer role is read-only.' });
       return false;
     }
     return true;
@@ -942,6 +951,23 @@ export function createAppServer({ store, engine, webEdition = false } = {}) {
         return sendJson(res, 200, appStore.verifyAuditLog());
       }
 
+      if (req.method === 'GET' && pathname === '/api/admin/users') {
+        if (!requireOwner(req, res)) return;
+        return sendJson(res, 200, { users: appStore.listUsers() });
+      }
+
+      const roleMatch = pathname.match(/^\/api\/admin\/users\/([^/]+)\/role$/);
+      if (req.method === 'PATCH' && roleMatch) {
+        if (!requireOwner(req, res)) return;
+        const body = await readJsonBody(req);
+        try {
+          const user = appStore.setUserRole(decodeURIComponent(roleMatch[1]), body.role);
+          return sendJson(res, 200, { user, users: appStore.listUsers() });
+        } catch (err) {
+          return sendJson(res, 400, { error: err.message });
+        }
+      }
+
       if (req.method === 'GET' && pathname === '/api/eval/latest') {
         return sendJson(res, 200, { evalReport: appStore.state.evalReport || null });
       }
@@ -1402,6 +1428,7 @@ export function createAppServer({ store, engine, webEdition = false } = {}) {
       }
 
       if (req.method === 'POST' && pathname === '/api/terminal/exec') {
+        if (!requireDeveloper(req, res)) return;
         const body = await readJsonBody(req);
         const command = String(body.command || '').trim();
         if (!command) return sendJson(res, 400, { error: 'Command is required' });

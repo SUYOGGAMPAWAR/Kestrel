@@ -1222,6 +1222,23 @@ export class Store {
     return this.ensureAuthState().users.find((u) => u.id === id) || null;
   }
 
+  listUsers() {
+    return this.ensureAuthState().users.map((u) => this.sanitizeUser(u));
+  }
+
+  setUserRole(userId, role) {
+    const cleanRole = String(role || '').trim().toLowerCase();
+    if (!new Set(['owner', 'admin', 'developer', 'viewer', 'member']).has(cleanRole)) {
+      throw new Error(`Invalid role: ${role}`);
+    }
+    const user = this.getUserById(userId);
+    if (!user) throw new Error(`User not found: ${userId}`);
+    user.role = cleanRole;
+    this.saveState();
+    this.recordAudit({ type: 'user_role_updated', details: { userId, role: cleanRole } });
+    return this.sanitizeUser(user);
+  }
+
   sanitizeUser(u) {
     if (!u) return null;
     const first = u.firstName || (u.name ? String(u.name).split(/\s+/)[0] : u.email.split('@')[0]);

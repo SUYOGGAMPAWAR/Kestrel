@@ -414,6 +414,69 @@ test('security hardening: symlink containment, IPv6/CGNAT SSRF, remote Ollama go
   }
 });
 
+test('phase 3 enterprise RBAC: viewer is read-only, admin updates user roles, and /api/audit/verify validates chain', async () => {
+  const { base, homeDir, workspaceRoot } = makeTempDirs();
+  const store = new Store({ homeDir, workspaceRoot });
+  const { server } = await startServer({ port: 0, host: '127.0.0.1', store });
+  try {
+    const port = server.address().port;
+    const baseUrl = `http://127.0.0.1:${port}`;
+
+    // Register admin (first user) and second user (member -> viewer)
+    const regAdmin = await fetch(`${baseUrl}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ firstName: 'Admin', lastName: 'One', age: 30, email: 'admin@kestryn.dev', password: 'Password123!' }),
+    });
+    assert.equal(regAdmin.status, 200);
+    const adminCookie = regAdmin.headers.get('set-cookie').split(';')[0];
+
+    const regUser = await fetch(`${baseUrl}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ firstName: 'Viewer', lastName: 'Two', age: 25, email: 'viewer@kestryn.dev', password: 'Password123!' }),
+    });
+    assert.equal(regUser.status, 200);
+    const viewerData = await regUser.json();
+    const viewerCookie = regUser.headers.get('set-cookie').split(';')[0];
+
+    // Admin sets second user role to 'viewer'
+    const roleRes = await fetch(`${baseUrl}/api/admin/users/${encodeURIComponent(viewerData.user.id)}/role`, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json', cookie: adminCookie },
+      body: JSON.stringify({ role: 'viewer' }),
+    });
+    assert.equal(roleRes.status, 200);
+    const roleJson = await roleRes.json();
+    assert.equal(roleJson.user.role, 'viewer');
+
+    // Viewer is blocked (403) from terminal exec and admin user list
+    const termDenied = await fetch(`${baseUrl}/api/terminal/exec`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie: viewerCookie },
+      body: JSON.stringify({ command: 'echo hi' }),
+    });
+    assert.equal(termDenied.status, 403);
+
+    const adminDenied = await fetch(`${baseUrl}/api/admin/users`, {
+      headers: { cookie: viewerCookie },
+    });
+    assert.equal(adminDenied.status, 403);
+
+    // /api/audit/verify validates the tamper-evident hash chain
+    const verifyRes = await fetch(`${baseUrl}/api/audit/verify`, {
+      headers: { cookie: adminCookie },
+    });
+    assert.equal(verifyRes.status, 200);
+    const verifyJson = await verifyRes.json();
+    assert.equal(verifyJson.ok, true);
+  } finally {
+    server.closeAllConnections?.();
+    await new Promise((r) => server.close(r));
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
 test('production readiness: brotli compression, p95 latency, X-Request-Id, idempotency keys, and message pagination', async () => {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'kestrel-prod-'));
   const homeDir = path.join(base, 'home');
@@ -772,6 +835,69 @@ test('milestone 1 enterprise safety: risky action classifier, tamper-evident aud
     assert.equal(sbRes.exitCode, 1);
     assert.match(sbRes.stderr, /Sandbox required/);
   } finally {
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test('phase 3 enterprise RBAC: viewer is read-only, admin updates user roles, and /api/audit/verify validates chain', async () => {
+  const { base, homeDir, workspaceRoot } = makeTempDirs();
+  const store = new Store({ homeDir, workspaceRoot });
+  const { server } = await startServer({ port: 0, host: '127.0.0.1', store });
+  try {
+    const port = server.address().port;
+    const baseUrl = `http://127.0.0.1:${port}`;
+
+    // Register admin (first user) and second user (member -> viewer)
+    const regAdmin = await fetch(`${baseUrl}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ firstName: 'Admin', lastName: 'One', age: 30, email: 'admin@kestryn.dev', password: 'Password123!' }),
+    });
+    assert.equal(regAdmin.status, 200);
+    const adminCookie = regAdmin.headers.get('set-cookie').split(';')[0];
+
+    const regUser = await fetch(`${baseUrl}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ firstName: 'Viewer', lastName: 'Two', age: 25, email: 'viewer@kestryn.dev', password: 'Password123!' }),
+    });
+    assert.equal(regUser.status, 200);
+    const viewerData = await regUser.json();
+    const viewerCookie = regUser.headers.get('set-cookie').split(';')[0];
+
+    // Admin sets second user role to 'viewer'
+    const roleRes = await fetch(`${baseUrl}/api/admin/users/${encodeURIComponent(viewerData.user.id)}/role`, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json', cookie: adminCookie },
+      body: JSON.stringify({ role: 'viewer' }),
+    });
+    assert.equal(roleRes.status, 200);
+    const roleJson = await roleRes.json();
+    assert.equal(roleJson.user.role, 'viewer');
+
+    // Viewer is blocked (403) from terminal exec and admin user list
+    const termDenied = await fetch(`${baseUrl}/api/terminal/exec`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie: viewerCookie },
+      body: JSON.stringify({ command: 'echo hi' }),
+    });
+    assert.equal(termDenied.status, 403);
+
+    const adminDenied = await fetch(`${baseUrl}/api/admin/users`, {
+      headers: { cookie: viewerCookie },
+    });
+    assert.equal(adminDenied.status, 403);
+
+    // /api/audit/verify validates the tamper-evident hash chain
+    const verifyRes = await fetch(`${baseUrl}/api/audit/verify`, {
+      headers: { cookie: adminCookie },
+    });
+    assert.equal(verifyRes.status, 200);
+    const verifyJson = await verifyRes.json();
+    assert.equal(verifyJson.ok, true);
+  } finally {
+    server.closeAllConnections?.();
+    await new Promise((r) => server.close(r));
     fs.rmSync(base, { recursive: true, force: true });
   }
 });
