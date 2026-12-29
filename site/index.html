@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Kestryn — Local-First Multi-Agent AI Workstation</title>
+  <title>Kestryn — Local-First Coding Workstation</title>
   <meta name="description" content="Download Kestryn for Windows, macOS, and Linux, or run the local-first multi-agent workstation from source." />
   <link rel="stylesheet" href="./styles.css" />
 </head>
@@ -22,7 +22,7 @@
       <nav class="nav-links" aria-label="Primary">
         <a class="nav-link" href="#downloads">Download</a>
         <a class="nav-link" href="#compare">Web vs Desktop</a>
-        <a class="nav-link" href="#models">Model Setup</a>
+        <a class="nav-link" href="#models">Models</a>
         <a class="btn btn-primary" href="#downloads" id="navDownloadBtn">Get Kestryn</a>
       </nav>
     </div>
@@ -30,45 +30,45 @@
 
   <main>
     <section class="hero">
-      <div class="container">
-        <span class="hero-eyebrow mono" id="releasePill">v1.0.12 · Local-first AI workstation</span>
-        <h1>A coding assistant for students &amp; builders that runs on free models and tells you when something didn't work.</h1>
-        <p>
-          Kestryn routes across Groq (<code class="mono">openai/gpt-oss-120b</code> &amp; <code class="mono">20b</code>), local Ollama (<code class="mono">qwen2.5-coder:7b</code>), OpenRouter, and OpenAI with automatic failover,
-          diff-approved file edits, and an integrated shell.
-        </p>
-        <div class="hero-actions">
-          <a class="btn btn-primary" id="primaryDownloadBtn" href="https://github.com/SUYOGGAMPAWAR/Kestrel/releases/download/v1.0.12/Kestryn-Setup-1.0.12.exe">
-            Download Kestryn Desktop
-          </a>
-          <a class="btn" id="webEditionBtn" href="https://github.com/SUYOGGAMPAWAR/Kestrel#multi-device-setup" target="_blank" rel="noreferrer">
-            Run it yourself (Source)
-          </a>
-        </div>
-        <p class="release-note mono" id="osDetectNote">Detecting your platform…</p>
-
-        <!-- Product Preview -->
-        <div style="margin-top:34px;border:1px solid var(--border-strong);border-radius:12px;background:#121110;overflow:hidden;box-shadow:0 20px 50px rgba(0,0,0,0.45)">
-          <div class="mono" style="display:flex;justify-content:space-between;align-items:center;padding:10px 14px;border-bottom:1px solid var(--border);background:#171614;font-size:12px;color:var(--text-secondary)">
-            <span>Kestryn · ~/my-project</span>
-            <span style="color:var(--accent)">Direct | Debate · Route: Auto</span>
+      <div class="container hero-split">
+        <div>
+          <span class="hero-meta mono" id="releasePill">v1.0.12 · MIT · Windows, macOS, Linux</span>
+          <h1>A coding assistant for students and builders that runs on free models</h1>
+          <p class="hero-copy">
+            Kestryn routes across Groq (<code class="inline-code">openai/gpt-oss-120b</code> and <code class="inline-code">20b</code>), local Ollama (<code class="inline-code">qwen2.5-coder:7b</code>), OpenRouter, and OpenAI with automatic failover, diff-approved file edits, and an integrated shell.
+          </p>
+          <div class="hero-actions">
+            <a class="btn btn-primary" id="primaryDownloadBtn" href="https://github.com/SUYOGGAMPAWAR/Kestrel/releases/download/v1.0.12/Kestryn-Setup-1.0.12.exe">
+              Download Kestryn Desktop
+            </a>
+            <a class="btn" id="webEditionBtn" href="https://github.com/SUYOGGAMPAWAR/Kestrel#multi-device-setup" target="_blank" rel="noreferrer">
+              Run from source
+            </a>
           </div>
-          <div style="display:grid;grid-template-columns:210px 1fr;min-height:230px">
-            <div class="mono" style="border-right:1px solid var(--border);padding:12px;font-size:12px;color:var(--text-muted);display:flex;flex-direction:column;gap:8px">
-              <div style="color:var(--text-primary);font-weight:600">Agents</div>
-              <div style="color:#7fb069">● Coder · Auto</div>
-              <div style="color:#7ba6c9">● Architect · Frontier</div>
-              <div style="color:#d4a359">● Scout · Fast</div>
-              <div style="margin-top:auto;color:var(--text-secondary)">API Keys · Ready</div>
+          <p class="release-note mono" id="osDetectNote">Detecting your platform…</p>
+        </div>
+
+        <div class="app-window" aria-label="Kestryn workspace preview">
+          <div class="app-window-bar mono">
+            <span>Kestryn · ~/api-service</span>
+            <span class="app-window-mode">Direct · Route: Auto</span>
+          </div>
+          <div class="app-window-body">
+            <div class="app-window-rail mono">
+              <div class="rail-heading">Agents</div>
+              <div class="rail-item"><span class="dot dot-ok"></span>Coder</div>
+              <div class="rail-item"><span class="dot dot-blue"></span>Architect</div>
+              <div class="rail-item"><span class="dot dot-amber"></span>Scout</div>
+              <div class="rail-footer">Groq · Ready</div>
             </div>
-            <div style="padding:16px;display:flex;flex-direction:column;gap:12px;font-size:13.5px">
-              <div style="border:1px solid var(--border);border-radius:8px;padding:10px 12px;background:#181613">
-                <div class="mono" style="font-size:11.5px;color:var(--text-muted);margin-bottom:4px">You</div>
-                Fix the failing API auth check and run npm test.
+            <div class="app-window-chat">
+              <div class="chat-msg">
+                <div class="chat-sender mono">You</div>
+                Fix the failing auth test and verify with npm test.
               </div>
-              <div style="border:1px solid rgba(212,163,89,0.35);border-radius:8px;padding:10px 12px;background:rgba(212,163,89,0.06)">
-                <div class="mono" style="font-size:11.5px;color:var(--accent);margin-bottom:4px">Coder · groq:openai/gpt-oss-120b · 3 steps ✓</div>
-                Patched <span class="mono">src/server.js</span>, ran <span class="mono">npm test</span> (39/39 passed), and saved a 50-step Undo checkpoint.
+              <div class="chat-msg agent">
+                <div class="chat-sender mono">Coder · groq:openai/gpt-oss-120b · 3 steps</div>
+                Patched <code class="inline-code">src/server.js</code>, ran <code class="inline-code">npm test</code> (39/39 passed), and saved an Undo checkpoint.
               </div>
             </div>
           </div>
@@ -80,13 +80,15 @@
       <div class="container">
         <h2>Download Kestryn Desktop</h2>
         <p class="section-sub">
-          Installers are built from source via GitHub Actions with SHA256 checksums.
-          <strong>Note:</strong> installers are currently unsigned — on Windows SmartScreen click <em>More info → Run anyway</em>; on macOS Right-click → <em>Open</em>.
+          Installers are built from source via GitHub Actions with SHA256 checksums. Installers are currently unsigned: on Windows SmartScreen click More info then Run anyway; on macOS Right-click then Open.
         </p>
 
         <div class="grid-3">
           <article class="card" id="card-win">
-            <h3>Windows (x64)</h3>
+            <div class="card-head">
+              <h3>Windows (x64)</h3>
+              <span class="card-rec mono">Detected</span>
+            </div>
             <p>Standalone desktop app with PowerShell / WSL terminal integration and local file editing.</p>
             <div class="dl-links">
               <a class="btn" id="dlWinExe" href="https://github.com/SUYOGGAMPAWAR/Kestrel/releases/download/v1.0.12/Kestryn-Setup-1.0.12.exe">Kestryn-Setup.exe (Installer)</a>
@@ -95,8 +97,11 @@
           </article>
 
           <article class="card" id="card-mac">
-            <h3>macOS (Apple Silicon &amp; Intel)</h3>
-            <p>Native `.dmg` and `.zip` builds for M-series and Intel Macs.</p>
+            <div class="card-head">
+              <h3>macOS</h3>
+              <span class="card-rec mono">Detected</span>
+            </div>
+            <p>Builds for Apple Silicon and Intel Macs.</p>
             <div class="dl-links">
               <a class="btn" id="dlMacArm" href="https://github.com/SUYOGGAMPAWAR/Kestrel/releases/download/v1.0.12/Kestryn-1.0.12-arm64.dmg">Apple Silicon (arm64.dmg)</a>
               <a class="btn" id="dlMacX64" href="https://github.com/SUYOGGAMPAWAR/Kestrel/releases/download/v1.0.12/Kestryn-1.0.12-x64.zip">Intel (x64.zip)</a>
@@ -104,8 +109,11 @@
           </article>
 
           <article class="card" id="card-linux">
-            <h3>Linux (AppImage, .deb, GTK4)</h3>
-            <p>Runs on Fedora, Ubuntu, Arch, and Debian — or install the native GTK4 + VTE launcher from git.</p>
+            <div class="card-head">
+              <h3>Linux</h3>
+              <span class="card-rec mono">Detected</span>
+            </div>
+            <p>Runs on Fedora, Ubuntu, Arch, and Debian, or install the native GTK4 + VTE launcher from git.</p>
             <div class="dl-links">
               <a class="btn" id="dlLinuxAppImage" href="https://github.com/SUYOGGAMPAWAR/Kestrel/releases/download/v1.0.12/Kestryn-1.0.12-x86_64.AppImage">AppImage (x86_64)</a>
               <a class="btn" id="dlLinuxDeb" href="https://github.com/SUYOGGAMPAWAR/Kestrel/releases/download/v1.0.12/Kestryn-1.0.12-amd64.deb">Debian / Ubuntu (.deb)</a>
@@ -124,33 +132,33 @@
           <thead>
             <tr>
               <th>Capability</th>
-              <th>Web Edition (Preview)</th>
+              <th>Web Edition (Self-host)</th>
               <th>Kestryn Desktop</th>
             </tr>
           </thead>
           <tbody>
             <tr>
-              <td>Chat &amp; Debate Rooms</td>
-              <td class="tag-ok">Included (15 free/day or BYOK)</td>
+              <td>Chat and debate rooms</td>
+              <td class="tag-ok">Included (15/day quota or BYOK)</td>
               <td class="tag-ok">Unlimited</td>
             </tr>
             <tr>
-              <td>Local Qwen / Ollama Models</td>
+              <td>Local Qwen / Ollama models</td>
               <td class="tag-muted">Desktop only</td>
               <td class="tag-ok">Unlimited local inference</td>
             </tr>
             <tr>
-              <td>Workspace File Edits &amp; Undo/Redo</td>
+              <td>Workspace file edits and Undo/Redo</td>
               <td class="tag-muted">Desktop only</td>
               <td class="tag-ok">Diff-approved + 50-step Undo</td>
             </tr>
             <tr>
-              <td>Built-in Terminal &amp; CLI (<span class="mono">kestryn</span>)</td>
+              <td>Built-in terminal and CLI (<span class="mono">kestryn</span>)</td>
               <td class="tag-muted">Desktop only</td>
-              <td class="tag-ok">Full PTY + Shell</td>
+              <td class="tag-ok">Full PTY + shell</td>
             </tr>
             <tr>
-              <td>GitHub <span class="mono">.git</span> Plugin Importer &amp; RAG</td>
+              <td>GitHub <span class="mono">.git</span> plugin importer and RAG</td>
               <td class="tag-muted">Desktop only</td>
               <td class="tag-ok">Included</td>
             </tr>
@@ -161,8 +169,8 @@
 
     <section class="section" id="models">
       <div class="container">
-        <h2>Quick Model Setup (Under 5 Minutes)</h2>
-        <p class="section-sub">Start with a free cloud key (Groq) or pull a compact local Qwen model (~4.7 GB) that runs on standard laptops.</p>
+        <h2>Quick model setup</h2>
+        <p class="section-sub">Start with a free Groq key or pull a compact local Qwen model (~4.7 GB) that runs on standard laptops.</p>
         <pre class="code-box mono"><code># Option A — Free Cloud Speed (no GPU needed)
 # Create a free API key at console.groq.com → paste in Kestryn → API Keys → Groq
 
@@ -174,10 +182,10 @@ ollama pull qwen2.5-coder:7b
   </main>
 
   <footer class="container site-footer">
-    <span>Kestryn · MIT License · Privacy: Keys, chats &amp; files stay local on your machine</span>
-    <span class="mono" style="display:flex;gap:14px;flex-wrap:wrap">
-      <a href="https://github.com/SUYOGGAMPAWAR/Kestrel/issues/new" target="_blank" rel="noreferrer">Report a bug ↗</a>
-      <a href="https://github.com/SUYOGGAMPAWAR/Kestrel" target="_blank" rel="noreferrer">GitHub ↗</a>
+    <span>Kestryn · MIT License · Keys, chats, and files stay local on your machine</span>
+    <span class="mono footer-links">
+      <a href="https://github.com/SUYOGGAMPAWAR/Kestrel/issues/new" target="_blank" rel="noreferrer">Report a bug</a>
+      <a href="https://github.com/SUYOGGAMPAWAR/Kestrel" target="_blank" rel="noreferrer">GitHub</a>
     </span>
   </footer>
 
@@ -235,7 +243,7 @@ ollama pull qwen2.5-coder:7b
           const rel = list.find((r) => !r.draft && Array.isArray(r.assets) && r.assets.length > 0 && isAtLeast(r.tag_name, '1.0.12'));
           if (!rel) return;
           if (releasePill && rel.tag_name) {
-            releasePill.textContent = rel.tag_name + ' · Local-first AI workstation';
+            releasePill.textContent = rel.tag_name + ' · MIT · Windows, macOS, Linux';
           }
           const findAsset = (re) => rel.assets.find((a) => re.test(a.name))?.browser_download_url;
           const map = {
