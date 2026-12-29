@@ -128,6 +128,30 @@
           document.getElementById('notesHeading').textContent = "What's new in v" + ver;
           document.getElementById('notesTag').textContent = 'v' + ver;
 
+          const esc = (s) =>
+            String(s || '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+          const renderInlineMd = (line) =>
+            esc(line)
+              .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+              .replace(/`([^`]+)`/g, '<code class="inline-code">$1</code>');
+          const rawLines = String(rel.body || '')
+            .split(/\r?\n/)
+            .map((l) => l.trim())
+            .filter(
+              (l) =>
+                l &&
+                !/^##\s*(Downloads|Full Changelog)/i.test(l) &&
+                !/^\*\*Full Changelog\*\*/i.test(l) &&
+                !/^[-*]\s*\*\*(Windows|macOS|Linux):\*\*/i.test(l) &&
+                !/Verify any installer/i.test(l)
+            );
+          if (rawLines.length) {
+            document.getElementById('notesBody').innerHTML = rawLines
+              .slice(0, 8)
+              .map((l) => `<p>${renderInlineMd(l.replace(/^[-*]\s*/, '').replace(/^###?\s*/, ''))}</p>`)
+              .join('');
+          }
+
           const findAsset = (re) => rel.assets.find((a) => re.test(a.name))?.browser_download_url;
           const map = {
             dlWinExe: findAsset(/Setup.*\.exe$/i),

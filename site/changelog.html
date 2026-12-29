@@ -132,7 +132,23 @@
           .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
           .replace(/`([^`]+)`/g, '<code class="inline-code">$1</code>');
 
-      const formatBody = (raw) => {
+      const FALLBACK_NOTES = {
+        '1.0.18': [
+          '**Dedicated update page:** Clicking the in-app `Update` button now opens `update.html` with release notes and OS-detected downloads.',
+          '**macOS & Linux fixes:** Ad-hoc signed macOS `.app` (`codesign`) + `xattr` instructions, and enabled external link / auth popups in the GTK4 launcher.',
+          '**Google Sign-In fix:** Switched Electron local origin to `localhost` and allowed `about:blank` popups for Firebase Google Auth.',
+        ],
+        '1.0.17': [
+          '**macOS Gatekeeper fix:** Added `afterPack` ad-hoc `codesign` for `.dmg`/`.zip` builds and documented `xattr -cr /Applications/Kestryn.app`.',
+          '**Google Sign-In & Linux fixes:** Fixed `localhost` popup origin for Firebase Auth and `WebKit.WebView` external links in the GTK launcher.',
+        ],
+        '1.0.16': [
+          '**GTK4 WebKit external links:** Clicking `Update` and `Report bug` in the Linux desktop launcher now opens in your default browser.',
+          '**Release automation:** Switched releases to explicit manual dispatch / tag triggers with multi-OS verification.',
+        ],
+      };
+
+      const formatBody = (raw, ver) => {
         const lines = String(raw || '')
           .split(/\r?\n/)
           .map((l) => l.trim())
@@ -144,10 +160,10 @@
               !/^[-*]\s*\*\*(Windows|macOS|Linux):\*\*/i.test(l) &&
               !/Verify any installer/i.test(l)
           );
-        if (!lines.length) {
-          return '<p>Verified multi-OS desktop build for Windows, macOS, and Linux. Click Download below for installers and notes.</p>';
-        }
-        return lines
+        const items = lines.length
+          ? lines
+          : FALLBACK_NOTES[ver] || ['Verified multi-OS desktop build for Windows, macOS, and Linux. Click Download below for installers and notes.'];
+        return items
           .slice(0, 8)
           .map((l) => `<p>${renderInlineMd(l.replace(/^[-*]\s*/, '').replace(/^###?\s*/, ''))}</p>`)
           .join('');
@@ -170,7 +186,7 @@
                     <h3>v${esc(ver)}${date ? ` · ${esc(date)}` : ''}</h3>
                     <span class="mono ${idx === 0 ? 'tag-ok' : ''}">${idx === 0 ? 'Latest' : 'Previous'}</span>
                   </div>
-                  ${formatBody(rel.body)}
+                  ${formatBody(rel.body, ver)}
                   <p style="margin-top:10px"><a class="btn ${idx === 0 ? 'btn-primary' : ''}" href="./update.html?v=${encodeURIComponent(ver)}">Download v${esc(ver)}</a></p>
                 </div>
               `;
