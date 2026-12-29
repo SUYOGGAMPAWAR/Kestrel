@@ -134,7 +134,7 @@ jobs:
           body: |
             ## Downloads
             - **Windows:** `Kestryn-Setup-*.exe` or `Kestryn-*-Portable.exe` *(unsigned: if SmartScreen prompts, click **Run** or **More info → Run anyway**)*
-            - **macOS:** `Kestryn-*-arm64.dmg` (Apple Silicon) or `Kestryn-*-x64.zip` (Intel) *(unsigned: open **System Settings → Privacy & Security → Open Anyway** if Gatekeeper blocks it)*
+            - **macOS:** `Kestryn-*-arm64.dmg` (Apple Silicon) or `Kestryn-*-x64.zip` (Intel) *(unsigned: drag Kestryn to Applications, then run `xattr -cr /Applications/Kestryn.app` in Terminal or use **System Settings → Privacy & Security → Open Anyway**)*
             - **Linux:** `Kestryn-*-x86_64.AppImage` or `.deb`
 
             Verify any installer against `SHA256SUMS.txt`, or run directly from source with Node.js 22.5+ via `npm start`.

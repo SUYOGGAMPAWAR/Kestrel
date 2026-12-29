@@ -33,6 +33,7 @@
     "appId": "dev.kestryn.Desktop",
     "productName": "Kestryn",
     "asar": true,
+    "afterPack": "scripts/afterPack.cjs",
     "files": [
       "package.json",
       "src/**/*",
