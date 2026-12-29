@@ -373,14 +373,18 @@ button {
 
 .keys-btn-text {
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
   flex: 1;
   min-width: 0;
 }
 
 .keys-btn-text strong {
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 500;
+  white-space: nowrap;
 }
 
 .keys-btn-text small {
@@ -390,6 +394,7 @@ button {
   overflow: hidden;
   text-overflow: ellipsis;
   display: block;
+  text-align: right;
 }
 
 /* Main Workspace */
@@ -419,8 +424,8 @@ button {
   display: flex;
   align-items: center;
   gap: 10px;
-  min-width: 0;
-  flex: 1 1 220px;
+  min-width: 120px;
+  flex: 1 1 auto;
 }
 
 .channel-title-group {
@@ -428,7 +433,7 @@ button {
   align-items: center;
   gap: 10px;
   min-width: 0;
-  max-width: 100%;
+  flex: 1;
 }
 
 .channel-title-group h1 {
@@ -438,7 +443,76 @@ button {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  max-width: 260px;
+  max-width: 100%;
+}
+
+.topbar-more-wrap {
+  position: relative;
+}
+
+.topbar-more-menu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  width: 220px;
+  z-index: 60;
+}
+
+.composer-status-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 2px 4px 6px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.onboarding-key-card {
+  margin: 14px 0 6px;
+  padding: 14px 16px;
+  border-radius: 10px;
+  border: 1px solid rgba(212, 163, 89, 0.42);
+  background: rgba(212, 163, 89, 0.08);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.onboarding-key-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.status-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 500;
+  border: 1px solid var(--border);
+}
+
+.status-pill.verified {
+  color: var(--ok);
+  border-color: rgba(127, 176, 105, 0.4);
+  background: rgba(127, 176, 105, 0.1);
+}
+
+.status-pill.failed {
+  color: var(--danger);
+  border-color: rgba(217, 107, 107, 0.45);
+  background: rgba(217, 107, 107, 0.12);
+}
+
+.status-pill.simulated {
+  color: var(--accent);
+  border-color: rgba(212, 163, 89, 0.45);
+  background: rgba(212, 163, 89, 0.12);
 }
 
 .channel-sub {

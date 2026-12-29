@@ -27,9 +27,16 @@ const state = {
   verifyStatus: {},
   agentsCollapsed: (() => {
     try {
-      return localStorage.getItem('kestrel.agentsCollapsed') === '1';
+      return localStorage.getItem('kestrel.agentsCollapsed') !== '0';
     } catch {
-      return false;
+      return true;
+    }
+  })(),
+  roomsCollapsed: (() => {
+    try {
+      return localStorage.getItem('kestrel.roomsCollapsed') !== '0';
+    } catch {
+      return true;
     }
   })(),
   mentionsExpanded: (() => {
@@ -753,9 +760,18 @@ function renderSidebar() {
     botList.appendChild(li);
   }
 
+  const roomChannels = d.channels.filter((c) => c.kind === 'room');
+  const roomsCountBadge = el('roomsCountBadge');
+  if (roomsCountBadge) roomsCountBadge.textContent = String(roomChannels.length);
+  const roomsGroup = el('roomsNavGroup');
+  if (roomsGroup) roomsGroup.classList.toggle('collapsed', Boolean(state.roomsCollapsed));
+  const toggleRoomsBtn = el('toggleRoomsBtn');
+  if (toggleRoomsBtn) toggleRoomsBtn.setAttribute('aria-expanded', String(!state.roomsCollapsed));
+
   const roomList = el('roomNavList');
+  roomList.hidden = Boolean(state.roomsCollapsed);
   roomList.innerHTML = '';
-  for (const ch of d.channels.filter((c) => c.kind === 'room')) {
+  for (const ch of roomChannels) {
     const li = document.createElement('li');
     const btn = document.createElement('button');
     btn.type = 'button';
@@ -867,13 +883,28 @@ function renderTopbar() {
   const thread = d.threads[ch.id] || { stats: {} };
   const totalTok = (thread.stats?.inputTokens || 0) + (thread.stats?.outputTokens || 0);
   const cost = Number(thread.stats?.costUsd || 0).toFixed(2);
-  el('tokenMeter').textContent = `${totalTok.toLocaleString()} tok  $${cost}`;
+  if (el('tokenMeter')) el('tokenMeter').textContent = `${totalTok.toLocaleString()} tok · $${cost}`;
+
+  const wsName = (project?.name || d.workspaceRoot?.split(/[\\/]/).filter(Boolean).pop() || 'Workspace');
+  const hasLocal = Boolean(d.providers?.ollama?.configured || d.providers?.unsloth?.configured);
+  const hasCloud = Object.entries(d.providers || {}).some(([k, v]) => v.configured && k !== 'ollama' && k !== 'unsloth');
+  const modeEnvLabel = hasCloud && hasLocal ? 'Cloud + Local' : hasLocal ? 'Local' : hasCloud ? 'Cloud' : 'No key';
+  if (el('statusStripText')) {
+    el('statusStripText').textContent = `${wsName} · ${routeDisplayLabel()} · ${modeEnvLabel} · $${cost}`;
+  }
 
   el('routeMenuLabel').textContent = routeDisplayLabel();
 
   const eh = state.data?.editHistory;
-  if (el('undoEditBtn')) el('undoEditBtn').disabled = !eh?.canUndo;
-  if (el('redoEditBtn')) el('redoEditBtn').disabled = !eh?.canRedo;
+  const hasEditHistory = Boolean(eh?.canUndo || eh?.canRedo);
+  if (el('undoEditBtn')) {
+    el('undoEditBtn').hidden = isWebEd || !hasEditHistory;
+    el('undoEditBtn').disabled = !eh?.canUndo;
+  }
+  if (el('redoEditBtn')) {
+    el('redoEditBtn').hidden = isWebEd || !hasEditHistory;
+    el('redoEditBtn').disabled = !eh?.canRedo;
+  }
 
   const roomModeSeg = el('roomModeSeg');
   if (isMultiAgent && ch.botIds.length >= 2) {
@@ -1112,9 +1143,9 @@ function renderMessages() {
                   'Explain the cleanest way to structure an ensemble agent evaluation',
                 ]
               : [
-                  'Inspect this workspace and plan what needs to be built or improved',
-                  'Build and verify a new module or fix tests cleanly in this folder',
-                  '@coder inspect package.json and verify the test suite',
+                  'Explain this repo and how the main files connect',
+                  'Find and fix failing tests in this workspace',
+                  'Review uncommitted changes and summarize risks',
                 ]
           : [
               'List the files in this workspace and explain how it is structured',
@@ -1152,13 +1183,16 @@ function renderMessages() {
           : ch.name;
     const quotableLine = quotables[hash % quotables.length];
 
+    const hasConfiguredProvider =
+      Boolean(state.webByok?.apiKey) ||
+      Object.values(d.providers || {}).some((p) => p?.configured);
     const empty = document.createElement('div');
     empty.className = 'empty-state';
     empty.innerHTML = `
       <h2>${escapeHtml(greetingHeadline)}</h2>
       <p>${escapeHtml(
         ch.kind === 'importer'
-          ? 'Paste a GitHub .git link, paste a reel caption/mention, or attach a downloaded .mp4 reel / screenshot below. Kestrel observes the reel, searches GitHub on the internet, clones it, and creates a dedicated specialist agent.'
+          ? 'Paste a GitHub .git link, paste a reel caption/mention, or attach a downloaded .mp4 reel / screenshot below. Kestryn observes the reel, searches GitHub on the internet, clones it, and creates a dedicated specialist agent.'
           : ch.kind === 'room' || ch.kind === 'chat'
             ? state.roomMode === 'debate'
               ? 'Debate mode active: agents give opening positions, critique each other across Round 2, and deliver one verified consensus verdict.'
@@ -1167,8 +1201,41 @@ function renderMessages() {
                 : `"${quotableLine}" — 1 efficient responder ready for research, writing, and Q&A.`
             : `${bot?.role || 'Agent workspace'}. "${quotableLine}"`
       )}</p>
+      ${
+        !hasConfiguredProvider && !d.webEdition
+          ? `<div class="onboarding-key-card">
+              <div>
+                <strong>Add an API key to run real coding tasks</strong>
+                <div style="font-size:12px;color:var(--text-secondary);margin-top:2px">Groq gives free fast access, or import local Ollama / LM Studio models.</div>
+              </div>
+              <div class="onboarding-key-actions">
+                <button type="button" class="primary-btn" id="emptyAddGroqBtn">Add free Groq key</button>
+                <button type="button" class="subtle-btn" id="emptyDetectLocalBtn">+ Local</button>
+              </div>
+            </div>`
+          : ''
+      }
       <div class="starter-list"></div>
     `;
+    empty.querySelector('#emptyAddGroqBtn')?.addEventListener('click', () => {
+      openKeysModal();
+      setTimeout(() => el('smartKeyInput')?.focus(), 40);
+    });
+    empty.querySelector('#emptyDetectLocalBtn')?.addEventListener('click', async (ev) => {
+      const b = ev.currentTarget;
+      b.disabled = true;
+      b.textContent = 'Scanning…';
+      try {
+        const res = await api('/api/keys/local', { method: 'POST', body: '{}' });
+        if (res.state) state.data = res.state;
+        renderAll();
+      } catch {
+        openKeysModal();
+      } finally {
+        b.disabled = false;
+        b.textContent = '+ Local';
+      }
+    });
     const starterList = empty.querySelector('.starter-list');
     for (const text of starterPrompts) {
       const btn = document.createElement('button');
@@ -2997,6 +3064,45 @@ function wireEvents() {
   });
 
   el('toggleTerminalBtn').addEventListener('click', toggleTerminal);
+
+  el('toggleRoomsBtn')?.addEventListener('click', () => {
+    state.roomsCollapsed = !state.roomsCollapsed;
+    try {
+      localStorage.setItem('kestrel.roomsCollapsed', state.roomsCollapsed ? '1' : '0');
+    } catch {
+      // ignore storage errors
+    }
+    renderSidebar();
+  });
+
+  const moreBtn = el('topbarMoreBtn');
+  const moreMenu = el('topbarMoreMenu');
+  if (moreBtn && moreMenu) {
+    moreBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const willOpen = moreMenu.hidden;
+      moreMenu.hidden = !willOpen;
+      moreBtn.setAttribute('aria-expanded', String(willOpen));
+    });
+    document.addEventListener('click', (e) => {
+      if (!moreMenu.hidden && !moreMenu.contains(e.target) && e.target !== moreBtn) {
+        moreMenu.hidden = true;
+        moreBtn.setAttribute('aria-expanded', 'false');
+      }
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && !moreMenu.hidden) {
+        moreMenu.hidden = true;
+        moreBtn.setAttribute('aria-expanded', 'false');
+      }
+    });
+    moreMenu.querySelectorAll('.popover-option').forEach((item) => {
+      item.addEventListener('click', () => {
+        moreMenu.hidden = true;
+        moreBtn.setAttribute('aria-expanded', 'false');
+      });
+    });
+  }
 
   el('toggleInspectorBtn').addEventListener('click', () => {
     setInspectorOpen(!state.inspectorOpen);

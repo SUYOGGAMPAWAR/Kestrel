@@ -74,9 +74,15 @@
           <ul id="botNavList" class="nav-list"></ul>
         </div>
 
-        <div class="nav-group">
+        <div id="roomsNavGroup" class="nav-group">
           <div class="nav-group-head">
-            <span>Rooms</span>
+            <button id="toggleRoomsBtn" type="button" class="nav-collapse-btn" aria-expanded="false" aria-controls="roomNavList">
+              <svg class="nav-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <path d="M6 9l6 6 6-6"/>
+              </svg>
+              <span>Rooms</span>
+              <span id="roomsCountBadge" class="nav-count-badge mono">0</span>
+            </button>
             <button id="newRoomBtn" type="button" class="text-action-btn" aria-label="Create new room">+ New</button>
           </div>
           <ul id="roomNavList" class="nav-list"></ul>
@@ -137,13 +143,11 @@
           </button>
           <div class="channel-title-group">
             <h1 id="channelTitle">Coder</h1>
-            <span id="channelSubtitle" class="channel-sub">Execution and implementation</span>
+            <span id="channelSubtitle" class="channel-sub" hidden></span>
           </div>
         </div>
 
         <div class="topbar-actions">
-          <div id="roomModeSeg" class="segmented-row room-mode-seg" role="group" aria-label="Room mode" hidden></div>
-
           <div class="route-picker-wrap">
             <button
               id="routeMenuBtn"
@@ -159,22 +163,24 @@
             </button>
           </div>
 
-          <span id="tokenMeter" class="token-meter mono" title="Thread tokens and estimated cost">0 tok  $0.00</span>
+          <button id="openGitDiffBtn" type="button" class="subtle-btn" title="Git status & diff (/review)">Git</button>
+          <button id="toggleTerminalBtn" type="button" class="subtle-btn" title="Toggle terminal drawer (Ctrl+J)">Terminal</button>
+
+          <button id="undoEditBtn" type="button" class="subtle-btn" title="Undo last file edit (Ctrl+Z)" hidden>Undo</button>
+          <button id="redoEditBtn" type="button" class="subtle-btn" title="Redo file edit (Ctrl+Shift+Z)" hidden>Redo</button>
+
           <a id="updateBadge" class="quiet-chip mono" href="https://kestryn-psi.vercel.app/update.html" target="_blank" rel="noreferrer" style="text-decoration:none;border-color:rgba(127,176,105,0.45);color:var(--ok)" hidden>Update ↗</a>
           <a id="webEditionBadge" class="quiet-chip mono" href="https://github.com/SUYOGGAMPAWAR/Kestrel/releases/latest" target="_blank" rel="noreferrer" style="text-decoration:none;border-color:rgba(212,163,89,0.45);color:var(--accent)" hidden>Web · Get Desktop ↗</a>
 
-          <div class="topbar-cluster" role="group" aria-label="Workspace tools">
-            <button id="openMindMapBtn" type="button" class="subtle-btn cluster-btn" title="Project architecture mind map (/graph)">Map</button>
-            <button id="openGitDiffBtn" type="button" class="subtle-btn cluster-btn" title="Git status & diff (/review)">Git</button>
-            <button id="undoEditBtn" type="button" class="subtle-btn cluster-btn" title="Undo last file edit (Ctrl+Z)" disabled>Undo</button>
-            <button id="redoEditBtn" type="button" class="subtle-btn cluster-btn" title="Redo file edit (Ctrl+Shift+Z)" disabled>Redo</button>
-          </div>
-
-          <div class="topbar-cluster" role="group" aria-label="Session actions">
-            <button id="compactBtn" type="button" class="subtle-btn cluster-btn" title="Summarize older turns to reduce context tokens">Compact</button>
-            <button id="exportChatBtn" type="button" class="subtle-btn cluster-btn" title="Copy whole conversation (Shift+Click to download .md)">Copy chat</button>
-            <button id="toggleTerminalBtn" type="button" class="subtle-btn cluster-btn" title="Toggle terminal drawer (Ctrl+J)">Terminal</button>
-            <button id="toggleInspectorBtn" type="button" class="subtle-btn cluster-btn" aria-expanded="false" aria-controls="inspector">Configure</button>
+          <div class="topbar-more-wrap">
+            <button id="topbarMoreBtn" type="button" class="subtle-btn" aria-haspopup="menu" aria-expanded="false" aria-label="More workspace actions" title="More actions">⋯</button>
+            <div id="topbarMoreMenu" class="popover-menu topbar-more-menu" role="menu" hidden>
+              <div id="roomModeSeg" class="segmented-row room-mode-seg" role="group" aria-label="Room mode" hidden style="margin-bottom:6px"></div>
+              <button id="openMindMapBtn" type="button" class="popover-option" role="menuitem"><span>Architecture Map</span><span class="popover-option-meta mono">/graph</span></button>
+              <button id="compactBtn" type="button" class="popover-option" role="menuitem"><span>Compact context</span><span class="popover-option-meta mono">/compact</span></button>
+              <button id="exportChatBtn" type="button" class="popover-option" role="menuitem"><span>Copy chat</span><span class="popover-option-meta mono">Shift: .md</span></button>
+              <button id="toggleInspectorBtn" type="button" class="popover-option" role="menuitem" aria-expanded="false" aria-controls="inspector"><span>Configure</span><span class="popover-option-meta mono">Panel</span></button>
+            </div>
           </div>
         </div>
       </header>
@@ -199,6 +205,10 @@
                 <button type="button" class="quiet-chip" data-workflow="Audit the active project for security, SSRF, and auth edge cases">Security Audit</button>
               </div>
               <div id="slashMenu" class="popover-menu slash-menu" role="listbox" aria-label="Slash commands" hidden></div>
+              <div id="composerStatusStrip" class="composer-status-strip mono">
+                <span id="statusStripText">Workspace · Auto · $0.00</span>
+                <span id="tokenMeter" class="token-meter mono" title="Thread tokens and estimated cost">0 tok · $0.00</span>
+              </div>
               <div class="composer-box">
                 <label for="promptInput" class="sr-only">Message to agent</label>
                 <textarea

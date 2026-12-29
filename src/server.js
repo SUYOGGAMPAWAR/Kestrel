@@ -933,8 +933,13 @@ export function createAppServer({ store, engine, webEdition = false } = {}) {
         const limit = Number(url.searchParams.get('limit') || 500);
         return sendJson(res, 200, {
           exportedAt: new Date().toISOString(),
+          integrity: appStore.verifyAuditLog(),
           records: appStore.getAuditLog(limit),
         });
+      }
+
+      if (req.method === 'GET' && pathname === '/api/audit/verify') {
+        return sendJson(res, 200, appStore.verifyAuditLog());
       }
 
       if (req.method === 'GET' && pathname === '/api/eval/latest') {
@@ -1370,7 +1375,7 @@ export function createAppServer({ store, engine, webEdition = false } = {}) {
             ...(isWebEdition ? { maxToolRounds: 0 } : {}),
             signal: abortController.signal,
             onEvent: (evt) => writeSse(res, evt.type, evt),
-            requestApproval: ({ id, bot, toolCall, previewDiff }) =>
+            requestApproval: ({ id, bot, toolCall, previewDiff, risk }) =>
               new Promise((resolve) => {
                 const onAbort = () => {
                   pendingApprovals.delete(id);
@@ -1381,7 +1386,7 @@ export function createAppServer({ store, engine, webEdition = false } = {}) {
                   abortController.signal.removeEventListener('abort', onAbort);
                   resolve(decision);
                 });
-                writeSse(res, 'approval_request', { id, bot, toolCall, previewDiff });
+                writeSse(res, 'approval_request', { id, bot, toolCall, previewDiff, risk });
               }),
           });
           writeSse(res, 'done', { state: { ...getClientState(getRequestUser(req), req), editHistory: getEditHistoryStatus(appStore.state.workspaceRoot) } });

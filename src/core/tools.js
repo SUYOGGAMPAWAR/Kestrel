@@ -573,27 +573,81 @@ export async function fetchPublicMedia(url, { maxBytes = 20 * 1024 * 1024 } = {}
   }
 }
 
-export function executeShellCommand(command, { cwd, timeoutMs = 60000, onData, signal } = {}) {
+export function classifyRiskyAction(toolName, args = {}, governance = {}) {
+  if (toolName === 'run_shell') {
+    const cmd = String(args?.command || '');
+    if (/(?:^|[;&|\s])(?:rm\s+-[rf]*|rmdir|del\s+\/[fq]|unlink)\b/i.test(cmd)) {
+      return { risky: true, category: 'delete', reason: 'Command deletes files or directories' };
+    }
+    if (/\bgit\s+(?:push|reset\s+--hard|clean\s+-[fd]+)/i.test(cmd)) {
+      return { risky: true, category: 'git_push', reason: 'Command pushes or destructively resets Git history' };
+    }
+  }
+  if (toolName === 'fetch_url') {
+    const allowed = Array.isArray(governance?.allowedFetchDomains) ? governance.allowedFetchDomains : [];
+    if (allowed.length) {
+      try {
+        const host = new URL(String(args?.url || '')).hostname.toLowerCase();
+        const isAllowed = allowed.some((d) => host === d || host.endsWith(`.${d}`));
+        if (!isAllowed) {
+          return { risky: true, category: 'external_fetch', reason: `External domain "${host}" is not in admin allowlist` };
+        }
+      } catch {
+        return { risky: true, category: 'external_fetch', reason: 'Invalid external URL' };
+      }
+    }
+  }
+  return { risky: false, category: '', reason: '' };
+}
+
+export function executeShellCommand(command, { cwd, timeoutMs = 60000, onData, signal, sandboxMode = 'none', requireSandbox = false } = {}) {
   return new Promise((resolve) => {
     const start = Date.now();
     const isWin = process.platform === 'win32';
+    const workDir = cwd || process.cwd();
     const safeEnv = {};
     for (const [k, v] of Object.entries(process.env)) {
       if (/(_API_KEY|_SECRET|_TOKEN|^FIREBASE_|^GOOGLE_CLIENT_|^KESTREL_|^KESTRYN_)/i.test(k)) continue;
       safeEnv[k] = v;
     }
-    const unixShell = !isWin && fs.existsSync('/bin/bash') ? '/bin/bash' : '/bin/sh';
-    const child = isWin
-      ? spawn(process.env.COMSPEC || 'cmd.exe', ['/d', '/s', '/c', command], {
-          cwd: cwd || process.cwd(),
-          env: safeEnv,
-          windowsHide: true,
-        })
-      : spawn(unixShell, [unixShell.endsWith('bash') ? '-lc' : '-c', command], {
-          cwd: cwd || process.cwd(),
-          env: safeEnv,
-          detached: true,
-        });
+
+    let spawnCmd;
+    let spawnArgs;
+    if (sandboxMode === 'docker') {
+      spawnCmd = 'docker';
+      spawnArgs = [
+        'run', '--rm', '--network=none', '--cap-drop=ALL', '--read-only',
+        '-v', `${workDir}:/workspace:rw`, '-w', '/workspace',
+        'alpine:3.20', 'sh', '-lc', command,
+      ];
+    } else if (sandboxMode === 'bwrap' && !isWin) {
+      spawnCmd = 'bwrap';
+      spawnArgs = [
+        '--ro-bind', '/', '/', '--dev', '/dev', '--proc', '/proc',
+        '--bind', workDir, workDir, '--unshare-net', '--chdir', workDir,
+        '/bin/sh', '-lc', command,
+      ];
+    } else if (requireSandbox) {
+      resolve({
+        ok: false,
+        exitCode: 1,
+        stdout: '',
+        stderr: `Sandbox required (${sandboxMode}) but unavailable on this platform.`,
+        durationMs: Date.now() - start,
+        timedOut: false,
+      });
+      return;
+    } else {
+      const unixShell = !isWin && fs.existsSync('/bin/bash') ? '/bin/bash' : '/bin/sh';
+      spawnCmd = isWin ? (process.env.COMSPEC || 'cmd.exe') : unixShell;
+      spawnArgs = isWin ? ['/d', '/s', '/c', command] : [unixShell.endsWith('bash') ? '-lc' : '-c', command];
+    }
+
+    const child = spawn(spawnCmd, spawnArgs, {
+      cwd: workDir,
+      env: safeEnv,
+      ...(isWin ? { windowsHide: true } : sandboxMode === 'none' ? { detached: true } : {}),
+    });
 
     let stdout = '';
     let stderr = '';
@@ -825,10 +879,13 @@ export async function runToolCall(name, args = {}, { workspaceRoot, onShellData,
     }
 
     case 'run_shell': {
+      const gov = store?.getGovernance?.() || {};
       const result = await executeShellCommand(String(args.command || ''), {
         cwd: workspaceRoot,
         onData: onShellData,
         signal,
+        sandboxMode: gov.sandboxMode || 'none',
+        requireSandbox: Boolean(gov.requireSandbox),
       });
       return { ok: result.exitCode === 0, ...result };
     }

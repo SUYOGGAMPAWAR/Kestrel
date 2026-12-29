@@ -3,14 +3,23 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 
 export const VALID_PRIVACY_MODES = new Set(['redact_cloud', 'local_only', 'standard']);
+export const VALID_SANDBOX_MODES = new Set(['none', 'docker', 'bwrap']);
 
 export function normalizeGovernanceConfig(raw = {}) {
   const mode = VALID_PRIVACY_MODES.has(raw.privacyMode) ? raw.privacyMode : 'redact_cloud';
+  const sandboxMode = VALID_SANDBOX_MODES.has(raw.sandboxMode) ? raw.sandboxMode : 'none';
   const approvedDataDirs = Array.isArray(raw.approvedDataDirs)
     ? [...new Set(raw.approvedDataDirs.map((d) => String(d || '').trim()).filter(Boolean).map((d) => path.resolve(d)))]
     : [];
+  const allowedFetchDomains = Array.isArray(raw.allowedFetchDomains)
+    ? [...new Set(raw.allowedFetchDomains.map((d) => String(d || '').trim().toLowerCase()).filter(Boolean))]
+    : [];
   return {
     privacyMode: mode,
+    sandboxMode,
+    requireSandbox: Boolean(raw.requireSandbox),
+    lockedPolicies: Boolean(raw.lockedPolicies),
+    allowedFetchDomains,
     approvedDataDirs,
     apiAuthToken: String(raw.apiAuthToken || '').trim(),
     auditEnabled: raw.auditEnabled !== false,
@@ -185,14 +194,54 @@ export function appendAuditRecord(homeDir, record = {}) {
   if (!homeDir) return;
   try {
     fs.mkdirSync(homeDir, { recursive: true, mode: 0o700 });
-    const entry = {
+    const filePath = getAuditLogPath(homeDir);
+    let prevHash = 'GENESIS';
+    if (fs.existsSync(filePath)) {
+      const lines = fs.readFileSync(filePath, 'utf8').trim().split(/\r?\n/).filter(Boolean);
+      if (lines.length) {
+        try {
+          prevHash = JSON.parse(lines[lines.length - 1]).hash || 'GENESIS';
+        } catch {
+          prevHash = 'GENESIS';
+        }
+      }
+    }
+    const base = {
       timestamp: new Date().toISOString(),
+      prevHash,
       ...record,
     };
-    fs.appendFileSync(getAuditLogPath(homeDir), `${JSON.stringify(entry)}\n`, { mode: 0o600 });
+    const hash = crypto.createHash('sha256').update(JSON.stringify(base)).digest('hex');
+    const entry = { ...base, hash };
+    fs.appendFileSync(filePath, `${JSON.stringify(entry)}\n`, { mode: 0o600 });
   } catch {
     // non-fatal audit write failure should not crash execution
   }
+}
+
+export function verifyAuditChain(homeDir) {
+  const filePath = getAuditLogPath(homeDir);
+  if (!filePath || !fs.existsSync(filePath)) return { ok: true, count: 0 };
+  const lines = fs.readFileSync(filePath, 'utf8').trim().split(/\r?\n/).filter(Boolean);
+  let expectedPrev = 'GENESIS';
+  for (let i = 0; i < lines.length; i += 1) {
+    let parsed;
+    try {
+      parsed = JSON.parse(lines[i]);
+    } catch {
+      return { ok: false, index: i, reason: 'Invalid JSON in audit log' };
+    }
+    const { hash, ...rest } = parsed;
+    if (rest.prevHash !== expectedPrev) {
+      return { ok: false, index: i, reason: 'Audit chain prevHash mismatch' };
+    }
+    const actualHash = crypto.createHash('sha256').update(JSON.stringify(rest)).digest('hex');
+    if (hash !== actualHash) {
+      return { ok: false, index: i, reason: 'Audit entry hash mismatch' };
+    }
+    expectedPrev = hash;
+  }
+  return { ok: true, count: lines.length };
 }
 
 export function readAuditRecords(homeDir, limit = 100) {

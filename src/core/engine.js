@@ -22,7 +22,7 @@ import {
   VALID_EFFORT_LEVELS,
   VALID_PERMISSION_MODES,
 } from './claude_features.js';
-import { TOOL_DEFINITIONS, buildApprovalDiff, getEditHistoryStatus, getToolsForBot, getWorkspaceSnapshot, runToolCall, undoLastFileEdit } from './tools.js';
+import { TOOL_DEFINITIONS, buildApprovalDiff, classifyRiskyAction, getEditHistoryStatus, getToolsForBot, getWorkspaceSnapshot, runToolCall, undoLastFileEdit } from './tools.js';
 
 const MAX_TOOL_ROUNDS = 20;
 const MAX_HANDOFF_DEPTH = 3;
@@ -1028,10 +1028,15 @@ export class Engine {
           continue;
         }
 
+        const gov = this.store.getGovernance?.() || {};
+        const risk = classifyRiskyAction(tc.name, tc.args, gov);
         const autoEditApproved =
-          this.permissionMode === 'auto_edit' && (tc.name === 'edit_file' || tc.name === 'write_file');
+          !gov.lockedPolicies && this.permissionMode === 'auto_edit' && (tc.name === 'edit_file' || tc.name === 'write_file');
         const scopedApprovalKey = `${channel.id}::${bot.id}::${tc.name}`;
-        let approved = !def.requiresApproval || autoEditApproved || this.sessionAllowedTools.has(scopedApprovalKey);
+        let approved =
+          (!def.requiresApproval && !risk.risky) ||
+          autoEditApproved ||
+          (!risk.risky && this.sessionAllowedTools.has(scopedApprovalKey));
         if (!approved && requestApproval) {
           const previewDiff = buildApprovalDiff(tc, channelWs);
           const decision = await requestApproval({
@@ -1039,11 +1044,12 @@ export class Engine {
             bot,
             toolCall: tc,
             previewDiff,
+            risk: risk.risky ? risk : undefined,
           });
-          if (decision === 'always') {
+          if (decision === 'always' && !risk.risky) {
             this.sessionAllowedTools.add(scopedApprovalKey);
             approved = true;
-          } else if (decision === 'once' || decision === true) {
+          } else if (decision === 'once' || decision === 'always' || decision === true) {
             approved = true;
           }
         }

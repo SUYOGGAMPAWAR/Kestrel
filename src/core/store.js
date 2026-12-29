@@ -5,7 +5,7 @@ import crypto from 'node:crypto';
 import { PROVIDERS } from './catalog.js';
 import { DEFAULT_BOT_DEFS, PRESET_AGENTS } from './presets.js';
 import { sanitizeHandle } from './factory.js';
-import { appendAuditRecord, normalizeGovernanceConfig, readAuditRecords } from './governance.js';
+import { appendAuditRecord, normalizeGovernanceConfig, readAuditRecords, verifyAuditChain } from './governance.js';
 import { buildProjectMindMap } from './mindmap.js';
 import { SqliteMirror } from './sqlite_store.js';
 import { hashPassword, verifyPassword, verifyTotpCode } from './auth.js';
@@ -351,9 +351,13 @@ export class Store {
     return clamped;
   }
 
-  getApiKey(providerId) {
+  getApiKey(providerId, userId = '') {
     const provider = PROVIDERS[providerId];
     if (!provider) return '';
+    if (userId) {
+      const userKey = this.keys?._users?.[userId]?.[providerId];
+      if (userKey) return userKey;
+    }
     if (providerId === 'ollama') {
       return this.keys.ollama || process.env.OLLAMA_API_KEY || process.env.OLLAMA_HOST || '';
     }
@@ -392,11 +396,19 @@ export class Store {
     return { baseUrl: defaultBase, apiKey: raw, modelId: '' };
   }
 
-  setApiKey(providerId, value) {
+  setApiKey(providerId, value, userId = '') {
     if (!PROVIDERS[providerId]) {
       throw new Error(`Unknown provider: ${providerId}`);
     }
     const trimmed = String(value || '').trim();
+    if (userId) {
+      if (!this.keys._users || typeof this.keys._users !== 'object') this.keys._users = {};
+      if (!this.keys._users[userId] || typeof this.keys._users[userId] !== 'object') this.keys._users[userId] = {};
+      if (!trimmed) delete this.keys._users[userId][providerId];
+      else this.keys._users[userId][providerId] = trimmed;
+      this.saveKeys();
+      return;
+    }
     if (!trimmed) {
       delete this.keys[providerId];
     } else {
@@ -1094,6 +1106,10 @@ export class Store {
     const g = this.getGovernance();
     return {
       privacyMode: g.privacyMode,
+      sandboxMode: g.sandboxMode,
+      requireSandbox: g.requireSandbox,
+      lockedPolicies: g.lockedPolicies,
+      allowedFetchDomains: g.allowedFetchDomains,
       approvedDataDirs: g.approvedDataDirs,
       auditEnabled: g.auditEnabled,
       hasApiAuthToken: Boolean(g.apiAuthToken),
@@ -1159,6 +1175,10 @@ export class Store {
 
   getAuditLog(limit = 100) {
     return readAuditRecords(this.homeDir, limit);
+  }
+
+  verifyAuditLog() {
+    return verifyAuditChain(this.homeDir);
   }
 
   incrementMetric(name, delta = 1) {

@@ -6,9 +6,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { Store } from '../src/core/store.js';
 import { buildRagIndex, queryRagIndex } from '../src/core/rag.js';
-import { applyGovernanceToRequest, redactSensitiveText } from '../src/core/governance.js';
+import { applyGovernanceToRequest, redactSensitiveText, verifyAuditChain, getAuditLogPath } from '../src/core/governance.js';
 import { runEvaluationSuite } from '../src/core/eval.js';
-import { runToolCall, executeShellCommand } from '../src/core/tools.js';
+import { runToolCall, executeShellCommand, classifyRiskyAction } from '../src/core/tools.js';
 import { invokeModel, createProviderError, detectAndSaveApiKey, detectLocalModels } from '../src/core/providers.js';
 import { startServer } from '../src/server.js';
 
@@ -719,6 +719,59 @@ test('security & smart keys: encrypted keys.json, scrubbed shell env, smart key 
     globalThis.fetch = prevFetch;
     if (prevGroq === undefined) delete process.env.GROQ_API_KEY;
     else process.env.GROQ_API_KEY = prevGroq;
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test('milestone 1 enterprise safety: risky action classifier, tamper-evident audit chain, per-user keys, and fail-closed sandbox', async () => {
+  const { base, homeDir, workspaceRoot } = makeTempDirs();
+  try {
+    // 1. Risky action classifier catches rm, git push, and unapproved fetch_url domains
+    const rmRisk = classifyRiskyAction('run_shell', { command: 'rm -rf ./tmp' });
+    assert.equal(rmRisk.risky, true);
+    assert.equal(rmRisk.category, 'delete');
+
+    const pushRisk = classifyRiskyAction('run_shell', { command: 'git push origin main' });
+    assert.equal(pushRisk.risky, true);
+    assert.equal(pushRisk.category, 'git_push');
+
+    const fetchRisk = classifyRiskyAction('fetch_url', { url: 'https://evil.example.com/a' }, { allowedFetchDomains: ['github.com'] });
+    assert.equal(fetchRisk.risky, true);
+    assert.equal(fetchRisk.category, 'external_fetch');
+
+    const fetchSafe = classifyRiskyAction('fetch_url', { url: 'https://api.github.com/repos/x/y' }, { allowedFetchDomains: ['github.com'] });
+    assert.equal(fetchSafe.risky, false);
+
+    // 2. Per-user API key isolation + tamper-evident audit log chain
+    const store = new Store({ homeDir, workspaceRoot });
+    store.setApiKey('groq', 'gsk_user_a_secret', 'user-a');
+    store.setApiKey('groq', 'gsk_user_b_secret', 'user-b');
+    assert.equal(store.getApiKey('groq', 'user-a'), 'gsk_user_a_secret');
+    assert.equal(store.getApiKey('groq', 'user-b'), 'gsk_user_b_secret');
+
+    store.recordAudit({ type: 'test_event_1', actor: 'user-a' });
+    store.recordAudit({ type: 'test_event_2', actor: 'user-b' });
+    const validAudit = store.verifyAuditLog();
+    assert.equal(validAudit.ok, true);
+    assert.ok(validAudit.count >= 2);
+
+    // Tamper with audit-log.jsonl and verify detection
+    const auditPath = getAuditLogPath(homeDir);
+    const tampered = fs.readFileSync(auditPath, 'utf8').replace('user-a', 'user-x');
+    fs.writeFileSync(auditPath, tampered, 'utf8');
+    const brokenAudit = verifyAuditChain(homeDir);
+    assert.equal(brokenAudit.ok, false);
+
+    // 3. Fail-closed sandbox when requireSandbox is enabled and unsupported mode requested
+    const sbRes = await executeShellCommand('echo should-not-run', {
+      cwd: workspaceRoot,
+      sandboxMode: 'none',
+      requireSandbox: true,
+    });
+    assert.equal(sbRes.ok, false);
+    assert.equal(sbRes.exitCode, 1);
+    assert.match(sbRes.stderr, /Sandbox required/);
+  } finally {
     fs.rmSync(base, { recursive: true, force: true });
   }
 });
