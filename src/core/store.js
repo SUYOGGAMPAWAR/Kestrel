@@ -237,6 +237,10 @@ export class Store {
   }
 
   getKeystoreSecret() {
+    const envHex = String(process.env.KESTRYN_KEYSTORE_SECRET || '').trim();
+    if (/^[0-9a-f]{64}$/i.test(envHex)) {
+      return Buffer.from(envHex, 'hex');
+    }
     const keyFile = path.join(this.homeDir, '.keystore.key');
     if (fs.existsSync(keyFile)) {
       try {

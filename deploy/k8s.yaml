@@ -1,0 +1,66 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: kestryn-data
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: 5Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: kestryn-web
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: kestryn-web
+  template:
+    metadata:
+      labels:
+        app: kestryn-web
+    spec:
+      containers:
+        - name: kestryn
+          image: ghcr.io/suyoggampawar/kestryn:latest
+          ports:
+            - containerPort: 4173
+          env:
+            - name: KESTRYN_WEB_MODE
+              value: "1"
+            - name: KESTREL_HOME
+              value: "/data"
+            - name: KESTRYN_TRUST_PROXY
+              value: "1"
+          volumeMounts:
+            - name: data
+              mountPath: /data
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 4173
+            initialDelaySeconds: 5
+            periodSeconds: 15
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 4173
+            initialDelaySeconds: 15
+            periodSeconds: 30
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: kestryn-data
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: kestryn-web
+spec:
+  selector:
+    app: kestryn-web
+  ports:
+    - port: 80
+      targetPort: 4173

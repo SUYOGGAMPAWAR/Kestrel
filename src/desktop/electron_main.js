@@ -1,12 +1,13 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import electron from 'electron';
-import { Store } from '../core/store.js';
+import { Store, resolveHomeDir } from '../core/store.js';
 import { startServer } from '../server.js';
 
-const { app, BrowserWindow, Menu, shell, dialog, nativeTheme } = electron;
+const { app, BrowserWindow, Menu, shell, dialog, nativeTheme, safeStorage } = electron;
 app.setName('Kestryn');
 if (process.platform === 'linux' && typeof app.setDesktopName === 'function') {
   app.setDesktopName('kestryn.desktop');
@@ -81,7 +82,36 @@ function buildAppMenu() {
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
 
+function unlockOsKeystore() {
+  if (!safeStorage?.isEncryptionAvailable?.()) return;
+  try {
+    const homeDir = resolveHomeDir();
+    fs.mkdirSync(homeDir, { recursive: true, mode: 0o700 });
+    const safeFile = path.join(homeDir, 'keystore.safe');
+    const legacyKeyFile = path.join(homeDir, '.keystore.key');
+    if (fs.existsSync(safeFile)) {
+      const dec = safeStorage.decryptString(fs.readFileSync(safeFile)).trim();
+      if (/^[0-9a-f]{64}$/i.test(dec)) {
+        process.env.KESTRYN_KEYSTORE_SECRET = dec;
+        return;
+      }
+    }
+    let hex = '';
+    if (fs.existsSync(legacyKeyFile)) {
+      const candidate = fs.readFileSync(legacyKeyFile, 'utf8').trim();
+      if (/^[0-9a-f]{64}$/i.test(candidate)) hex = candidate;
+    }
+    if (!hex) hex = crypto.randomBytes(32).toString('hex');
+    fs.writeFileSync(safeFile, safeStorage.encryptString(hex), { mode: 0o600 });
+    if (fs.existsSync(legacyKeyFile)) fs.unlinkSync(legacyKeyFile);
+    process.env.KESTRYN_KEYSTORE_SECRET = hex;
+  } catch {
+    // fallback to store default keystore if OS keychain is locked/unavailable
+  }
+}
+
 async function createWindow() {
+  unlockOsKeystore();
   const workspaceRoot = resolveInitialWorkspace();
   const store = new Store({ workspaceRoot });
   serverHandle = await startServer({ port: 0, host: '127.0.0.1', store });
