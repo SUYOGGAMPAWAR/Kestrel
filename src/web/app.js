@@ -3720,7 +3720,9 @@ function wireAuthEvents() {
         ]);
         const fbApp = getApps().length ? getApps()[0] : initializeApp(authState.firebaseConfig);
         const fbAuth = getAuth(fbApp);
-        const cred = await signInWithPopup(fbAuth, new GoogleAuthProvider());
+        const provider = new GoogleAuthProvider();
+        provider.setCustomParameters({ prompt: 'select_account' });
+        const cred = await signInWithPopup(fbAuth, provider);
         const idToken = await cred.user.getIdToken();
         const res = await api('/api/auth/firebase', {
           method: 'POST',

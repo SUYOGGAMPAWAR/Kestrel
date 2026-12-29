@@ -108,6 +108,17 @@ async function createWindow() {
   });
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https:\/\/(accounts\.google\.com|[^/]+\.(?:firebaseapp|web)\.app)\//i.test(url)) {
+      return {
+        action: 'allow',
+        overrideBrowserWindowOptions: {
+          width: 500,
+          height: 660,
+          backgroundColor: '#121110',
+          webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true },
+        },
+      };
+    }
     if (/^https?:\/\//i.test(url) && !url.startsWith(serverHandle.url)) {
       shell.openExternal(url);
     }

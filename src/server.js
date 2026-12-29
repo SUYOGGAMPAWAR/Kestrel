@@ -252,9 +252,9 @@ export function createAppServer({ store, engine, webEdition = false } = {}) {
   function getFirebaseConfig() {
     const authCfg = appStore.ensureAuthState();
     const saved = authCfg.firebaseConfig || {};
-    const apiKey = String(process.env.FIREBASE_API_KEY || saved.apiKey || '').trim();
-    const authDomain = String(process.env.FIREBASE_AUTH_DOMAIN || saved.authDomain || '').trim();
-    const projectId = String(process.env.FIREBASE_PROJECT_ID || saved.projectId || '').trim();
+    const apiKey = String(process.env.FIREBASE_API_KEY || saved.apiKey || 'AIzaSyCj3jD5spQFVNGaBSpXWuZ5kkIEr3iQM_U').trim();
+    const authDomain = String(process.env.FIREBASE_AUTH_DOMAIN || saved.authDomain || 'kestryn-34dbd.firebaseapp.com').trim();
+    const projectId = String(process.env.FIREBASE_PROJECT_ID || saved.projectId || 'kestryn-34dbd').trim();
     return { apiKey, authDomain, projectId, configured: Boolean(apiKey && authDomain && projectId) };
   }
 
