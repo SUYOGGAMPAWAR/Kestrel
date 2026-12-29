@@ -96,10 +96,10 @@
 
           <article class="card" id="card-mac">
             <h3>macOS (Apple Silicon &amp; Intel)</h3>
-            <p>Native `.dmg` builds for M-series and Intel Macs.</p>
+            <p>Native `.dmg` and `.zip` builds for M-series and Intel Macs.</p>
             <div class="dl-links">
               <a class="btn" id="dlMacArm" href="https://github.com/SUYOGGAMPAWAR/Kestrel/releases/download/v1.0.12/Kestryn-1.0.12-arm64.dmg">Apple Silicon (arm64.dmg)</a>
-              <a class="btn" id="dlMacX64" href="https://github.com/SUYOGGAMPAWAR/Kestrel/releases/download/v1.0.12/Kestryn-1.0.12-x64.dmg">Intel (x64.dmg)</a>
+              <a class="btn" id="dlMacX64" href="https://github.com/SUYOGGAMPAWAR/Kestrel/releases/download/v1.0.12/Kestryn-1.0.12-x64.zip">Intel (x64.zip)</a>
             </div>
           </article>
 
@@ -215,7 +215,7 @@ ollama pull qwen2.5-coder:7b
             dlWinExe: findAsset(/Setup.*\.exe$/i),
             dlWinPortable: findAsset(/Portable.*\.exe$/i),
             dlMacArm: findAsset(/arm64\.dmg$/i),
-            dlMacX64: findAsset(/x64\.dmg$/i),
+            dlMacX64: findAsset(/x64\.(dmg|zip)$/i),
             dlLinuxAppImage: findAsset(/\.AppImage$/i),
             dlLinuxDeb: findAsset(/\.deb$/i),
           };
