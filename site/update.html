@@ -82,8 +82,9 @@
           <article class="card" id="card-linux">
             <div class="card-head"><h3>Linux</h3></div>
             <div class="dl-links">
-              <a class="btn" id="dlLinuxAppImage" href="https://github.com/SUYOGGAMPAWAR/Kestrel/releases/latest">AppImage (x86_64)</a>
+              <a class="btn" id="dlLinuxRpm" href="https://github.com/SUYOGGAMPAWAR/Kestrel/releases/latest">Fedora / RHEL (.rpm)</a>
               <a class="btn" id="dlLinuxDeb" href="https://github.com/SUYOGGAMPAWAR/Kestrel/releases/latest">Debian / Ubuntu (.deb)</a>
+              <a class="btn" id="dlLinuxAppImage" href="https://github.com/SUYOGGAMPAWAR/Kestrel/releases/latest">AppImage (x86_64)</a>
             </div>
           </article>
         </div>
@@ -183,6 +184,7 @@
             dlMacX64: findAsset(/x64\.(dmg|zip)$/i),
             dlLinuxAppImage: findAsset(/\.AppImage$/i),
             dlLinuxDeb: findAsset(/\.deb$/i),
+            dlLinuxRpm: findAsset(/\.rpm$/i),
           };
           for (const [id, url] of Object.entries(map)) {
             const el = document.getElementById(id);

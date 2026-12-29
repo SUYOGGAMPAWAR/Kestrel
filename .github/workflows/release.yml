@@ -80,6 +80,7 @@ jobs:
             dist/*.zip
             dist/*.AppImage
             dist/*.deb
+            dist/*.rpm
           if-no-files-found: warn
 
   release:
@@ -113,7 +114,7 @@ jobs:
         working-directory: artifacts
         run: |
           shopt -s nullglob
-          for f in */*.exe */*.dmg */*.zip */*.AppImage */*.deb; do
+          for f in */*.exe */*.dmg */*.zip */*.AppImage */*.deb */*.rpm; do
             if [ -f "$f" ]; then
               printf "%s  %s\n" "$(sha256sum "$f" | awk '{print $1}')" "$(basename "$f")"
             fi
@@ -137,7 +138,7 @@ jobs:
             echo "## Downloads"
             echo '- **Windows:** `Kestryn-Setup-*.exe` or `Kestryn-*-Portable.exe` *(unsigned: if SmartScreen prompts, click **Run** or **More info → Run anyway**)*'
             echo '- **macOS:** `Kestryn-*-arm64.dmg` (Apple Silicon) or `Kestryn-*-x64.zip` (Intel) *(unsigned: drag Kestryn to Applications, then run `xattr -cr /Applications/Kestryn.app` in Terminal or use **System Settings → Privacy & Security → Open Anyway**)*'
-            echo '- **Linux:** `Kestryn-*-x86_64.AppImage` or `.deb`'
+            echo '- **Linux:** `.rpm` (Fedora/RHEL), `.deb` (Ubuntu/Debian), or `Kestryn-*-x86_64.AppImage` (`chmod +x` before running)'
             echo ""
             echo 'Verify any installer against `SHA256SUMS.txt`, or run directly from source with Node.js 22.5+ via `npm start`.'
           } > release-body.md
@@ -155,4 +156,5 @@ jobs:
             artifacts/**/*.zip
             artifacts/**/*.AppImage
             artifacts/**/*.deb
+            artifacts/**/*.rpm
             artifacts/SHA256SUMS.txt

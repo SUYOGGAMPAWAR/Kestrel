@@ -105,7 +105,8 @@
       },
       "target": [
         "AppImage",
-        "deb"
+        "deb",
+        "rpm"
       ],
       "artifactName": "Kestryn-${version}-${arch}.${ext}"
     }

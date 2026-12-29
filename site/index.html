@@ -115,8 +115,9 @@
             </div>
             <p>Runs on Fedora, Ubuntu, Arch, and Debian, or install the native GTK4 + VTE launcher from git.</p>
             <div class="dl-links">
-              <a class="btn" id="dlLinuxAppImage" href="https://github.com/SUYOGGAMPAWAR/Kestrel/releases/download/v1.0.12/Kestryn-1.0.12-x86_64.AppImage">AppImage (x86_64)</a>
+              <a class="btn" id="dlLinuxRpm" href="https://github.com/SUYOGGAMPAWAR/Kestrel/releases/download/v1.0.12/Kestryn-1.0.12-x86_64.rpm">Fedora / RHEL (.rpm)</a>
               <a class="btn" id="dlLinuxDeb" href="https://github.com/SUYOGGAMPAWAR/Kestrel/releases/download/v1.0.12/Kestryn-1.0.12-amd64.deb">Debian / Ubuntu (.deb)</a>
+              <a class="btn" id="dlLinuxAppImage" href="https://github.com/SUYOGGAMPAWAR/Kestrel/releases/download/v1.0.12/Kestryn-1.0.12-x86_64.AppImage">AppImage (x86_64)</a>
             </div>
           </article>
         </div>
@@ -262,6 +263,7 @@ ollama pull qwen2.5-coder:7b
             dlMacX64: findAsset(/x64\.(dmg|zip)$/i),
             dlLinuxAppImage: findAsset(/\.AppImage$/i),
             dlLinuxDeb: findAsset(/\.deb$/i),
+            dlLinuxRpm: findAsset(/\.rpm$/i),
           };
           for (const [id, url] of Object.entries(map)) {
             const el = document.getElementById(id);
