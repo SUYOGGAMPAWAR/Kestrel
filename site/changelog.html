@@ -165,7 +165,7 @@
           : FALLBACK_NOTES[ver] || ['Verified multi-OS desktop build for Windows, macOS, and Linux. Click Download below for installers and notes.'];
         return items
           .slice(0, 8)
-          .map((l) => `<p>${renderInlineMd(l.replace(/^[-*]\s*/, '').replace(/^###?\s*/, ''))}</p>`)
+          .map((l) => `<p>${renderInlineMd(l.replace(/^[-*]\s+/, '').replace(/^###?\s+/, ''))}</p>`)
           .join('');
       };
 

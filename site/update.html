@@ -148,7 +148,7 @@
           if (rawLines.length) {
             document.getElementById('notesBody').innerHTML = rawLines
               .slice(0, 8)
-              .map((l) => `<p>${renderInlineMd(l.replace(/^[-*]\s*/, '').replace(/^###?\s*/, ''))}</p>`)
+              .map((l) => `<p>${renderInlineMd(l.replace(/^[-*]\s+/, '').replace(/^###?\s+/, ''))}</p>`)
               .join('');
           }
 
