@@ -193,6 +193,28 @@ class KestrelWindow(Adw.ApplicationWindow):
         self.webview.set_size_request(560, -1)
         sep = "&" if "?" in url else "?"
         self.webview.load_uri(f"{url}{sep}desktop=1")
+
+        def _on_create(webview, navigation_action):
+            req = navigation_action.get_request()
+            target_uri = req.get_uri() if req else ""
+            if not target_uri:
+                return None
+            if any(h in target_uri for h in ("accounts.google.com/", ".firebaseapp.com/", ".web.app/")):
+                popup = Adw.Window(transient_for=self, modal=False, title="Sign in")
+                popup.set_default_size(500, 660)
+                child_wv = WebKit.WebView(related_view=webview)
+                child_wv.connect("close", lambda _wv: popup.close())
+                popup.set_content(child_wv)
+                popup.present()
+                return child_wv
+            if target_uri.startswith(("http://", "https://")) and not target_uri.startswith(url):
+                try:
+                    Gio.AppInfo.launch_default_for_uri(target_uri, None)
+                except Exception:
+                    pass
+            return None
+
+        self.webview.connect("create", _on_create)
         self.paned.set_start_child(self.webview)
 
         reload_btn.connect("clicked", lambda _b: self.webview.reload())
