@@ -131,6 +131,7 @@ jobs:
         with:
           tag_name: v${{ needs.prepare.outputs.version }}
           name: v${{ needs.prepare.outputs.version }}
+          make_latest: true
           fail_on_unmatched_files: false
           body: |
             ## Downloads
