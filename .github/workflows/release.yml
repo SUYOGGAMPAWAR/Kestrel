@@ -49,7 +49,7 @@ jobs:
         include:
           - os: windows-latest
             platform: win
-          - os: macos-latest
+          - os: macos-15-intel
             platform: mac
           - os: ubuntu-latest
             platform: linux
