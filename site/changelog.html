@@ -48,7 +48,7 @@
           </div>
           <p><strong>Single API key bar:</strong> Paste any key (Groq, Gemini, OpenAI, Anthropic, OpenRouter, NVIDIA, Mistral, Cerebras, Z.AI); Kestryn detects the provider, verifies the key live, and rejects invalid keys.</p>
           <p><strong>+ Local auto-import:</strong> One click scans local Ollama, Unsloth/vLLM, and LM Studio ports and imports installed models automatically.</p>
-          <p><strong>Security hardening:</strong> Encrypted <code class="inline-code">keys.json</code> at rest (AES-256-GCM), scrubbed API key env vars from shell tool subprocesses, and native dark Electron frames on Windows and macOS.</p>
+          <p><strong>Key hygiene:</strong> <code class="inline-code">keys.json</code> is encrypted at rest with AES-256-GCM (note: the local unlock key lives in the same app data folder, so anyone with access to your local files can still read it), API key env vars are scrubbed from shell tool subprocesses, and Electron uses native dark frames on Windows and macOS.</p>
           <p><strong>Google Sign-In:</strong> Built-in Firebase Google Auth account selector and quieter topbar chrome.</p>
         </div>
       </div>
@@ -59,7 +59,7 @@
         <div class="card">
           <div class="card-head">
             <h3>v1.0.12 — Active Groq models, privacy isolation, and update check</h3>
-            <span class="mono">Current release</span>
+            <span class="mono">Previous</span>
           </div>
           <p><strong>Groq model refresh:</strong> Switched default Groq routing to <code class="inline-code">openai/gpt-oss-120b</code> (balanced) and <code class="inline-code">openai/gpt-oss-20b</code> (fast), replacing retired models.</p>
           <p><strong>Update notice &amp; support:</strong> Added non-blocking GitHub Release update detection in the topbar and a sidebar bug report link.</p>
