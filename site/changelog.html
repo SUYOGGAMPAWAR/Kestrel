@@ -40,13 +40,25 @@
     </section>
 
     <section class="section">
-      <div class="container">
+      <div class="container" id="liveReleases">
         <div class="card featured">
           <div class="card-head">
-            <h3>v1.0.17 — Update page, macOS signing, Linux link fix, and Google Sign-In popup fix</h3>
-            <span class="mono tag-ok">Latest</span>
+            <h3 id="latestRelTitle">Latest release — loading…</h3>
+            <span class="mono tag-ok" id="latestRelTag">Latest</span>
           </div>
-          <p><strong>Dedicated update page:</strong> Clicking the in-app <code class="inline-code">Update</code> button now opens <a href="./update.html">update.html</a> with release notes and direct OS-detected installer downloads.</p>
+          <p>Fetching the latest release notes and changes from GitHub…</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="container">
+        <div class="card">
+          <div class="card-head">
+            <h3>v1.0.17 — Update page, macOS signing, Linux link fix, and Google Sign-In popup fix</h3>
+            <span class="mono">Archive</span>
+          </div>
+          <p><strong>Dedicated update page:</strong> Clicking the in-app <code class="inline-code">Update</code> button opens <a href="./update.html">update.html</a> with release notes and direct OS-detected installer downloads.</p>
           <p><strong>macOS packaging:</strong> Ad-hoc signed the macOS <code class="inline-code">.app</code> bundle (<code class="inline-code">codesign</code>) and documented <code class="inline-code">xattr -cr /Applications/Kestryn.app</code> for browser-quarantined downloads.</p>
           <p><strong>Linux GTK launcher:</strong> Added <code class="inline-code">WebKit.WebView</code> external link and auth popup handling so <code class="inline-code">Update</code> and <code class="inline-code">Report bug</code> open in your browser.</p>
           <p><strong>Google Sign-In fix:</strong> Switched Electron's local origin to <code class="inline-code">localhost</code> and allowed <code class="inline-code">about:blank</code> popups for Firebase Google Auth.</p>
@@ -105,5 +117,54 @@
       <a href="https://github.com/SUYOGGAMPAWAR/Kestrel" target="_blank" rel="noreferrer">GitHub</a>
     </span>
   </footer>
+
+  <script>
+    (function () {
+      const repo = 'SUYOGGAMPAWAR/Kestrel';
+      const container = document.getElementById('liveReleases');
+      if (!container) return;
+
+      const esc = (s) =>
+        String(s || '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+      const formatBody = (raw) => {
+        const lines = String(raw || '')
+          .split(/\r?\n/)
+          .map((l) => l.trim())
+          .filter((l) => l && !/^##\s*Downloads/i.test(l) && !/Verify any installer/i.test(l));
+        if (!lines.length) return '<p>Verified multi-OS desktop build ready to download.</p>';
+        return lines
+          .slice(0, 8)
+          .map((l) => `<p>${esc(l.replace(/^[-*]\s*/, '').replace(/^###?\s*/, ''))}</p>`)
+          .join('');
+      };
+
+      fetch('https://api.github.com/repos/' + repo + '/releases?per_page=8')
+        .then((r) => (r.ok ? r.json() : null))
+        .then((list) => {
+          if (!Array.isArray(list)) return;
+          const published = list.filter((r) => !r.draft && Array.isArray(r.assets) && r.assets.length > 0);
+          if (!published.length) return;
+          container.innerHTML = published
+            .slice(0, 3)
+            .map((rel, idx) => {
+              const ver = String(rel.tag_name || '').replace(/^v/, '');
+              const date = rel.published_at ? new Date(rel.published_at).toLocaleDateString() : '';
+              return `
+                <div class="card ${idx === 0 ? 'featured' : ''}" style="${idx > 0 ? 'margin-top:16px' : ''}">
+                  <div class="card-head">
+                    <h3>v${esc(ver)}${date ? ` · ${esc(date)}` : ''}</h3>
+                    <span class="mono ${idx === 0 ? 'tag-ok' : ''}">${idx === 0 ? 'Latest' : 'Previous'}</span>
+                  </div>
+                  ${formatBody(rel.body)}
+                  <p style="margin-top:10px"><a class="btn ${idx === 0 ? 'btn-primary' : ''}" href="./update.html?v=${encodeURIComponent(ver)}">Download v${esc(ver)}</a></p>
+                </div>
+              `;
+            })
+            .join('');
+        })
+        .catch(() => {});
+    })();
+  </script>
 </body>
 </html>
