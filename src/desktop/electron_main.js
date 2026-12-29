@@ -107,8 +107,14 @@ async function createWindow() {
     },
   });
 
+  const localOrigin = `http://localhost:${serverHandle.port}`;
+
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^https:\/\/(accounts\.google\.com|[^/]+\.(?:firebaseapp|web)\.app)\//i.test(url)) {
+    if (
+      !url ||
+      url === 'about:blank' ||
+      /^https:\/\/(accounts\.google\.com|[^/]+\.(?:firebaseapp|web)\.app)\//i.test(url)
+    ) {
       return {
         action: 'allow',
         overrideBrowserWindowOptions: {
@@ -119,7 +125,7 @@ async function createWindow() {
         },
       };
     }
-    if (/^https?:\/\//i.test(url) && !url.startsWith(serverHandle.url)) {
+    if (/^https?:\/\//i.test(url) && !url.startsWith(serverHandle.url) && !url.startsWith(localOrigin)) {
       shell.openExternal(url);
     }
     return { action: 'deny' };
@@ -143,7 +149,7 @@ async function createWindow() {
     menu.popup({ window: mainWindow });
   });
 
-  await mainWindow.loadURL(`${serverHandle.url}/?desktop=1&webterm=1${isMac ? '&platform=mac' : ''}`);
+  await mainWindow.loadURL(`${localOrigin}/?desktop=1&webterm=1${isMac ? '&platform=mac' : ''}`);
   mainWindow.on('closed', () => {
     mainWindow = null;
   });

@@ -197,9 +197,7 @@ class KestrelWindow(Adw.ApplicationWindow):
         def _on_create(webview, navigation_action):
             req = navigation_action.get_request()
             target_uri = req.get_uri() if req else ""
-            if not target_uri:
-                return None
-            if any(h in target_uri for h in ("accounts.google.com/", ".firebaseapp.com/", ".web.app/")):
+            if not target_uri or target_uri == "about:blank" or any(h in target_uri for h in ("accounts.google.com/", ".firebaseapp.com/", ".web.app/")):
                 popup = Adw.Window(transient_for=self, modal=False, title="Sign in")
                 popup.set_default_size(500, 660)
                 child_wv = WebKit.WebView(related_view=webview)
