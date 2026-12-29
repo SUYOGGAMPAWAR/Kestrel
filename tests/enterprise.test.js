@@ -671,11 +671,11 @@ test('security & smart keys: encrypted keys.json, scrubbed shell env, smart key 
 
     // 2. executeShellCommand scrubs API keys from child env
     process.env.GROQ_API_KEY = 'gsk_should_not_leak_to_shell';
-    const shellRes = await executeShellCommand('node -e "console.log(process.env.GROQ_API_KEY || \'SCRUBBED\')"', {
+    const shellRes = await executeShellCommand('node -p "Boolean(process.env.GROQ_API_KEY)"', {
       cwd: workspaceRoot,
     });
     assert.equal(shellRes.exitCode, 0);
-    assert.equal(shellRes.stdout.trim(), 'SCRUBBED');
+    assert.equal(shellRes.stdout.trim(), 'false');
     if (prevGroq === undefined) delete process.env.GROQ_API_KEY;
     else process.env.GROQ_API_KEY = prevGroq;
 
@@ -715,7 +715,7 @@ test('security & smart keys: encrypted keys.json, scrubbed shell env, smart key 
     // 4. detectLocalModels imports local Ollama models
     const localRes = await detectLocalModels(store2);
     assert.equal(localRes.ok, true);
-    assert.ok(localRes.models.some((m) => m.providerId === 'ollama' && m.modelId === 'qwen3:8b'));
+    assert.ok(localRes.models.some((m) => m.provider === 'ollama' && m.rawId === 'qwen3:8b'));
   } finally {
     globalThis.fetch = prevFetch;
     if (prevGroq === undefined) delete process.env.GROQ_API_KEY;
