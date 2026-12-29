@@ -3611,7 +3611,30 @@ async function finishSignIn(prefetchedStatus = null) {
   syncDesktopShellLock();
   state.data = await api('/api/state');
   renderAll();
-  appendTerminalLine(`Kestrel shell ready in ${state.data.terminalCwd}`, 'term-line-meta');
+  appendTerminalLine(`Kestryn shell ready in ${state.data.terminalCwd}`, 'term-line-meta');
+  if (!state.data?.webEdition && state.data?.appVersion && el('updateBadge')) {
+    const cur = String(state.data.appVersion).replace(/^v/, '');
+    const isNewer = (a, b) => {
+      const pa = a.split('.').map(Number);
+      const pb = b.split('.').map(Number);
+      for (let i = 0; i < 3; i += 1) {
+        if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) > (pb[i] || 0);
+      }
+      return false;
+    };
+    fetch('https://api.github.com/repos/SUYOGGAMPAWAR/Kestrel/releases/latest')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((rel) => {
+        const tag = String(rel?.tag_name || '').replace(/^v/, '');
+        if (tag && isNewer(tag, cur)) {
+          const badge = el('updateBadge');
+          badge.textContent = `Update v${tag} ↗`;
+          if (rel?.html_url) badge.href = rel.html_url;
+          badge.hidden = false;
+        }
+      })
+      .catch(() => {});
+  }
 }
 
 function wireAuthEvents() {

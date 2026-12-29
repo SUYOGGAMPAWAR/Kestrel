@@ -546,7 +546,7 @@ test('web edition blocks desktop-only routes, masks server Gemini key, and inclu
     assert.equal(reloaded.getWebQuotaUsage(day, 'user-2', '1.2.3.4'), 1);
 
     assert.ok(PRESET_AGENTS.some((p) => p.id === 'qwen-local' && p.pinnedModel === 'ollama:qwen4:35b-a3b'));
-    assert.ok(PRESET_AGENTS.some((p) => p.id === 'groq-qwen' && p.pinnedModel === 'groq:qwen/qwen3-32b'));
+    assert.ok(PRESET_AGENTS.some((p) => p.id === 'groq-oss' && p.pinnedModel === 'groq:openai/gpt-oss-120b'));
 
     // Firebase config route is blocked in webEdition; configure server-side and verify ID token login
     const fbCfgRes = await fetch(`${baseUrl}/api/auth/firebase/config`, {

@@ -31,14 +31,14 @@
   <main>
     <section class="hero">
       <div class="container">
-        <span class="hero-eyebrow mono" id="releasePill">v1.0.10 · Local-first AI workstation</span>
-        <h1>One workspace for your coding agents, local Qwen models, and terminal.</h1>
+        <span class="hero-eyebrow mono" id="releasePill">v1.0.12 · Local-first AI workstation</span>
+        <h1>A coding assistant for students &amp; builders that runs on free models and tells you when something didn't work.</h1>
         <p>
-          Kestryn routes across Groq, Ollama (Qwen 7B/35B), OpenRouter, and OpenAI with automatic failover,
+          Kestryn routes across Groq (`openai/gpt-oss-120b` &amp; `20b`), local Ollama (`qwen2.5-coder:7b`), OpenRouter, and OpenAI with automatic failover,
           diff-approved file edits, and an integrated shell.
         </p>
         <div class="hero-actions">
-          <a class="btn btn-primary" id="primaryDownloadBtn" href="https://github.com/SUYOGGAMPAWAR/Kestrel/releases/download/v1.0.10/Kestryn-Setup-1.0.10.exe">
+          <a class="btn btn-primary" id="primaryDownloadBtn" href="https://github.com/SUYOGGAMPAWAR/Kestrel/releases/download/v1.0.12/Kestryn-Setup-1.0.12.exe">
             Download Kestryn Desktop
           </a>
           <a class="btn" id="webEditionBtn" href="https://github.com/SUYOGGAMPAWAR/Kestrel#multi-device-setup" target="_blank" rel="noreferrer">
@@ -67,7 +67,7 @@
                 Fix the failing API auth check and run npm test.
               </div>
               <div style="border:1px solid rgba(212,163,89,0.35);border-radius:8px;padding:10px 12px;background:rgba(212,163,89,0.06)">
-                <div class="mono" style="font-size:11.5px;color:var(--accent);margin-bottom:4px">Coder · groq:qwen/qwen3-32b · 3 steps ✓</div>
+                <div class="mono" style="font-size:11.5px;color:var(--accent);margin-bottom:4px">Coder · groq:openai/gpt-oss-120b · 3 steps ✓</div>
                 Patched <span class="mono">src/server.js</span>, ran <span class="mono">npm test</span> (39/39 passed), and saved a 50-step Undo checkpoint.
               </div>
             </div>
@@ -89,8 +89,8 @@
             <h3>Windows (x64)</h3>
             <p>Standalone desktop app with PowerShell / WSL terminal integration and local file editing.</p>
             <div class="dl-links">
-              <a class="btn" id="dlWinExe" href="https://github.com/SUYOGGAMPAWAR/Kestrel/releases/download/v1.0.10/Kestryn-Setup-1.0.10.exe">Kestryn-Setup.exe (Installer)</a>
-              <a class="btn" id="dlWinPortable" href="https://github.com/SUYOGGAMPAWAR/Kestrel/releases/download/v1.0.10/Kestryn-1.0.10-Portable.exe">Kestryn-Portable.exe</a>
+              <a class="btn" id="dlWinExe" href="https://github.com/SUYOGGAMPAWAR/Kestrel/releases/download/v1.0.12/Kestryn-Setup-1.0.12.exe">Kestryn-Setup.exe (Installer)</a>
+              <a class="btn" id="dlWinPortable" href="https://github.com/SUYOGGAMPAWAR/Kestrel/releases/download/v1.0.12/Kestryn-1.0.12-Portable.exe">Kestryn-Portable.exe</a>
             </div>
           </article>
 
@@ -98,8 +98,8 @@
             <h3>macOS (Apple Silicon &amp; Intel)</h3>
             <p>Native `.dmg` builds for M-series and Intel Macs.</p>
             <div class="dl-links">
-              <a class="btn" id="dlMacArm" href="https://github.com/SUYOGGAMPAWAR/Kestrel/releases/download/v1.0.10/Kestryn-1.0.10-arm64.dmg">Apple Silicon (arm64.dmg)</a>
-              <a class="btn" id="dlMacX64" href="https://github.com/SUYOGGAMPAWAR/Kestrel/releases/download/v1.0.10/Kestryn-1.0.10-x64.dmg">Intel (x64.dmg)</a>
+              <a class="btn" id="dlMacArm" href="https://github.com/SUYOGGAMPAWAR/Kestrel/releases/download/v1.0.12/Kestryn-1.0.12-arm64.dmg">Apple Silicon (arm64.dmg)</a>
+              <a class="btn" id="dlMacX64" href="https://github.com/SUYOGGAMPAWAR/Kestrel/releases/download/v1.0.12/Kestryn-1.0.12-x64.dmg">Intel (x64.dmg)</a>
             </div>
           </article>
 
@@ -107,8 +107,8 @@
             <h3>Linux (AppImage, .deb, GTK4)</h3>
             <p>Runs on Fedora, Ubuntu, Arch, and Debian — or install the native GTK4 + VTE launcher from git.</p>
             <div class="dl-links">
-              <a class="btn" id="dlLinuxAppImage" href="https://github.com/SUYOGGAMPAWAR/Kestrel/releases/download/v1.0.10/Kestryn-1.0.10-x86_64.AppImage">AppImage (x86_64)</a>
-              <a class="btn" id="dlLinuxDeb" href="https://github.com/SUYOGGAMPAWAR/Kestrel/releases/download/v1.0.10/Kestryn-1.0.10-amd64.deb">Debian / Ubuntu (.deb)</a>
+              <a class="btn" id="dlLinuxAppImage" href="https://github.com/SUYOGGAMPAWAR/Kestrel/releases/download/v1.0.12/Kestryn-1.0.12-x86_64.AppImage">AppImage (x86_64)</a>
+              <a class="btn" id="dlLinuxDeb" href="https://github.com/SUYOGGAMPAWAR/Kestrel/releases/download/v1.0.12/Kestryn-1.0.12-amd64.deb">Debian / Ubuntu (.deb)</a>
             </div>
           </article>
         </div>
@@ -174,8 +174,11 @@ ollama pull qwen2.5-coder:7b
   </main>
 
   <footer class="container site-footer">
-    <span>Kestryn · MIT License</span>
-    <span class="mono">github.com/SUYOGGAMPAWAR/Kestrel</span>
+    <span>Kestryn · MIT License · Privacy: Keys, chats &amp; files stay local on your machine</span>
+    <span class="mono" style="display:flex;gap:14px;flex-wrap:wrap">
+      <a href="https://github.com/SUYOGGAMPAWAR/Kestrel/issues/new" target="_blank" rel="noreferrer">Report a bug ↗</a>
+      <a href="https://github.com/SUYOGGAMPAWAR/Kestrel" target="_blank" rel="noreferrer">GitHub ↗</a>
+    </span>
   </footer>
 
   <script>

@@ -127,10 +127,8 @@ export const MODEL_CATALOG = [
   { id: 'deepseek/deepseek-r1', provider: 'openrouter', tier: 'frontier', label: 'OR · DeepSeek R1', inputPer1M: 0.55, outputPer1M: 2.19, contextWindow: 128000 },
 
   // Groq (Free Open-Source OpenAI-compatible inference)
-  { id: 'groq:llama-3.3-70b-versatile', rawId: 'llama-3.3-70b-versatile', provider: 'groq', tier: 'balanced', label: 'Groq · Llama 3.3 70B', inputPer1M: 0, outputPer1M: 0, contextWindow: 131072 },
-  { id: 'groq:qwen/qwen3-32b', rawId: 'qwen/qwen3-32b', provider: 'groq', tier: 'balanced', label: 'Groq · Qwen3 32B', inputPer1M: 0, outputPer1M: 0, contextWindow: 131072 },
-  { id: 'groq:openai/gpt-oss-120b', rawId: 'openai/gpt-oss-120b', provider: 'groq', tier: 'frontier', label: 'Groq · GPT-OSS 120B', inputPer1M: 0, outputPer1M: 0, contextWindow: 131072 },
-  { id: 'groq:llama-3.1-8b-instant', rawId: 'llama-3.1-8b-instant', provider: 'groq', tier: 'fast', label: 'Groq · Llama 3.1 8B', inputPer1M: 0, outputPer1M: 0, contextWindow: 131072 },
+  { id: 'groq:openai/gpt-oss-120b', rawId: 'openai/gpt-oss-120b', provider: 'groq', tier: 'balanced', label: 'Groq · GPT-OSS 120B', inputPer1M: 0, outputPer1M: 0, contextWindow: 131072 },
+  { id: 'groq:openai/gpt-oss-20b', rawId: 'openai/gpt-oss-20b', provider: 'groq', tier: 'fast', label: 'Groq · GPT-OSS 20B', inputPer1M: 0, outputPer1M: 0, contextWindow: 131072 },
 
   // Cerebras (fast open-weight inference)
   { id: 'cerebras:gpt-oss-120b', rawId: 'gpt-oss-120b', provider: 'cerebras', tier: 'frontier', label: 'Cerebras · GPT-OSS 120B', inputPer1M: 0, outputPer1M: 0, contextWindow: 131072 },
@@ -146,14 +144,13 @@ export const MODEL_CATALOG = [
 ];
 
 export const DEFAULT_TIER_PREFERENCE = {
-  fast: ['gemini-3.5-flash-lite', 'gemini-2.5-flash', 'zai:glm-4.7-flash', 'groq:llama-3.1-8b-instant', 'gpt-4.1-mini', 'claude-haiku-4-5', 'meta-llama/llama-3.3-70b-instruct:free'],
+  fast: ['gemini-3.5-flash-lite', 'gemini-2.5-flash', 'zai:glm-4.7-flash', 'groq:openai/gpt-oss-20b', 'gpt-4.1-mini', 'claude-haiku-4-5', 'meta-llama/llama-3.3-70b-instruct:free'],
   balanced: [
     'gemini-3.8-flash',
     'gemini-4-hydrogen',
     'gemini-3.6-flash',
     'gemini-2.5-flash',
-    'groq:qwen/qwen3-32b',
-    'groq:llama-3.3-70b-versatile',
+    'groq:openai/gpt-oss-120b',
     'mistral:mistral-small-latest',
     'openrouter/free',
     'qwen/qwen3-coder:free',

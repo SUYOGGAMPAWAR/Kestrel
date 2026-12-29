@@ -22,6 +22,13 @@ import { executeShellCommand, getEditHistoryStatus, redoLastFileEdit, undoLastFi
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const WEB_DIR = path.join(__dirname, 'web');
 const ASSETS_DIR = path.resolve(__dirname, '..', 'assets');
+const APP_VERSION = (() => {
+  try {
+    return JSON.parse(fs.readFileSync(path.resolve(__dirname, '..', 'package.json'), 'utf8')).version || '1.0.12';
+  } catch {
+    return '1.0.12';
+  }
+})();
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -333,6 +340,7 @@ export function createAppServer({ store, engine, webEdition = false } = {}) {
     }
     const quota = isWebEdition && req ? getWebQuota(req) : null;
     return {
+      appVersion: APP_VERSION,
       webEdition: isWebEdition,
       ...(quota ? { webDailyLimit: quota.limit, webQuotaUsed: quota.used } : {}),
       workspaceRoot: appStore.state.workspaceRoot,
