@@ -707,21 +707,35 @@
       </button>
     </div>
     <div class="modal-body" style="display:flex;flex-direction:column;gap:12px">
-      <p style="margin:0;color:var(--text-secondary);font-size:13px">Select one or more domains to tailor starters, tools, and simulation checks. You can change this anytime.</p>
-      <label class="key-row" style="display:flex;align-items:flex-start;gap:10px;cursor:pointer">
-        <input type="checkbox" name="domainChoice" value="coding" checked />
-        <span>
-          <strong>Software &amp; Coding</strong>
-          <div style="font-size:12px;color:var(--text-secondary)">Repo editing, multi-agent debates, Git diffs, Undo checkpoints, and sandboxed test simulation.</div>
-        </span>
-      </label>
-      <label class="key-row" style="display:flex;align-items:flex-start;gap:10px;cursor:pointer">
-        <input type="checkbox" name="domainChoice" value="electronics" />
-        <span>
-          <strong>Electronics &amp; Embedded</strong>
-          <div style="font-size:12px;color:var(--text-secondary)">ESP32/Arduino sketches, pin &amp; current sanity checks, and local <span class="mono">arduino-cli</span> / <span class="mono">ngspice</span> workflows.</div>
-        </span>
-      </label>
+      <p style="margin:0;color:var(--text-secondary);font-size:13px">Select your domains and drag (or use ↑/↓) to set priority. <strong>#1 opens automatically</strong> when Kestryn starts.</p>
+      <div id="domainPriorityList" style="display:flex;flex-direction:column;gap:8px">
+        <div class="key-row domain-drag-row" draggable="true" data-domain="coding" style="display:flex;align-items:center;gap:10px;cursor:grab">
+          <span class="mono domain-rank" style="color:var(--accent);font-weight:700;min-width:22px">#1</span>
+          <span aria-hidden="true" style="color:var(--text-muted);user-select:none">⋮⋮</span>
+          <input type="checkbox" name="domainChoice" value="coding" checked aria-label="Enable Software and Coding" />
+          <div style="flex:1">
+            <strong>Software &amp; Coding</strong>
+            <div style="font-size:12px;color:var(--text-secondary)">Repo editing, multi-agent debates, Git diffs, Undo checkpoints, and sandboxed test simulation.</div>
+          </div>
+          <div style="display:flex;gap:4px">
+            <button type="button" class="quiet-chip domain-move-up" aria-label="Move up">↑</button>
+            <button type="button" class="quiet-chip domain-move-down" aria-label="Move down">↓</button>
+          </div>
+        </div>
+        <div class="key-row domain-drag-row" draggable="true" data-domain="electronics" style="display:flex;align-items:center;gap:10px;cursor:grab">
+          <span class="mono domain-rank" style="color:var(--accent);font-weight:700;min-width:22px">#2</span>
+          <span aria-hidden="true" style="color:var(--text-muted);user-select:none">⋮⋮</span>
+          <input type="checkbox" name="domainChoice" value="electronics" aria-label="Enable Electronics and Embedded" />
+          <div style="flex:1">
+            <strong>Electronics &amp; Embedded</strong>
+            <div style="font-size:12px;color:var(--text-secondary)">Opens directly in Circuit Lab: real-time ESP32/Arduino simulation, firmware &amp; live controls.</div>
+          </div>
+          <div style="display:flex;gap:4px">
+            <button type="button" class="quiet-chip domain-move-up" aria-label="Move up">↑</button>
+            <button type="button" class="quiet-chip domain-move-down" aria-label="Move down">↓</button>
+          </div>
+        </div>
+      </div>
       <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:4px">
         <button type="button" id="saveDomainsBtn" class="primary-btn">Save &amp; Continue</button>
       </div>

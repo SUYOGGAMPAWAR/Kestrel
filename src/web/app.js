@@ -4072,6 +4072,8 @@ async function finishSignIn(prefetchedStatus = null) {
   }
   if (!state.data?.domainsSelected && !state.data?.webEdition && el('domainModal') && !el('domainModal').open) {
     el('domainModal').showModal();
+  } else if (state.data?.domains?.[0] === 'electronics' && !state.data?.webEdition) {
+    el('openCircuitLabMenuBtn')?.click();
   }
   appendTerminalLine(`Kestryn shell ready in ${state.data.terminalCwd}`, 'term-line-meta');
   if (!state.data?.webEdition && state.data?.appVersion && el('updateBadge')) {
@@ -4382,8 +4384,64 @@ function wireAuthEvents() {
     showAuthGate();
   });
 
+  function refreshDomainRanks() {
+    const list = el('domainPriorityList');
+    if (!list) return;
+    Array.from(list.querySelectorAll('.domain-drag-row')).forEach((row, idx) => {
+      const badge = row.querySelector('.domain-rank');
+      if (badge) badge.textContent = `#${idx + 1}`;
+    });
+  }
+
+  let draggedDomainRow = null;
+  const domainList = el('domainPriorityList');
+  if (domainList) {
+    domainList.addEventListener('dragstart', (e) => {
+      const row = e.target.closest('.domain-drag-row');
+      if (!row) return;
+      draggedDomainRow = row;
+      row.style.opacity = '0.5';
+    });
+    domainList.addEventListener('dragend', () => {
+      if (draggedDomainRow) draggedDomainRow.style.opacity = '1';
+      draggedDomainRow = null;
+      refreshDomainRanks();
+    });
+    domainList.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      const target = e.target.closest('.domain-drag-row');
+      if (!target || !draggedDomainRow || target === draggedDomainRow) return;
+      const rect = target.getBoundingClientRect();
+      const after = e.clientY > rect.top + rect.height / 2;
+      domainList.insertBefore(draggedDomainRow, after ? target.nextSibling : target);
+      refreshDomainRanks();
+    });
+    domainList.addEventListener('click', (e) => {
+      const row = e.target.closest('.domain-drag-row');
+      if (!row) return;
+      if (e.target.closest('.domain-move-up') && row.previousElementSibling) {
+        domainList.insertBefore(row, row.previousElementSibling);
+        refreshDomainRanks();
+      } else if (e.target.closest('.domain-move-down') && row.nextElementSibling) {
+        domainList.insertBefore(row.nextElementSibling, row);
+        refreshDomainRanks();
+      }
+    });
+  }
+
   function openDomainModal() {
-    const selected = new Set(state.data?.domains?.length ? state.data.domains : ['coding']);
+    const saved = state.data?.domains?.length ? state.data.domains : ['coding'];
+    const selected = new Set(saved);
+    if (domainList) {
+      const rows = Array.from(domainList.querySelectorAll('.domain-drag-row'));
+      rows.sort((a, b) => {
+        const ia = saved.indexOf(a.dataset.domain);
+        const ib = saved.indexOf(b.dataset.domain);
+        return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
+      });
+      rows.forEach((r) => domainList.appendChild(r));
+      refreshDomainRanks();
+    }
     document.querySelectorAll('input[name="domainChoice"]').forEach((cb) => {
       cb.checked = selected.has(cb.value);
     });
@@ -4396,7 +4454,11 @@ function wireAuthEvents() {
   });
 
   el('saveDomainsBtn')?.addEventListener('click', async () => {
-    const picked = Array.from(document.querySelectorAll('input[name="domainChoice"]:checked')).map((cb) => cb.value);
+    const rows = Array.from(el('domainPriorityList')?.querySelectorAll('.domain-drag-row') || []);
+    const picked = rows
+      .filter((r) => r.querySelector('input[name="domainChoice"]')?.checked)
+      .map((r) => r.dataset.domain)
+      .filter(Boolean);
     const res = await api('/api/domains', {
       method: 'POST',
       body: JSON.stringify({ domains: picked.length ? picked : ['coding'] }),
@@ -4407,7 +4469,12 @@ function wireAuthEvents() {
     }
     el('domainModal')?.close();
     renderAll();
-    showCompletionToast('Domains saved', (res.domains || []).join(', '));
+    if (state.data?.domains?.[0] === 'electronics') {
+      openCircuitLab();
+    } else if (!el('circuitLabPane')?.hidden) {
+      closeCircuitLab();
+    }
+    showCompletionToast('Domains saved', (res.domains || []).join(' → '));
   });
 
   el('simulateTaskBtn')?.addEventListener('click', () => {
