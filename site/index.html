@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Kestryn — Local-First Coding Workstation</title>
-  <meta name="description" content="Download Kestryn for Windows, macOS, and Linux, or run the local-first multi-agent workstation from source." />
+  <title>Kestryn — Autonomous Multi-Agent Coding Workstation</title>
+  <meta name="description" content="Autonomous multi-agent coding workstation that edits files, runs tests, and routes across 20+ cloud and local AI models with automatic failover." />
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
@@ -33,9 +33,9 @@
       <div class="container hero-split">
         <div>
           <span class="hero-meta mono" id="releasePill">v1.0.12 · MIT · Windows, macOS, Linux</span>
-          <h1>A coding assistant for students and builders that runs on free models</h1>
+          <h1>The multi-agent coding workstation that edits, tests, and ships—on any model.</h1>
           <p class="hero-copy">
-            Kestryn routes across Groq (<code class="inline-code">openai/gpt-oss-120b</code> and <code class="inline-code">20b</code>), local Ollama (<code class="inline-code">qwen2.5-coder:7b</code>), OpenRouter, and OpenAI with automatic failover, diff-approved file edits, and an integrated shell.
+            Not a passive chat assistant. Kestryn spawns specialized agents that read your repo, debate architecture, patch files with Undo checkpoints, and run terminal tests—routing across 20+ cloud and local providers (Gemini, OpenAI, Anthropic, Groq, SambaNova, OpenRouter, Ollama, and more) with automatic failover.
           </p>
           <div class="hero-actions">
             <a class="btn btn-primary" id="primaryDownloadBtn" href="https://github.com/SUYOGGAMPAWAR/Kestrel/releases/download/v1.0.12/Kestryn-Setup-1.0.12.exe">
@@ -217,7 +217,7 @@ ollama pull qwen2.5-coder:7b
       const labels = {
         win: 'Detected Windows · Recommended: Kestryn-Setup.exe (unsigned)',
         mac: 'Detected macOS · Recommended: Kestryn.dmg (unsigned)',
-        linux: 'Detected Linux · Recommended: Kestryn.AppImage / .deb',
+        linux: 'Detected Linux · Recommended: .rpm (Fedora) / .deb (Ubuntu) / .AppImage',
       };
       if (note) note.textContent = labels[os];
 

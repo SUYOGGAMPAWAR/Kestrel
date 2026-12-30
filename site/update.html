@@ -146,7 +146,8 @@
                 !/^##\s*(Downloads|Full Changelog|What's Changed)/i.test(l) &&
                 !/^\*\*Full Changelog\*\*/i.test(l) &&
                 !/^[-*]\s*\*\*(Windows|macOS|Linux):\*\*/i.test(l) &&
-                !/Verify any installer/i.test(l)
+                !/Verify any installer/i.test(l) &&
+                !/\b(top Linux download button|homepage hero|bug report page|corner pill|update\.html|changelog\.html|index\.html|bug\.html)\b/i.test(l)
             );
           const FALLBACK_NOTES = {
             '1.0.19': [

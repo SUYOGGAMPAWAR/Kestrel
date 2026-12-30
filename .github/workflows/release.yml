@@ -129,9 +129,9 @@ jobs:
           VER="${{ needs.prepare.outputs.version }}"
           PREV_TAG=$(git tag --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | grep -v "^v${VER}$" | head -n1 || true)
           if [ -n "$PREV_TAG" ]; then
-            CHANGES=$(git log "${PREV_TAG}..${{ needs.prepare.outputs.sha }}" --pretty=format:"- %s" --no-merges | grep -v "^- chore(release):" | head -n 12 || true)
+            CHANGES=$(git log "${PREV_TAG}..${{ needs.prepare.outputs.sha }}" --pretty=format:"- %s" --no-merges -- . ':!site' | grep -v "^- chore(release):" | head -n 12 || true)
           else
-            CHANGES=$(git log -n 8 "${{ needs.prepare.outputs.sha }}" --pretty=format:"- %s" --no-merges | grep -v "^- chore(release):" || true)
+            CHANGES=$(git log -n 8 "${{ needs.prepare.outputs.sha }}" --pretty=format:"- %s" --no-merges -- . ':!site' | grep -v "^- chore(release):" || true)
           fi
           {
             if [ -n "$CHANGES" ]; then
