@@ -914,7 +914,16 @@ export async function verifyProvider(providerId, store) {
       return { ok: true, providerId, message: `Verified ${labelPrefix} (${discovered.length} models ready)`, models: discovered };
     }
 
-    if (providerId === 'groq' || providerId === 'cerebras' || providerId === 'nvidia' || providerId === 'mistral' || providerId === 'zai') {
+    if (
+      providerId === 'groq' ||
+      providerId === 'cerebras' ||
+      providerId === 'nvidia' ||
+      providerId === 'mistral' ||
+      providerId === 'zai' ||
+      providerId === 'sambanova' ||
+      providerId === 'huggingface' ||
+      providerId === 'github'
+    ) {
       const res = await fetch(`${meta.baseUrl}/models`, {
         headers: { Authorization: `Bearer ${apiKey}` },
         signal: controller.signal,
@@ -932,8 +941,17 @@ export async function verifyProvider(providerId, store) {
         const score = (id) => (/(coder|llama-3|deepseek|qwen|mistral|gpt-oss)/i.test(id) ? 1 : 0);
         return score(b.id) - score(a.id);
       });
-      const title =
-        providerId === 'groq' ? 'Groq' : providerId === 'nvidia' ? 'NVIDIA' : providerId === 'mistral' ? 'Mistral' : 'Cerebras';
+      const titleMap = {
+        groq: 'Groq',
+        nvidia: 'NVIDIA',
+        mistral: 'Mistral',
+        zai: 'Z.AI',
+        sambanova: 'SambaNova',
+        huggingface: 'HF',
+        github: 'GitHub',
+        cerebras: 'Cerebras',
+      };
+      const title = titleMap[providerId] || providerId;
       const discovered = preferCoderFirst.slice(0, 14).map((m) => ({
         id: `${providerId}:${m.id}`,
         rawId: m.id,
@@ -973,9 +991,11 @@ export function guessProvidersFromApiKey(rawInput) {
   if (/^gsk_/i.test(key)) return ['groq'];
   if (/^nvapi-/i.test(key)) return ['nvidia'];
   if (/^csk-/i.test(key)) return ['cerebras'];
+  if (/^hf_/i.test(key)) return ['huggingface'];
+  if (/^(?:github_pat_|ghp_)/i.test(key)) return ['github'];
   if (/^sk-(?:proj-|svcacct-|[A-Za-z0-9_-]{20,})/.test(key)) return ['openai'];
-  // Ambiguous keys (Mistral, Z.AI, etc.): probe in order
-  return ['mistral', 'zai', 'openai', 'openrouter'];
+  // Ambiguous keys (Mistral, SambaNova, Z.AI, etc.): probe in order
+  return ['mistral', 'sambanova', 'zai', 'openai', 'openrouter'];
 }
 
 export async function detectAndSaveApiKey(rawInput, store) {

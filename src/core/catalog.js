@@ -70,6 +70,27 @@ export const PROVIDERS = {
     baseUrl: 'https://api.z.ai/api/paas/v4',
     requiresKey: true,
   },
+  sambanova: {
+    id: 'sambanova',
+    name: 'SambaNova Cloud (Free Tier · No Card)',
+    envKey: 'SAMBANOVA_API_KEY',
+    baseUrl: 'https://api.sambanova.ai/v1',
+    requiresKey: true,
+  },
+  huggingface: {
+    id: 'huggingface',
+    name: 'Hugging Face (Free Credits · No Card)',
+    envKey: 'HF_TOKEN',
+    baseUrl: 'https://router.huggingface.co/v1',
+    requiresKey: true,
+  },
+  github: {
+    id: 'github',
+    name: 'GitHub Models (Free · PAT)',
+    envKey: 'GITHUB_TOKEN',
+    baseUrl: 'https://models.inference.ai.azure.com',
+    requiresKey: true,
+  },
   custom: {
     id: 'custom',
     name: 'Custom / Any OpenAI-Compatible API',
