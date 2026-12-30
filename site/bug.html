@@ -4,19 +4,11 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Report a Bug — Kestryn</title>
-  <meta name="description" content="Report a bug in Kestryn or give the project a star on GitHub." />
+  <meta name="description" content="Report a bug in Kestryn." />
   <link rel="stylesheet" href="./styles.css" />
   <style>
-    .bug-grid {
-      display: grid;
-      grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
-      gap: 24px;
-      align-items: start;
-    }
-    @media (max-width: 820px) {
-      .bug-grid {
-        grid-template-columns: 1fr;
-      }
+    .bug-wrap {
+      max-width: 680px;
     }
     .form-field {
       display: flex;
@@ -73,14 +65,6 @@
     .status-msg.err {
       color: #f08a7e;
     }
-    .star-card {
-      border-color: rgba(212, 163, 89, 0.35);
-      background: linear-gradient(180deg, rgba(212, 163, 89, 0.08), var(--surface-1));
-    }
-    .star-count {
-      color: var(--accent);
-      font-size: 0.9rem;
-    }
   </style>
 </head>
 <body>
@@ -98,7 +82,7 @@
       <nav class="nav-links" aria-label="Primary">
         <a class="nav-link" href="./index.html">Home</a>
         <a class="nav-link" href="./changelog.html">Release Notes</a>
-        <a class="btn btn-primary" href="https://github.com/SUYOGGAMPAWAR/Kestrel" target="_blank" rel="noreferrer">★ Give us a Star on GitHub</a>
+        <a class="btn btn-primary" href="./index.html#downloads">Get Kestryn</a>
       </nav>
     </div>
   </header>
@@ -109,17 +93,17 @@
         <span class="hero-meta mono">Feedback &amp; Issue Tracker</span>
         <h1>Report a bug</h1>
         <p class="hero-copy">
-          Found something broken in Kestryn? Submit the details below and it goes straight into our task queue for triage.
+          Found something broken in Kestryn? Submit the details below and it goes straight into our triage queue.
         </p>
       </div>
     </section>
 
     <section class="section">
-      <div class="container bug-grid">
+      <div class="container bug-wrap">
         <article class="card">
           <div class="card-head">
             <h3>Bug details</h3>
-            <span class="mono">Sent to Google Tasks</span>
+            <span class="mono">Direct report</span>
           </div>
           <form id="bugForm" novalidate>
             <div class="form-field">
@@ -187,26 +171,6 @@
             <p class="status-msg" id="bugStatus" role="status" aria-live="polite"></p>
           </form>
         </article>
-
-        <aside class="card star-card">
-          <div class="card-head">
-            <h3>Support Kestryn</h3>
-            <span class="mono star-count" id="starCount">GitHub</span>
-          </div>
-          <p>
-            If Kestryn helped you build or test faster, please give our repository a star on GitHub — it helps us reach our star milestone for our project certificate!
-          </p>
-          <div class="form-actions">
-            <a
-              class="btn btn-primary"
-              href="https://github.com/SUYOGGAMPAWAR/Kestrel"
-              target="_blank"
-              rel="noreferrer"
-            >
-              ★ Give us a Star on GitHub
-            </a>
-          </div>
-        </aside>
       </div>
     </section>
   </main>
@@ -220,6 +184,11 @@
     </span>
   </footer>
 
+  <a class="corner-star-btn" href="https://github.com/SUYOGGAMPAWAR/Kestrel" target="_blank" rel="noreferrer">
+    <span class="star-glyph" aria-hidden="true">★</span>
+    <span>Give us a Star</span>
+  </a>
+
   <script>
     (function () {
       const params = new URLSearchParams(window.location.search);
@@ -230,16 +199,6 @@
       if (envInput && !envInput.value) {
         envInput.value = [osGuess, v].filter(Boolean).join(' · ');
       }
-
-      fetch('https://api.github.com/repos/SUYOGGAMPAWAR/Kestrel')
-        .then((r) => (r.ok ? r.json() : null))
-        .then((data) => {
-          const el = document.getElementById('starCount');
-          if (el && typeof data?.stargazers_count === 'number') {
-            el.textContent = '★ ' + data.stargazers_count + ' stars';
-          }
-        })
-        .catch(() => {});
 
       const form = document.getElementById('bugForm');
       const statusEl = document.getElementById('bugStatus');
@@ -274,7 +233,7 @@
             throw new Error(data.error || 'Could not submit bug report (HTTP ' + res.status + ').');
           }
           statusEl.className = 'status-msg ok';
-          statusEl.textContent = 'Thanks! Your bug report was added to Google Tasks.';
+          statusEl.textContent = 'Thanks! Your bug report has been submitted.';
           form.reset();
           envInput.value = [osGuess, v].filter(Boolean).join(' · ');
         } catch (err) {

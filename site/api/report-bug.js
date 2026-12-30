@@ -46,7 +46,7 @@ export default async function handler(req, res) {
       return res.status(502).json({ ok: false, error: `Google Tasks webhook error (${upstream.status}): ${text.slice(0, 140)}` });
     }
 
-    return res.status(200).json({ ok: true, message: 'Bug report added to Google Tasks.' });
+    return res.status(200).json({ ok: true, message: 'Bug report submitted.' });
   } catch (err) {
     return res.status(502).json({ ok: false, error: err?.message || 'Failed to reach Google Tasks webhook.' });
   }
