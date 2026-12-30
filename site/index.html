@@ -269,12 +269,17 @@ ollama pull qwen2.5-coder:7b
             const el = document.getElementById(id);
             if (el && url) el.href = url;
           }
+          const linuxPreferred = /fedora|rhel|centos|rocky|alma/i.test(ua)
+            ? { url: map.dlLinuxRpm, label: 'Download for Fedora (.rpm)' }
+            : /ubuntu|debian|mint|pop/i.test(ua)
+              ? { url: map.dlLinuxDeb, label: 'Download for Ubuntu/Debian (.deb)' }
+              : { url: '#card-linux', label: 'Choose Linux Installer (.rpm / .deb / .AppImage)' };
           const preferredUrl =
             os === 'win'
               ? map.dlWinExe || map.dlWinPortable
               : os === 'mac'
                 ? map.dlMacArm || map.dlMacX64
-                : map.dlLinuxAppImage || map.dlLinuxDeb;
+                : linuxPreferred.url;
           if (primaryBtn && preferredUrl) {
             primaryBtn.href = preferredUrl;
             primaryBtn.textContent =
@@ -282,7 +287,7 @@ ollama pull qwen2.5-coder:7b
                 ? 'Download for Windows (.exe)'
                 : os === 'mac'
                   ? 'Download for macOS (.dmg)'
-                  : 'Download for Linux (.AppImage)';
+                  : linuxPreferred.label;
           }
         })
         .catch(() => {

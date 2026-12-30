@@ -190,12 +190,17 @@
             const el = document.getElementById(id);
             if (el && url) el.href = url;
           }
+          const linuxPreferred = /fedora|rhel|centos|rocky|alma/i.test(ua)
+            ? { url: map.dlLinuxRpm, label: 'Download v' + ver + ' for Fedora (.rpm)' }
+            : /ubuntu|debian|mint|pop/i.test(ua)
+              ? { url: map.dlLinuxDeb, label: 'Download v' + ver + ' for Ubuntu/Debian (.deb)' }
+              : { url: '#card-linux', label: 'Choose Linux Installer (.rpm / .deb / .AppImage)' };
           const preferred =
             os === 'win'
               ? map.dlWinExe || map.dlWinPortable
               : os === 'mac'
                 ? map.dlMacArm || map.dlMacX64
-                : map.dlLinuxAppImage || map.dlLinuxDeb;
+                : linuxPreferred.url;
           const primaryBtn = document.getElementById('primaryUpdateBtn');
           const navBtn = document.getElementById('navDownloadBtn');
           if (primaryBtn && preferred) {
@@ -205,7 +210,7 @@
                 ? 'Download v' + ver + ' for Windows (.exe)'
                 : os === 'mac'
                   ? 'Download v' + ver + ' for macOS (.dmg)'
-                  : 'Download v' + ver + ' for Linux (.AppImage)';
+                  : linuxPreferred.label;
           }
           if (navBtn && preferred) navBtn.href = preferred;
         })
