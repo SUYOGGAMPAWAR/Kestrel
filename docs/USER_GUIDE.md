@@ -167,6 +167,7 @@ Open **Account & 2FA** in the sidebar:
 
 ## Recent Updates & Bug Fixes
 <!-- RELEASE_UPDATES -->
+- **v1.0.28:** Add draggable domain priority onboarding and auto-open primary workspace.
 - **v1.0.27:** Increase stalled-stream test timeout to 550ms for Windows CI;Add Circuit Lab split-pane real-time electronics simulator.
 - **v1.0.26:** Add multi-select domain onboarding and sandboxed /simulate with 1-click Apply.
 - **v1.0.25:** Add Ctrl+K command palette with conversation search and fix 7 UI/context bugs;Fix approval ack, duplicate message, stream recovery, scroll, draft restore, startup error, and context budget Add private Vercel Analytics/Speed Insights and local npm run stats monitor;Clarify cloud redaction limits and Local-Only Mode network scope in footers Add User Guide, Local-Only privacy copy, and auto-append release updates;Add downloadable User Guide and auto-append release updates.
