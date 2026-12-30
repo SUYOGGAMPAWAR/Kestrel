@@ -4067,6 +4067,9 @@ async function finishSignIn(prefetchedStatus = null) {
   syncDesktopShellLock();
   state.data = await api('/api/state');
   renderAll();
+  if (el('toggleCircuitLabBtn')) {
+    el('toggleCircuitLabBtn').hidden = !(state.data?.domains || []).includes('electronics');
+  }
   if (!state.data?.domainsSelected && !state.data?.webEdition && el('domainModal') && !el('domainModal').open) {
     el('domainModal').showModal();
   }
@@ -4399,6 +4402,9 @@ function wireAuthEvents() {
       body: JSON.stringify({ domains: picked.length ? picked : ['coding'] }),
     });
     if (res.state) state.data = res.state;
+    if (el('toggleCircuitLabBtn')) {
+      el('toggleCircuitLabBtn').hidden = !(state.data?.domains || []).includes('electronics');
+    }
     el('domainModal')?.close();
     renderAll();
     showCompletionToast('Domains saved', (res.domains || []).join(', '));
@@ -4415,6 +4421,280 @@ function wireAuthEvents() {
     }
     inp.value = '';
     sendPrompt(cur.startsWith('/simulate') ? cur : `/simulate ${cur}`);
+  });
+
+  // --- Circuit Lab (Live Electronics Simulation + Agent Command Bar) ---
+  let labCircuit = null;
+  let labRunning = true;
+  let labTickTimer = null;
+  let labBlinkPhase = false;
+  let labLastSerialKey = '';
+
+  function applyLabLayout() {
+    const pane = el('circuitLabPane');
+    if (!pane) return;
+    let swapped = false;
+    try {
+      swapped = localStorage.getItem('kestrel.labLayout') === 'swap';
+    } catch {
+      // ignore
+    }
+    pane.classList.toggle('swap-sides', swapped);
+  }
+
+  function appendLabSerial(line) {
+    const box = el('labSerialMonitor');
+    if (!box) return;
+    const div = document.createElement('div');
+    div.textContent = `[${new Date().toLocaleTimeString()}] ${line}`;
+    box.appendChild(div);
+    while (box.children.length > 40) box.firstElementChild?.remove();
+    box.scrollTop = box.scrollHeight;
+  }
+
+  function appendLabLog(who, text) {
+    const list = el('labLogList');
+    if (!list) return;
+    const item = document.createElement('div');
+    item.className = 'lab-log-item';
+    item.innerHTML = `<strong style="color:var(--accent)">${escapeHtml(who)}:</strong> ${escapeHtml(text)}`;
+    list.appendChild(item);
+    list.scrollTop = list.scrollHeight;
+  }
+
+  function renderCircuitBoard() {
+    const stage = el('labBoardStage');
+    const fwEl = el('labFirmwarePreview');
+    if (!stage || !labCircuit) return;
+    if (fwEl) fwEl.textContent = labCircuit.firmware || '';
+
+    const parts = labCircuit.parts || [];
+    const positions = [
+      { x: 95, y: 75 },
+      { x: 95, y: 215 },
+      { x: 525, y: 75 },
+      { x: 525, y: 215 },
+      { x: 310, y: 255 },
+    ];
+    const mcuX = 240;
+    const mcuY = 85;
+    const mcuW = 140;
+    const mcuH = 110;
+
+    const wiresSvg = [];
+    const partsSvg = [];
+
+    parts.forEach((p, idx) => {
+      const pos = positions[idx % positions.length];
+      const cx = pos.x + 48;
+      const cy = pos.y + 28;
+      const mx = cx < mcuX + mcuW / 2 ? mcuX : mcuX + mcuW;
+      const my = mcuY + 26 + ((idx * 22) % (mcuH - 36));
+      const isActive = Boolean(p.active || p.pressed || (p.type === 'servo' && Number(p.angle || 0) > 0) || (p.type === 'temp' && Number(p.value || 0) > 30));
+      const wireColor = isActive ? '#d4a359' : '#4a463f';
+      wiresSvg.push(
+        `<path d="M ${mx} ${my} C ${(mx + cx) / 2} ${my}, ${(mx + cx) / 2} ${cy}, ${cx} ${cy}" fill="none" stroke="${wireColor}" stroke-width="2.5" class="${isActive ? 'lab-wire-active' : ''}"/>`
+      );
+
+      let glyph = '';
+      if (p.type === 'led') {
+        const lit = Boolean(p.active);
+        const col = p.color || '#ff5a4f';
+        glyph = `
+          <circle cx="48" cy="24" r="${lit ? 16 : 11}" fill="${col}" opacity="${lit ? '0.28' : '0'}" class="lab-led-glow"/>
+          <circle cx="48" cy="24" r="9" fill="${lit ? col : '#322f2a'}" stroke="${col}" stroke-width="2" class="lab-led-glow"/>
+        `;
+      } else if (p.type === 'temp') {
+        glyph = `<rect x="34" y="14" width="28" height="20" rx="4" fill="#232933" stroke="#7ba6c9" stroke-width="1.8"/><text x="48" y="28" text-anchor="middle" fill="#ece8df" font-size="10" font-family="monospace">${Number(p.value ?? 24)}°C</text>`;
+      } else if (p.type === 'button') {
+        glyph = `<rect x="34" y="12" width="28" height="24" rx="5" fill="#262420" stroke="#aba498" stroke-width="1.5"/><circle cx="48" cy="24" r="7" fill="${p.pressed ? '#d4a359' : '#6c665d'}"/>`;
+      } else if (p.type === 'buzzer') {
+        glyph = `<circle cx="48" cy="24" r="11" fill="#1e1c18" stroke="${p.active ? '#d4a359' : '#6c665d'}" stroke-width="2"/>${p.active ? '<circle cx="48" cy="24" r="16" fill="none" stroke="#d4a359" stroke-width="1.5" opacity="0.65"/>' : ''}<circle cx="48" cy="24" r="3" fill="#ece8df"/>`;
+      } else if (p.type === 'servo') {
+        const ang = Number(p.angle || 0);
+        glyph = `<rect x="32" y="14" width="32" height="20" rx="4" fill="#232933" stroke="#7fb069" stroke-width="1.6"/><line x1="48" y1="24" x2="64" y2="24" stroke="#ece8df" stroke-width="3" stroke-linecap="round" class="lab-servo-arm" style="transform:rotate(${-ang}deg)"/>`;
+      }
+
+      partsSvg.push(`
+        <g transform="translate(${pos.x},${pos.y})">
+          <rect width="96" height="62" rx="10" fill="#171613" stroke="rgba(236,232,223,0.18)" stroke-width="1.2"/>
+          ${glyph}
+          <text x="48" y="52" text-anchor="middle" fill="#aba498" font-size="9.5" font-family="sans-serif">${escapeHtml(p.label)} (${escapeHtml(p.pin)})</text>
+        </g>
+      `);
+    });
+
+    stage.innerHTML = `
+      <svg viewBox="0 0 640 330" role="img" aria-label="Live circuit diagram">
+        ${wiresSvg.join('')}
+        <g transform="translate(${mcuX},${mcuY})">
+          <rect width="${mcuW}" height="${mcuH}" rx="12" fill="#1b1a17" stroke="#d4a359" stroke-width="1.8"/>
+          <rect x="34" y="-8" width="72" height="16" rx="3" fill="#3a3630"/>
+          <text x="${mcuW / 2}" y="52" text-anchor="middle" fill="#ece8df" font-size="13" font-weight="700">${escapeHtml(labCircuit.board || 'ESP32-DevKit')}</text>
+          <text x="${mcuW / 2}" y="72" text-anchor="middle" fill="#d4a359" font-size="10" font-family="monospace">${labRunning ? 'SIM RUNNING' : 'PAUSED'}</text>
+        </g>
+        ${partsSvg.join('')}
+      </svg>
+    `;
+  }
+
+  function renderLabControls() {
+    const bar = el('labControlsBar');
+    if (!bar || !labCircuit) return;
+    const controls = [];
+    for (const p of labCircuit.parts || []) {
+      if (p.type === 'temp') {
+        controls.push(`
+          <label style="display:flex;align-items:center;gap:8px">
+            <span>${escapeHtml(p.label)}:</span>
+            <input type="range" min="0" max="60" value="${Number(p.value ?? 24)}" data-lab-temp="${escapeHtml(p.id)}" />
+            <span class="mono" data-lab-temp-val="${escapeHtml(p.id)}">${Number(p.value ?? 24)}°C</span>
+          </label>
+        `);
+      } else if (p.type === 'button') {
+        controls.push(`
+          <button type="button" class="quiet-chip" data-lab-btn="${escapeHtml(p.id)}">${p.pressed ? 'Release Button' : 'Press Button'}</button>
+        `);
+      }
+    }
+    bar.innerHTML = controls.length ? controls.join('') : '<span style="color:var(--text-muted)">Add sensors or buttons via the command bar.</span>';
+    bar.querySelectorAll('[data-lab-temp]').forEach((inp) => {
+      inp.addEventListener('input', () => {
+        const part = labCircuit.parts.find((x) => x.id === inp.dataset.labTemp);
+        if (part) {
+          part.value = Number(inp.value);
+          const lbl = bar.querySelector(`[data-lab-temp-val="${inp.dataset.labTemp}"]`);
+          if (lbl) lbl.textContent = `${part.value}°C`;
+          evaluateCircuitTick();
+        }
+      });
+    });
+    bar.querySelectorAll('[data-lab-btn]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const part = labCircuit.parts.find((x) => x.id === btn.dataset.labBtn);
+        if (part) {
+          part.pressed = !part.pressed;
+          btn.textContent = part.pressed ? 'Release Button' : 'Press Button';
+          evaluateCircuitTick();
+        }
+      });
+    });
+  }
+
+  function evaluateCircuitTick() {
+    if (!labCircuit || !labRunning) return;
+    labBlinkPhase = !labBlinkPhase;
+    const partsById = new Map((labCircuit.parts || []).map((p) => [p.id, p]));
+    for (const p of labCircuit.parts || []) {
+      if (p.type === 'led' || p.type === 'buzzer') p.active = false;
+      if (p.type === 'servo') p.angle = 0;
+    }
+    for (const r of labCircuit.rules || []) {
+      const inp = partsById.get(r.inputId);
+      const tgt = partsById.get(r.targetId);
+      if (!inp || !tgt) continue;
+      const val = inp.type === 'button' ? (inp.pressed ? 1 : 0) : Number(inp.value ?? 0);
+      const cond = r.op === '>' ? val > Number(r.threshold) : r.op === '<' ? val < Number(r.threshold) : val === Number(r.threshold);
+      if (cond) {
+        if (r.action === 'blink') tgt.active = labBlinkPhase;
+        else if (r.action === 'on') tgt.active = true;
+        else if (r.action === 'angle90') tgt.angle = 90;
+      }
+    }
+    const summaryKey = (labCircuit.parts || [])
+      .map((p) => `${p.id}:${p.type === 'temp' ? p.value : p.type === 'servo' ? p.angle : p.active || p.pressed ? 1 : 0}`)
+      .join('|');
+    if (summaryKey !== labLastSerialKey) {
+      labLastSerialKey = summaryKey;
+      const tempP = (labCircuit.parts || []).find((p) => p.type === 'temp');
+      const ledP = (labCircuit.parts || []).find((p) => p.type === 'led');
+      appendLabSerial(
+        `${tempP ? `TEMP=${tempP.value}°C ` : ''}${ledP ? `LED(${ledP.pin})=${ledP.active ? 'HIGH' : 'LOW'}` : ''}`.trim()
+      );
+    }
+    renderCircuitBoard();
+  }
+
+  async function openCircuitLab() {
+    applyLabLayout();
+    document.querySelector('.chat-pane').hidden = true;
+    el('circuitLabPane').hidden = false;
+    if (!labCircuit) {
+      const res = await api('/api/circuit');
+      labCircuit = res.circuit;
+      appendLabLog('Agent', 'Circuit Lab ready. Give a command (e.g. "Blink red LED when temp > 30C") and adjust the controls on the right.');
+    }
+    renderLabControls();
+    evaluateCircuitTick();
+    if (labTickTimer) clearInterval(labTickTimer);
+    labTickTimer = setInterval(evaluateCircuitTick, 350);
+  }
+
+  function closeCircuitLab() {
+    el('circuitLabPane').hidden = true;
+    document.querySelector('.chat-pane').hidden = false;
+    if (labTickTimer) {
+      clearInterval(labTickTimer);
+      labTickTimer = null;
+    }
+  }
+
+  el('toggleCircuitLabBtn')?.addEventListener('click', () => {
+    if (el('circuitLabPane')?.hidden) openCircuitLab();
+    else closeCircuitLab();
+  });
+  el('openCircuitLabMenuBtn')?.addEventListener('click', () => {
+    if (el('topbarMoreMenu')) el('topbarMoreMenu').hidden = true;
+    openCircuitLab();
+  });
+  el('closeCircuitLabBtn')?.addEventListener('click', closeCircuitLab);
+  el('labSwapSidesBtn')?.addEventListener('click', () => {
+    const cur = el('circuitLabPane')?.classList.contains('swap-sides');
+    try {
+      localStorage.setItem('kestrel.labLayout', cur ? 'default' : 'swap');
+    } catch {
+      // ignore
+    }
+    applyLabLayout();
+  });
+  el('labToggleRunBtn')?.addEventListener('click', () => {
+    labRunning = !labRunning;
+    el('labToggleRunBtn').textContent = labRunning ? 'Pause' : 'Run';
+    const st = el('labSimStatus');
+    if (st) {
+      st.textContent = labRunning ? 'Running' : 'Paused';
+      st.className = `status-pill ${labRunning ? 'verified' : 'simulated'}`;
+    }
+    renderCircuitBoard();
+  });
+  el('labSaveWorkspaceBtn')?.addEventListener('click', async () => {
+    if (!labCircuit) return;
+    const res = await api('/api/circuit/save', { method: 'POST', body: JSON.stringify({ circuit: labCircuit }) });
+    showCompletionToast('Circuit saved', (res.files || []).join(', '));
+  });
+  async function runLabCommand(cmdText) {
+    const clean = String(cmdText || '').trim();
+    if (!clean) return;
+    appendLabLog('You', clean);
+    const res = await api('/api/circuit/command', {
+      method: 'POST',
+      body: JSON.stringify({ command: clean, circuit: labCircuit }),
+    });
+    if (res.circuit) labCircuit = res.circuit;
+    appendLabLog('Agent', res.summary || 'Updated circuit.');
+    renderLabControls();
+    evaluateCircuitTick();
+  }
+  el('labCommandForm')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const inp = el('labCommandInput');
+    const txt = inp?.value.trim() || '';
+    if (!txt) return;
+    inp.value = '';
+    await runLabCommand(txt);
+  });
+  document.querySelectorAll('[data-lab-cmd]').forEach((btn) => {
+    btn.addEventListener('click', () => runLabCommand(btn.dataset.labCmd));
   });
 }
 

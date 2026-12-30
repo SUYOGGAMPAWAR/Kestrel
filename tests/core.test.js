@@ -16,6 +16,7 @@ import { extractGitHubUrls, installPluginFromSource } from '../src/core/plugins.
 import { HIGH_CALIBER_PREAMBLE, PRESET_AGENTS } from '../src/core/presets.js';
 import { buildContextMessages, deterministicSummary } from '../src/core/context.js';
 import { applySimulation, runSimulation } from '../src/core/simulate.js';
+import { applyCircuitCommandLocal, createDefaultCircuit, saveCircuitToWorkspace } from '../src/core/circuit.js';
 
 function makeTempDirs() {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'mausbot-test-'));
@@ -2130,6 +2131,27 @@ test('multi-select domains persist and sandbox simulation isolates edits until 1
     const applied = applySimulation(sim.simId);
     assert.deepEqual(applied.appliedFiles, ['hello.txt']);
     assert.equal(fs.readFileSync(path.join(workspaceRoot, 'hello.txt'), 'utf8'), 'after-sim');
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test('circuit lab applies real-time commands and saves circuit.json + sketch.ino safely', () => {
+  const { base, workspaceRoot } = makeTempDirs();
+  try {
+    const initial = createDefaultCircuit();
+    const { circuit, summary } = applyCircuitCommandLocal(initial, 'Add a push button and buzzer and blink green LED when temp > 32C');
+    assert.ok(circuit.parts.some((p) => p.type === 'button'));
+    assert.ok(circuit.parts.some((p) => p.type === 'buzzer'));
+    const led = circuit.parts.find((p) => p.type === 'led');
+    assert.equal(led.color, '#7fb069');
+    assert.ok(circuit.rules.some((r) => r.threshold === 32));
+    assert.ok(summary.length > 0);
+
+    const saved = saveCircuitToWorkspace(workspaceRoot, circuit);
+    assert.deepEqual(saved.files, ['circuit.json', 'sketch.ino']);
+    assert.equal(fs.existsSync(path.join(workspaceRoot, 'circuit.json')), true);
+    assert.equal(fs.existsSync(path.join(workspaceRoot, 'sketch.ino')), true);
   } finally {
     fs.rmSync(base, { recursive: true, force: true });
   }

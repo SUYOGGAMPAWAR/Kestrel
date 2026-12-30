@@ -166,6 +166,7 @@
             </button>
           </div>
 
+          <button id="toggleCircuitLabBtn" type="button" class="subtle-btn" title="Open Circuit Lab (Live Electronics Simulator)" hidden>Circuit Lab</button>
           <button id="openGitDiffBtn" type="button" class="subtle-btn" title="Git status & diff (/review)">Git</button>
           <button id="toggleTerminalBtn" type="button" class="subtle-btn" title="Toggle terminal drawer (Ctrl+J)">Terminal</button>
 
@@ -183,6 +184,7 @@
               <button id="compactBtn" type="button" class="popover-option" role="menuitem"><span>Compact context</span><span class="popover-option-meta mono">/compact</span></button>
               <button id="exportChatBtn" type="button" class="popover-option" role="menuitem"><span>Copy chat</span><span class="popover-option-meta mono">Shift: .md</span></button>
               <button id="openDomainsBtn" type="button" class="popover-option" role="menuitem"><span>Domains</span><span class="popover-option-meta mono">Profile</span></button>
+              <button id="openCircuitLabMenuBtn" type="button" class="popover-option" role="menuitem"><span>Circuit Lab</span><span class="popover-option-meta mono">Sim</span></button>
               <button id="toggleInspectorBtn" type="button" class="popover-option" role="menuitem" aria-expanded="false" aria-controls="inspector"><span>Configure</span><span class="popover-option-meta mono">Panel</span></button>
             </div>
           </div>
@@ -244,6 +246,44 @@
               </div>
             </div>
           </form>
+        </section>
+
+        <section id="circuitLabPane" class="circuit-lab" aria-label="Circuit Lab" hidden>
+          <div class="lab-pane lab-cmd-pane" id="labCmdPane">
+            <div class="lab-head">
+              <strong>Agent Command Bar</strong>
+              <div style="display:flex;gap:6px;align-items:center">
+                <button type="button" id="labSwapSidesBtn" class="quiet-chip" title="Swap left/right panes">Swap</button>
+                <button type="button" id="labSaveWorkspaceBtn" class="quiet-chip">Save .ino</button>
+                <button type="button" id="closeCircuitLabBtn" class="quiet-chip">Back to Chat</button>
+              </div>
+            </div>
+            <div class="lab-presets">
+              <button type="button" class="quiet-chip" data-lab-cmd="Blink red LED when temperature exceeds 30C">Blink LED &gt; 30°C</button>
+              <button type="button" class="quiet-chip" data-lab-cmd="Add push button on GPIO 4 to sound buzzer">Button → Buzzer</button>
+              <button type="button" class="quiet-chip" data-lab-cmd="Add micro servo that rotates to 90 degrees when temp > 35C">Servo &gt; 35°C</button>
+            </div>
+            <div id="labLogList" class="lab-log-list" aria-live="polite"></div>
+            <pre id="labFirmwarePreview" class="lab-firmware mono"></pre>
+            <form id="labCommandForm" class="lab-command-form">
+              <label for="labCommandInput" class="sr-only">Circuit command</label>
+              <input id="labCommandInput" class="input-control" type="text" placeholder="Tell the agent what to wire or change in real time…" autocomplete="off" />
+              <button type="submit" class="primary-btn">Run</button>
+            </form>
+          </div>
+
+          <div class="lab-pane lab-sim-pane" id="labSimPane">
+            <div class="lab-head">
+              <strong>Live Circuit Simulation</strong>
+              <div style="display:flex;gap:6px;align-items:center">
+                <span id="labSimStatus" class="status-pill verified">Running</span>
+                <button type="button" id="labToggleRunBtn" class="quiet-chip">Pause</button>
+              </div>
+            </div>
+            <div id="labBoardStage" class="lab-board-stage"></div>
+            <div id="labControlsBar" class="lab-controls-bar"></div>
+            <div id="labSerialMonitor" class="lab-serial mono" aria-live="off"></div>
+          </div>
         </section>
 
         <!-- Browser-mode Integrated Terminal Drawer (hidden in GTK desktop mode) -->

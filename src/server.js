@@ -15,6 +15,7 @@ import { PRESET_AGENTS } from './core/presets.js';
 import { installPluginFromSource, installPluginsFromSource } from './core/plugins.js';
 import { detectAndSaveApiKey, detectLocalModels, verifyProvider } from './core/providers.js';
 import { buildRagIndex, queryRagIndex } from './core/rag.js';
+import { applyCircuitCommandLocal, createDefaultCircuit, saveCircuitToWorkspace } from './core/circuit.js';
 import { applySimulation, runSimulation } from './core/simulate.js';
 import { Store } from './core/store.js';
 import { buildOtpAuthUri, generateTotpSecret, parseCookies, verifyTotpCode } from './core/auth.js';
@@ -985,6 +986,30 @@ export function createAppServer({ store, engine, webEdition = false } = {}) {
         try {
           const out = applySimulation(String(body.simId || '').trim());
           return sendJson(res, 200, { ...out, state: getClientState() });
+        } catch (err) {
+          return sendJson(res, 400, { error: err.message });
+        }
+      }
+
+      if (req.method === 'GET' && pathname === '/api/circuit') {
+        return sendJson(res, 200, { circuit: createDefaultCircuit() });
+      }
+
+      if (req.method === 'POST' && pathname === '/api/circuit/command') {
+        const body = await readJsonBody(req);
+        const command = String(body.command || '').trim();
+        if (!command) return sendJson(res, 400, { error: 'Command is required.' });
+        const result = applyCircuitCommandLocal(body.circuit || createDefaultCircuit(), command);
+        return sendJson(res, 200, { ok: true, ...result });
+      }
+
+      if (req.method === 'POST' && pathname === '/api/circuit/save') {
+        const body = await readJsonBody(req);
+        try {
+          const activeCh = appStore.getActiveChannel();
+          const ws = appStore.getChannelWorkspaceRoot(activeCh);
+          const out = saveCircuitToWorkspace(ws, body.circuit || createDefaultCircuit());
+          return sendJson(res, 200, out);
         } catch (err) {
           return sendJson(res, 400, { error: err.message });
         }
