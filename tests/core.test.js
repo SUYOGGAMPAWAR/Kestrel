@@ -14,6 +14,7 @@ import { selectCandidateModelsForTier } from '../src/core/router.js';
 import { deterministicAgentSpec, generateAgentSpec, normalizeAgentSpec } from '../src/core/factory.js';
 import { extractGitHubUrls, installPluginFromSource } from '../src/core/plugins.js';
 import { HIGH_CALIBER_PREAMBLE, PRESET_AGENTS } from '../src/core/presets.js';
+import { buildContextMessages, deterministicSummary } from '../src/core/context.js';
 
 function makeTempDirs() {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'mausbot-test-'));
@@ -2079,4 +2080,19 @@ test('chat-driven temporary agent (/temp or natural phrase) executes task and au
     globalThis.fetch = originalFetch;
     fs.rmSync(base, { recursive: true, force: true });
   }
+});
+
+test('context budget caps oversized newest message and deterministicSummary preserves decisions and paths', () => {
+  const oversized = 'A'.repeat(50000);
+  const ctx = buildContextMessages({ messages: [{ role: 'user', content: oversized }], summary: '' }, { maxChars: 24000 });
+  assert.equal(ctx.messages.length, 1);
+  assert.ok(ctx.messages[0].content.length <= 24000, `Expected <=24000, got ${ctx.messages[0].content.length}`);
+  assert.match(ctx.messages[0].content, /\[truncated\]$/);
+
+  const summary = deterministicSummary([
+    { role: 'user', content: 'We decided to keep SQLite mirror in src/core/store.js. Still need to fix src/web/app.js.' },
+  ]);
+  assert.match(summary, /Decisions & Constraints:/);
+  assert.match(summary, /Files Referenced:.*src\/core\/store\.js/);
+  assert.match(summary, /Open Tasks:/);
 });

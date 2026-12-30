@@ -367,11 +367,13 @@ async function readSseResponse(res, onEvent) {
       else if (line.startsWith('data:')) dataLines.push(line.slice(5).trimStart());
     }
     if (dataLines.length) {
+      let parsed;
       try {
-        onEvent(event, JSON.parse(dataLines.join('\n')));
+        parsed = JSON.parse(dataLines.join('\n'));
       } catch {
-        // ignore malformed SSE chunk
+        return; // ignore malformed SSE JSON chunk
       }
+      onEvent(event, parsed);
     }
   };
 
@@ -1115,6 +1117,8 @@ function renderMessages() {
   }
 
   const list = el('messageList');
+  const prevScrollTop = list.scrollTop;
+  const wasNearBottom = list.children.length === 0 || list.scrollHeight - list.scrollTop - list.clientHeight < 96;
   list.innerHTML = '';
 
   const msgs = [...(thread.messages || [])];
@@ -1533,9 +1537,9 @@ function renderMessages() {
         ${riskHtml}
         ${previewHtml}
         <div class="approval-actions">
-          <button type="button" class="primary-btn" data-decision="once">Approve</button>
-          ${ap.risk?.risky ? '' : '<button type="button" class="subtle-btn" data-decision="always">Allow in session</button>'}
-          <button type="button" class="danger-btn" data-decision="deny">Reject</button>
+          <button type="button" class="primary-btn" data-decision="once" ${ap._resolving ? 'disabled' : ''}>${ap._resolving ? 'Sending…' : 'Approve'}</button>
+          ${ap.risk?.risky ? '' : `<button type="button" class="subtle-btn" data-decision="always" ${ap._resolving ? 'disabled' : ''}>Allow in session</button>`}
+          <button type="button" class="danger-btn" data-decision="deny" ${ap._resolving ? 'disabled' : ''}>Reject</button>
         </div>
       `;
       card.querySelectorAll('button').forEach((btn) => {
@@ -1545,7 +1549,8 @@ function renderMessages() {
     }
   }
 
-  list.scrollTop = list.scrollHeight;
+  if (wasNearBottom) list.scrollTop = list.scrollHeight;
+  else list.scrollTop = prevScrollTop;
 }
 
 function renderSegmentedGroup(container, options, currentVal, onChange) {
@@ -1960,12 +1965,25 @@ function openProjectModal() {
 }
 
 async function resolveApproval(id, decision) {
-  state.pendingApprovals = state.pendingApprovals.filter((a) => a.id !== id);
-  renderMessages();
-  await api(`/api/approvals/${encodeURIComponent(id)}`, {
-    method: 'POST',
-    body: JSON.stringify({ decision }),
-  });
+  const target = state.pendingApprovals.find((a) => a.id === id);
+  if (target) {
+    target._resolving = true;
+    renderMessages();
+  }
+  try {
+    await api(`/api/approvals/${encodeURIComponent(id)}`, {
+      method: 'POST',
+      body: JSON.stringify({ decision }),
+    });
+    state.pendingApprovals = state.pendingApprovals.filter((a) => a.id !== id);
+    state.streamError = '';
+  } catch (err) {
+    if (target) target._resolving = false;
+    state.streamError = `Approval failed to send (${err.message || 'network error'}). Please retry.`;
+    appendTerminalLine(`Approval error: ${err.message || err}`, 'term-line-err');
+  } finally {
+    renderMessages();
+  }
 }
 
 let streamBodyRenderScheduled = false;
@@ -2047,6 +2065,9 @@ async function sendPrompt(prompt, attachments = []) {
   const ch = activeChannel();
   if (!ch) return;
   const reqStartedAt = Date.now();
+  const savedChatMedia = state.chatMedia;
+  let sawDone = false;
+  let wasAborted = false;
 
   state.chatMedia = null;
   if (el('chatMediaInput')) el('chatMediaInput').value = '';
@@ -2131,7 +2152,10 @@ async function sendPrompt(prompt, attachments = []) {
       state.lastStreamEventAt = Date.now();
       if (event === 'ping') return;
       if (event === 'user_message') {
-        state.data.threads[ch.id].messages.push(payload.message);
+        state.data.threads[ch.id].messages = [
+          ...(state.data.threads[ch.id].messages || []).filter((m) => !m._optimistic),
+          payload.message,
+        ];
         if (ch.kind === 'chat' && /^new (chat|conversation)$/i.test(String(ch.name || '').trim()) && payload.message?.content) {
           const snip = String(payload.message.content).replace(/\s+/g, ' ').trim();
           ch.name = snip.length > 46 ? `${snip.slice(0, 45).trimEnd()}…` : snip;
@@ -2227,6 +2251,7 @@ async function sendPrompt(prompt, attachments = []) {
           openToolsModal('map', false);
         }
       } else if (event === 'done') {
+        sawDone = true;
         state.data = payload.state;
         state.activePlan = null;
         state.activeTriage = null;
@@ -2242,7 +2267,9 @@ async function sendPrompt(prompt, attachments = []) {
       }
     });
   } catch (err) {
-    if (err.name !== 'AbortError') {
+    if (err.name === 'AbortError') {
+      wasAborted = true;
+    } else {
       state.streamError = err.message || 'Stream error.';
       appendTerminalLine(`Stream error: ${err.message}`, 'term-line-err');
     }
@@ -2250,6 +2277,28 @@ async function sendPrompt(prompt, attachments = []) {
     if (state.liveElapsedTimer) {
       clearInterval(state.liveElapsedTimer);
       state.liveElapsedTimer = null;
+    }
+    if (state.data?.threads?.[ch.id]?.messages) {
+      state.data.threads[ch.id].messages = state.data.threads[ch.id].messages.filter((m) => !m._optimistic);
+    }
+    if (!sawDone) {
+      if (!wasAborted && !state.streamError) {
+        state.streamError = 'Stream ended before completion. Synced latest state — your draft was restored.';
+      }
+      if (state.streamError && !wasAborted) {
+        const ta = el('promptInput');
+        if (ta && !ta.value.trim() && cleanPrompt) {
+          ta.value = cleanPrompt;
+        }
+        if (savedChatMedia && !state.chatMedia) {
+          state.chatMedia = savedChatMedia;
+          if (el('chatMediaLabel')) el('chatMediaLabel').textContent = savedChatMedia.name || 'attachment';
+          if (el('chatMediaPill')) el('chatMediaPill').hidden = false;
+        }
+      }
+      if (!wasAborted) {
+        await refreshState().catch(() => {});
+      }
     }
     state.streaming = false;
     state.activeBotStream = null;
@@ -2883,6 +2932,143 @@ function wireEvents() {
     { cmd: '/cost', desc: 'Show thread token & cost usage' },
     { cmd: '/clear', desc: 'Clear current conversation' },
   ];
+
+  let paletteSelectedIdx = 0;
+  let paletteItems = [];
+
+  function buildPaletteItems(rawQuery = '') {
+    const q = String(rawQuery || '').trim().toLowerCase();
+    const d = state.data;
+    const items = [];
+    const push = (item) => {
+      if (!q || item.search.includes(q)) items.push(item);
+    };
+
+    const actions = [
+      { label: 'New conversation', meta: 'Action', run: () => el('newChatBtn')?.click() },
+      { label: 'Git status & diff', meta: 'Action', run: () => el('openGitDiffBtn')?.click() },
+      { label: 'Toggle Terminal', meta: 'Ctrl+J', run: () => el('toggleTerminalBtn')?.click() },
+      { label: 'API Providers & Keys', meta: 'Settings', run: () => el('openKeysBtn')?.click() },
+      { label: 'Plugins & Importer', meta: 'Settings', run: () => el('openPluginsBtn')?.click() },
+      { label: 'Architecture Map', meta: '/graph', run: () => el('openMindMapBtn')?.click() },
+      { label: 'Compact context', meta: '/compact', run: () => el('compactBtn')?.click() },
+      { label: 'Account & 2FA', meta: 'Settings', run: () => el('openAccountBtn')?.click() },
+    ];
+    for (const a of actions) {
+      push({ label: a.label, meta: a.meta, search: `${a.label} ${a.meta}`.toLowerCase(), run: a.run });
+    }
+    for (const c of SLASH_COMMANDS) {
+      push({
+        label: c.cmd,
+        meta: c.desc,
+        search: `${c.cmd} ${c.desc}`.toLowerCase(),
+        run: () => {
+          const inp = el('promptInput');
+          if (inp) {
+            inp.value = `${c.cmd} `;
+            inp.focus();
+          }
+        },
+      });
+    }
+    for (const ch of d?.channels || []) {
+      const kindLabel = ch.kind === 'room' ? 'Room' : ch.kind === 'dm' ? 'Agent' : ch.kind === 'importer' ? 'Importer' : 'Chat';
+      push({
+        label: ch.name || ch.id,
+        meta: kindLabel,
+        search: `${ch.name || ''} ${kindLabel}`.toLowerCase(),
+        run: () => switchChannel(ch.id),
+      });
+      if (q.length >= 2) {
+        const msgs = d.threads?.[ch.id]?.messages || [];
+        for (let i = msgs.length - 1; i >= 0; i -= 1) {
+          const txt = String(msgs[i]?.content || '');
+          const idx = txt.toLowerCase().indexOf(q);
+          if (idx !== -1) {
+            const start = Math.max(0, idx - 24);
+            const snip = `${start > 0 ? '…' : ''}${txt.slice(start, start + 88).replace(/\s+/g, ' ')}`;
+            items.push({
+              label: snip,
+              meta: `Match in ${ch.name || 'Chat'}`,
+              search: q,
+              run: () => switchChannel(ch.id),
+            });
+            break;
+          }
+        }
+      }
+    }
+    return items.slice(0, 24);
+  }
+
+  function renderCommandPalette() {
+    const resEl = el('paletteResults');
+    const inp = el('paletteSearchInput');
+    if (!resEl || !inp) return;
+    paletteItems = buildPaletteItems(inp.value);
+    if (paletteSelectedIdx >= paletteItems.length) paletteSelectedIdx = 0;
+    if (!paletteItems.length) {
+      resEl.innerHTML = '<div style="padding:12px;color:var(--text-muted);font-size:13px">No matching chats, messages, or commands.</div>';
+      return;
+    }
+    resEl.innerHTML = paletteItems
+      .map(
+        (it, idx) => `
+          <button type="button" class="popover-option${idx === paletteSelectedIdx ? ' active' : ''}" data-pidx="${idx}" style="${
+          idx === paletteSelectedIdx ? 'background:var(--surface-2);border-color:var(--border-strong)' : ''
+        }">
+            <span class="truncate">${escapeHtml(it.label)}</span>
+            <span class="popover-option-meta mono">${escapeHtml(it.meta)}</span>
+          </button>`
+      )
+      .join('');
+    resEl.querySelectorAll('[data-pidx]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const item = paletteItems[Number(btn.dataset.pidx)];
+        el('commandPaletteModal')?.close();
+        item?.run();
+      });
+    });
+  }
+
+  function openCommandPalette() {
+    const modal = el('commandPaletteModal');
+    const inp = el('paletteSearchInput');
+    if (!modal || !inp) return;
+    paletteSelectedIdx = 0;
+    inp.value = '';
+    renderCommandPalette();
+    if (!modal.open) modal.showModal();
+    inp.focus();
+  }
+
+  el('openPaletteBtn')?.addEventListener('click', openCommandPalette);
+  el('paletteSearchInput')?.addEventListener('input', () => {
+    paletteSelectedIdx = 0;
+    renderCommandPalette();
+  });
+  el('paletteSearchInput')?.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowDown' && paletteItems.length) {
+      e.preventDefault();
+      paletteSelectedIdx = (paletteSelectedIdx + 1) % paletteItems.length;
+      renderCommandPalette();
+    } else if (e.key === 'ArrowUp' && paletteItems.length) {
+      e.preventDefault();
+      paletteSelectedIdx = (paletteSelectedIdx - 1 + paletteItems.length) % paletteItems.length;
+      renderCommandPalette();
+    } else if (e.key === 'Enter' && paletteItems[paletteSelectedIdx]) {
+      e.preventDefault();
+      const item = paletteItems[paletteSelectedIdx];
+      el('commandPaletteModal')?.close();
+      item.run();
+    }
+  });
+  document.addEventListener('keydown', (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+      e.preventDefault();
+      openCommandPalette();
+    }
+  });
 
   el('promptInput').addEventListener('input', () => {
     const slashEl = el('slashMenu');
@@ -4165,4 +4351,19 @@ async function init() {
 
 init().catch((err) => {
   appendTerminalLine(`Init error: ${err.message}`, 'term-line-err');
+  const list = el('messageList');
+  if (list) {
+    list.innerHTML = '';
+    const box = document.createElement('div');
+    box.className = 'empty-state';
+    box.innerHTML = `
+      <h2>Could not start Kestryn</h2>
+      <p style="color:#f08a7e">${escapeHtml(err?.message || 'Failed to connect to local Kestryn server.')}</p>
+      <div class="starter-list">
+        <button type="button" class="primary-btn" id="initRetryBtn">Retry</button>
+      </div>
+    `;
+    box.querySelector('#initRetryBtn')?.addEventListener('click', () => window.location.reload());
+    list.appendChild(box);
+  }
 });
