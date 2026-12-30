@@ -1,0 +1,388 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>User Guide — Kestryn</title>
+  <meta name="description" content="Complete user guide for Kestryn: installation, smart API keys, local models, multi-agent rooms, slash commands, checkpoints, enterprise security, and release updates." />
+  <link rel="stylesheet" href="./styles.css" />
+  <style>
+    .guide-layout {
+      display: grid;
+      grid-template-columns: 240px minmax(0, 1fr);
+      gap: 28px;
+      align-items: start;
+    }
+    @media (max-width: 860px) {
+      .guide-layout {
+        grid-template-columns: 1fr;
+      }
+      .guide-toc {
+        position: static !important;
+      }
+    }
+    .guide-toc {
+      position: sticky;
+      top: 80px;
+      padding: 18px;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      background: var(--surface-1);
+    }
+    .guide-toc h2 {
+      font-size: 0.85rem;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--text-muted);
+      margin: 0 0 12px;
+    }
+    .guide-toc ul {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .guide-toc a {
+      text-decoration: none;
+      font-size: 0.9rem;
+      color: var(--text-secondary);
+    }
+    .guide-toc a:hover {
+      color: var(--accent);
+    }
+    .guide-content {
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+    }
+    .guide-section {
+      padding: 24px;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      background: var(--surface-1);
+    }
+    .guide-section h2 {
+      margin: 0 0 10px;
+      font-size: 1.25rem;
+    }
+    .guide-section h3 {
+      margin: 16px 0 8px;
+      font-size: 1rem;
+      color: var(--accent);
+    }
+    .guide-section p,
+    .guide-section li {
+      color: var(--text-secondary);
+      font-size: 0.95rem;
+    }
+    .guide-section ul,
+    .guide-section ol {
+      margin: 8px 0 0;
+      padding-left: 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .guide-section strong {
+      color: var(--text-primary);
+    }
+    .btn {
+      min-height: 44px;
+    }
+    @media print {
+      .site-header,
+      .guide-toc,
+      .hero-actions,
+      .site-footer,
+      .corner-star-btn {
+        display: none !important;
+      }
+      body {
+        background: #fff;
+        color: #111;
+      }
+      .guide-layout {
+        grid-template-columns: 1fr;
+      }
+      .guide-section {
+        border: 1px solid #ccc;
+        background: #fff;
+        break-inside: avoid;
+      }
+      .guide-section p,
+      .guide-section li {
+        color: #222;
+      }
+    }
+  </style>
+</head>
+<body>
+  <header class="site-header">
+    <div class="container nav-row">
+      <a href="./index.html" class="brand">
+        <span class="brand-badge" aria-hidden="true">
+          <svg width="18" height="18" viewBox="0 0 128 128" fill="none">
+            <rect x="33" y="26" width="15" height="76" rx="4" fill="#FFFFFF"/>
+            <polygon points="54,63 85,26 100,26 69,64 100,102 84,102" fill="#A3A3A3"/>
+          </svg>
+        </span>
+        <span>Kestryn</span>
+      </a>
+      <nav class="nav-links" aria-label="Primary">
+        <a class="nav-link" href="./index.html">Home</a>
+        <a class="nav-link" href="./changelog.html">Release Notes</a>
+        <a class="nav-link" href="./bug.html">Report a bug</a>
+        <a class="btn btn-primary" href="./index.html#downloads">Get Kestryn</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div class="container">
+        <span class="hero-meta mono">Documentation · Auto-updated with every release</span>
+        <h1>Kestryn User Guide</h1>
+        <p class="hero-copy">
+          Everything you need to install Kestryn, connect cloud or local models, run multi-agent coding rooms, use slash commands, and manage enterprise security.
+        </p>
+        <div class="hero-actions">
+          <button type="button" class="btn btn-primary" id="downloadGuideMdBtn">Download User Guide (.md)</button>
+          <button type="button" class="btn" id="printGuideBtn">Save / Print PDF</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="container guide-layout">
+        <aside class="guide-toc" aria-label="Table of contents">
+          <h2>Contents</h2>
+          <ul>
+            <li><a href="#install">1. Installation &amp; Launch</a></li>
+            <li><a href="#workspaces">2. Workspaces &amp; Memory</a></li>
+            <li><a href="#keys">3. API Keys &amp; Local Models</a></li>
+            <li><a href="#agents">4. Chats, Agents &amp; Rooms</a></li>
+            <li><a href="#tools">5. Edits, Git &amp; Terminal</a></li>
+            <li><a href="#commands">6. Slash Commands &amp; Keys</a></li>
+            <li><a href="#plugins">7. Plugins &amp; Imports</a></li>
+            <li><a href="#enterprise">8. Account, 2FA &amp; Security</a></li>
+            <li><a href="#updates">9. Recent Updates &amp; Fixes</a></li>
+          </ul>
+        </aside>
+
+        <div class="guide-content" id="guideContent">
+          <article class="guide-section" id="install">
+            <h2>1. Installation &amp; Launching</h2>
+            <h3>Desktop Installers</h3>
+            <ul>
+              <li><strong>Windows:</strong> Run <code class="inline-code">Kestryn-Setup-*.exe</code> (installer) or <code class="inline-code">Kestryn-*-Portable.exe</code>. If SmartScreen prompts, click <strong>More info → Run anyway</strong>.</li>
+              <li><strong>macOS:</strong> Open <code class="inline-code">Kestryn-*-arm64.dmg</code> (Apple Silicon) or <code class="inline-code">x64.dmg</code> (Intel), drag Kestryn to <strong>Applications</strong>, then run <code class="inline-code">xattr -cr /Applications/Kestryn.app</code> once in Terminal.</li>
+              <li><strong>Linux (Fedora / RHEL):</strong> Double-click the <code class="inline-code">.rpm</code> file in Files to install via GNOME Software (future <code class="inline-code">.rpm</code> updates replace in-place).</li>
+              <li><strong>Linux (Ubuntu / Debian):</strong> Run <code class="inline-code">sudo apt install ./Kestryn-*.deb</code>.</li>
+              <li><strong>Linux (AppImage):</strong> Run <code class="inline-code">chmod +x Kestryn-*.AppImage &amp;&amp; ./Kestryn-*.AppImage</code>.</li>
+            </ul>
+            <h3>Running from Source / CLI / Web</h3>
+            <pre class="code-box mono"><code>npm install
+npm start     # Desktop app
+npm run web   # Browser mode (localhost)
+npm run lan   # Browser mode on your LAN
+npm run cli   # Terminal CLI</code></pre>
+          </article>
+
+          <article class="guide-section" id="workspaces">
+            <h2>2. Workspaces &amp; Project Memory</h2>
+            <ul>
+              <li><strong>Default Workspace:</strong> Uses <code class="inline-code">~/KestrynWorkspace</code> on first launch (or your current directory when started from a terminal).</li>
+              <li><strong>Switch Workspace:</strong> Click the folder bar at the top-left of the sidebar (<strong>Switch</strong>) to open any local project folder.</li>
+              <li><strong>Projects (<code class="inline-code">+ Folder</code>):</strong> Pin multiple repositories in the sidebar and switch between them without losing threads.</li>
+              <li><strong>Project Memory (<code class="inline-code">KESTREL.md</code> / <code class="inline-code">CLAUDE.md</code>):</strong> Type <code class="inline-code">/init</code> in chat to generate <code class="inline-code">KESTREL.md</code> with build/test commands and project rules. Kestryn automatically loads <code class="inline-code">CLAUDE.md</code>, <code class="inline-code">KESTREL.md</code>, <code class="inline-code">.kestrel/CLAUDE.md</code>, and <code class="inline-code">.kestrel/memory.md</code>.</li>
+            </ul>
+          </article>
+
+          <article class="guide-section" id="keys">
+            <h2>3. API Keys, Smart Detection &amp; Local Models</h2>
+            <p>Click <strong>API Keys</strong> in the bottom-left sidebar to open the unified key manager.</p>
+            <h3>Single Paste Bar (<code class="inline-code">Verify &amp; Add</code>)</h3>
+            <ul>
+              <li>Paste any valid API key — Kestryn detects the provider, tests it against <code class="inline-code">/models</code> (invalid keys are rejected), encrypts it locally in <code class="inline-code">keys.json</code> (with Electron <code class="inline-code">safeStorage</code> when available), and scrubs keys from child shell environments.</li>
+              <li><strong>Supported Free / No-Card Providers:</strong> Google Gemini, Groq, OpenRouter (<code class="inline-code">:free</code>), NVIDIA NIM, Mistral AI, Z.AI, SambaNova Cloud, Hugging Face (<code class="inline-code">hf_...</code>), Cohere, Chutes AI (<code class="inline-code">cpk_...</code>), Hyperbolic, SiliconFlow, Novita AI.</li>
+              <li><strong>Other Built-In Providers:</strong> OpenAI, Anthropic, Cerebras, DeepSeek, xAI (Grok), Together AI, Fireworks AI, Featherless AI, DeepInfra, Moonshot (Kimi), Baseten.</li>
+              <li><strong>Custom OpenAI-Compatible Endpoints:</strong> Paste <code class="inline-code">https://your-endpoint/v1|YOUR_KEY</code> (or <code class="inline-code">url|key|model-id</code>).</li>
+            </ul>
+            <h3>Local Models (<code class="inline-code">+ Local</code>)</h3>
+            <p>Click <strong>+ Local</strong> to auto-detect and import locally running models from <strong>Ollama</strong> (<code class="inline-code">127.0.0.1:11434</code>), <strong>Unsloth / vLLM</strong> (<code class="inline-code">127.0.0.1:8000/v1</code>), and <strong>LM Studio</strong> (<code class="inline-code">127.0.0.1:1234/v1</code>).</p>
+            <h3>Smart Routing &amp; Automatic Failover</h3>
+            <p>Select <strong>Auto</strong>, <strong>Fast</strong>, <strong>Balanced</strong>, <strong>Frontier</strong>, or a pinned model from the top bar. If a model stalls, hits rate limits, or loops, Kestryn cools it down and fails over to the next healthy model automatically.</p>
+          </article>
+
+          <article class="guide-section" id="agents">
+            <h2>4. Conversations, Agents, Rooms &amp; Temporary Agents</h2>
+            <ul>
+              <li><strong>Conversations (<code class="inline-code">+ New</code>):</strong> Clean single-model chats for quick questions or coding tasks.</li>
+              <li><strong>Agents (<code class="inline-code">+ New</code>):</strong> Create persistent specialist agents with custom prompts, tiers, and tool permissions. Mention them with <code class="inline-code">@handle</code> or <code class="inline-code">@all</code>.</li>
+              <li><strong>Rooms (<code class="inline-code">+ New</code>):</strong> Multi-agent collaboration threads. Switch modes via the top-right <code class="inline-code">⋯</code> menu: <strong>Direct</strong> (targeted triage), <strong>Debate</strong> (multi-round critique + consensus execution), or <strong>Collaborate</strong> (parallel Round 1 + synthesis).</li>
+              <li><strong>Temporary Agents (<code class="inline-code">/temp</code>):</strong> Run <code class="inline-code">/temp audit src/server.js</code> (or ask in plain text to <em>"use a temporary agent to ..."</em>) to spawn an ephemeral specialist that deletes itself automatically once finished.</li>
+            </ul>
+          </article>
+
+          <article class="guide-section" id="tools">
+            <h2>5. File Edits, Checkpoints, Git &amp; Terminal</h2>
+            <ul>
+              <li><strong>Workspace Tools:</strong> Agents inspect files with <code class="inline-code">find_files</code>, <code class="inline-code">grep_search</code>, and <code class="inline-code">read_file</code>, apply patches with <code class="inline-code">edit_file</code> / <code class="inline-code">write_file</code>, and run tests in the workspace shell.</li>
+              <li><strong>Undo / Redo Checkpoints:</strong> After file edits, <strong>Undo</strong> (<code class="inline-code">Ctrl+Z</code>) and <strong>Redo</strong> (<code class="inline-code">Ctrl+Shift+Z</code>) appear in the top bar.</li>
+              <li><strong>Risky Action Approval Cards:</strong> Destructive commands (deletes, <code class="inline-code">git push</code>, external calls) pause with an <strong>Approve / Reject</strong> card showing the exact risk level.</li>
+              <li><strong>Git &amp; Terminal:</strong> Click <strong>Git</strong> (<code class="inline-code">/review</code>) for status/diffs, or <strong>Terminal</strong> (<code class="inline-code">Ctrl+J</code>) for the shell and <strong>Router log</strong>.</li>
+            </ul>
+          </article>
+
+          <article class="guide-section" id="commands">
+            <h2>6. Slash Commands &amp; Keyboard Shortcuts</h2>
+            <ul>
+              <li><code class="inline-code">/init</code> — Generate <code class="inline-code">KESTREL.md</code> project memory.</li>
+              <li><code class="inline-code">/temp &lt;task&gt;</code> — Run a one-off task with an auto-deleting temporary agent.</li>
+              <li><code class="inline-code">/review</code> — Open Git status &amp; diff viewer.</li>
+              <li><code class="inline-code">/graph</code> — Open the Architecture Map.</li>
+              <li><code class="inline-code">/compact</code> — Compact long thread history into a summary.</li>
+              <li><code class="inline-code">/pr</code> — Draft a pull request description from workspace changes.</li>
+              <li><code class="inline-code">/craft-transitions</code> — Append UI transition rules to project memory.</li>
+            </ul>
+            <p><strong>Shortcuts:</strong> <code class="inline-code">Enter</code> send · <code class="inline-code">Shift+Enter</code> newline · <code class="inline-code">Ctrl+J</code> terminal · <code class="inline-code">Ctrl+Z</code> / <code class="inline-code">Ctrl+Shift+Z</code> undo/redo · <code class="inline-code">Ctrl+=</code> / <code class="inline-code">Ctrl+-</code> zoom (70%–140%).</p>
+          </article>
+
+          <article class="guide-section" id="plugins">
+            <h2>7. Plugins &amp; Imports</h2>
+            <p>Open <strong>Plugins</strong> in the sidebar and paste one or more GitHub <code class="inline-code">.git</code> repository URLs (or attach a screenshot/video/caption containing repo links). Kestryn classifies bundles into specialist agents or behavior rules (like <code class="inline-code">ponytail</code>, which applies rules without spawning extra agents).</p>
+          </article>
+
+          <article class="guide-section" id="enterprise">
+            <h2>8. Account, 2FA, Enterprise SSO &amp; Governance</h2>
+            <ul>
+              <li><strong>Account &amp; 2FA:</strong> Local sign-in with TOTP two-factor authentication and Enterprise OIDC SSO support.</li>
+              <li><strong>RBAC Roles:</strong> <code class="inline-code">admin</code>, <code class="inline-code">member</code>, and <code class="inline-code">viewer</code> (read-only).</li>
+              <li><strong>Governance:</strong> Automatic secret &amp; PII redaction on cloud calls, <strong>Local-Only Mode</strong>, daily spend budget cap, and tamper-evident hash-chained audit logs (<code class="inline-code">/api/audit/verify</code>).</li>
+              <li><strong>Self-Hosting:</strong> Use <code class="inline-code">deploy/docker-compose.yml</code> or <code class="inline-code">deploy/k8s.yaml</code>; observability at <code class="inline-code">/health</code> and <code class="inline-code">/metrics</code>.</li>
+            </ul>
+          </article>
+
+          <article class="guide-section" id="updates">
+            <h2>9. Recent Updates &amp; Bug Fixes</h2>
+            <p>Automatically synced with published Kestryn releases:</p>
+            <div id="liveGuideUpdates">
+              <p class="mono" style="color:var(--text-muted)">Loading latest releases…</p>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="container site-footer">
+    <span>Kestryn · MIT License · Keys, chats, and files stay local on your machine</span>
+    <span class="mono footer-links">
+      <a href="./index.html">Home</a>
+      <a href="./changelog.html">Changelog</a>
+      <a href="./bug.html">Report a bug</a>
+      <a href="https://github.com/SUYOGGAMPAWAR/Kestrel" target="_blank" rel="noreferrer">GitHub</a>
+    </span>
+  </footer>
+
+  <a class="corner-star-btn" href="https://github.com/SUYOGGAMPAWAR/Kestrel" target="_blank" rel="noreferrer">
+    <span class="star-glyph" aria-hidden="true">★</span>
+    <span>Give us a Star</span>
+  </a>
+
+  <script>
+    (function () {
+      const repo = 'SUYOGGAMPAWAR/Kestrel';
+      const updatesEl = document.getElementById('liveGuideUpdates');
+      let liveReleasesMarkdown = '';
+
+      const esc = (s) =>
+        String(s || '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+      const filterLines = (body) =>
+        String(body || '')
+          .split(/\r?\n/)
+          .map((l) => l.trim())
+          .filter(
+            (l) =>
+              l &&
+              !/^##\s*(Downloads|Full Changelog|What's Changed)/i.test(l) &&
+              !/^\*\*Full Changelog\*\*/i.test(l) &&
+              !/^[-*]\s*\*\*(Windows|macOS|Linux):\*\*/i.test(l) &&
+              !/Verify any installer/i.test(l) &&
+              !/\b(top Linux download button|homepage hero|bug report page|corner pill|update\.html|changelog\.html|index\.html|bug\.html|guide\.html)\b/i.test(l)
+          )
+          .slice(0, 8);
+
+      fetch('https://api.github.com/repos/' + repo + '/releases?per_page=6')
+        .then((r) => (r.ok ? r.json() : null))
+        .then((list) => {
+          if (!Array.isArray(list)) return;
+          const published = list.filter((r) => !r.draft && Array.isArray(r.assets) && r.assets.length > 0);
+          if (!published.length) return;
+
+          updatesEl.innerHTML = published
+            .map((rel) => {
+              const lines = filterLines(rel.body);
+              const items = lines.length
+                ? lines.map((l) => `<li>${esc(l.replace(/^[-*]\s+/, '').replace(/^###?\s+/, ''))}</li>`).join('')
+                : '<li>Multi-OS desktop release and stability updates.</li>';
+              return `<h3>${esc(rel.tag_name)}</h3><ul>${items}</ul>`;
+            })
+            .join('');
+
+          liveReleasesMarkdown = published
+            .map((rel) => {
+              const lines = filterLines(rel.body);
+              const bullets = (lines.length ? lines : ['- Multi-OS desktop release and stability updates.'])
+                .map((l) => (l.startsWith('-') ? l : `- ${l.replace(/^[*]\s+/, '')}`))
+                .join('\n');
+              return `### ${rel.tag_name}\n${bullets}`;
+            })
+            .join('\n\n');
+        })
+        .catch(() => {
+          updatesEl.innerHTML = '<p>See <a href="./changelog.html">Release Notes</a> for the latest version history.</p>';
+        });
+
+      document.getElementById('printGuideBtn')?.addEventListener('click', () => window.print());
+
+      document.getElementById('downloadGuideMdBtn')?.addEventListener('click', () => {
+        const sections = Array.from(document.querySelectorAll('#guideContent .guide-section'));
+        const mdParts = ['# Kestryn — Complete User Guide', ''];
+        for (const sec of sections) {
+          if (sec.id === 'updates' && liveReleasesMarkdown) {
+            mdParts.push('## 9. Recent Updates & Bug Fixes', '', liveReleasesMarkdown, '');
+            continue;
+          }
+          const h2 = sec.querySelector('h2')?.textContent?.trim();
+          if (h2) mdParts.push(`## ${h2}`, '');
+          for (const child of sec.children) {
+            if (child.tagName === 'H2') continue;
+            if (child.tagName === 'H3') mdParts.push(`### ${child.textContent.trim()}`, '');
+            else if (child.tagName === 'P') mdParts.push(child.textContent.trim(), '');
+            else if (child.tagName === 'PRE') mdParts.push('```bash', child.textContent.trim(), '```', '');
+            else if (child.tagName === 'UL' || child.tagName === 'OL') {
+              for (const li of child.querySelectorAll('li')) {
+                mdParts.push(`- ${li.textContent.trim()}`);
+              }
+              mdParts.push('');
+            }
+          }
+        }
+        const blob = new Blob([mdParts.join('\n')], { type: 'text/markdown;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'Kestryn-User-Guide.md';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+      });
+    })();
+  </script>
+</body>
+</html>

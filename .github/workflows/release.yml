@@ -104,7 +104,26 @@ jobs:
           npm version "$VER" --no-git-tag-version --allow-same-version
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          PREV_TAG=$(git tag --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | grep -v "^v${VER}$" | head -n1 || true)
+          if [ -n "$PREV_TAG" ]; then
+            GUIDE_CHANGES=$(git log "${PREV_TAG}..${BUILT_SHA}" --pretty=format:"%s" --no-merges -- . ':!site' | grep -v "^chore(release):" | head -n 6 | paste -sd "; " - || true)
+          else
+            GUIDE_CHANGES="Multi-OS desktop build and stability updates"
+          fi
+          [ -z "$GUIDE_CHANGES" ] && GUIDE_CHANGES="Multi-OS desktop build and stability updates"
+          GUIDE_VER="$VER" GUIDE_CHANGES="$GUIDE_CHANGES" node -e '
+            const fs = require("fs");
+            const p = "docs/USER_GUIDE.md";
+            if (!fs.existsSync(p)) process.exit(0);
+            let txt = fs.readFileSync(p, "utf8");
+            const marker = "<!-- RELEASE_UPDATES -->";
+            const ver = process.env.GUIDE_VER;
+            if (!txt.includes(marker) || txt.includes("**v" + ver + ":**")) process.exit(0);
+            const entry = marker + "\n- **v" + ver + ":** " + process.env.GUIDE_CHANGES + ".";
+            fs.writeFileSync(p, txt.replace(marker, entry), "utf8");
+          '
           git add package.json
+          [ -f docs/USER_GUIDE.md ] && git add docs/USER_GUIDE.md || true
           [ -f package-lock.json ] && git add package-lock.json || true
           git commit -m "chore(release): v${VER} [skip ci]"
           git pull --rebase origin main
