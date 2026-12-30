@@ -1423,7 +1423,7 @@ test('stalled model stream auto-switches to next healthy model after timeout and
     const store = new Store({ homeDir, workspaceRoot });
     store.setApiKey('gemini', 'AIza-timeout-test');
     const engine = new Engine(store);
-    engine.requestTimeoutMsOverride = 250;
+    engine.requestTimeoutMsOverride = 550;
 
     const failovers = [];
     const statuses = [];
