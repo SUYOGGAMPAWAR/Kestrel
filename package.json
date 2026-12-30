@@ -24,6 +24,7 @@
     "dist:mac": "electron-builder --mac --arm64 --x64 --publish never",
     "dist:linux": "electron-builder --linux --x64 --publish never",
     "benchmark": "node scripts/benchmark.js",
+    "stats": "node scripts/stats.js",
     "test": "node --test tests/*.test.js"
   },
   "devDependencies": {
