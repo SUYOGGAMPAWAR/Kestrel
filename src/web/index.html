@@ -55,7 +55,10 @@
         <div class="nav-group">
           <div class="nav-group-head">
             <span>Conversations</span>
-            <button id="newChatBtn" type="button" class="text-action-btn" aria-label="New conversation">+ New</button>
+            <div style="display:flex;align-items:center;gap:6px">
+              <button id="openPaletteBtn" type="button" class="text-action-btn mono" aria-label="Search chats and commands (Ctrl+K)" title="Search &amp; Command Palette (Ctrl+K)">⌘K</button>
+              <button id="newChatBtn" type="button" class="text-action-btn" aria-label="New conversation">+ New</button>
+            </div>
           </div>
           <ul id="chatNavList" class="nav-list"></ul>
         </div>
@@ -631,6 +634,26 @@
       </details>
 
       <div id="accountError" class="inline-error" hidden></div>
+    </div>
+  </dialog>
+
+  <dialog id="commandPaletteModal" class="modal" aria-labelledby="commandPaletteTitle">
+    <div class="modal-head">
+      <h2 id="commandPaletteTitle">Search &amp; Command Palette</h2>
+      <button type="button" class="icon-btn" data-close-modal="commandPaletteModal" aria-label="Close">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6L6 18M6 6l12 12"/></svg>
+      </button>
+    </div>
+    <div class="modal-body" style="display:flex;flex-direction:column;gap:10px">
+      <label for="paletteSearchInput" class="sr-only">Search conversations, messages, agents, and commands</label>
+      <input
+        id="paletteSearchInput"
+        class="input-control"
+        type="search"
+        placeholder="Search conversations, messages, agents, or /commands…"
+        autocomplete="off"
+      />
+      <div id="paletteResults" role="listbox" style="max-height:360px;overflow-y:auto;display:flex;flex-direction:column;gap:4px"></div>
     </div>
   </dialog>
 
