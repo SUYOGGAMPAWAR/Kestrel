@@ -2,7 +2,7 @@
 
 **Kestryn** is a local-first, multi-agent coding workstation. Unlike a passive chat assistant, Kestryn spawns specialized agents that inspect your codebase, debate architecture, edit files with Undo checkpoints, run terminal commands and tests, and route across 20+ cloud and local AI providers with automatic failover.
 
-Your keys, chats, messages, accounts, and workspace files are stored on your machine (`~/.kestrel` / `%USERPROFILE%\.kestrel`). Enable **Local-Only Mode** (with Ollama, Unsloth, or LM Studio) so nothing leaves your PC; when using cloud models, only redacted prompts and inspected file snippets are sent to that provider.
+Your keys, chats, messages, accounts, and workspace files are stored on your machine (`~/.kestrel` / `%USERPROFILE%\.kestrel`). Cloud models receive your prompts and any file content the agents use, with automatic redaction that may not catch everything. Local-Only Mode uses local models; web and GitHub features still use the internet.
 
 ---
 
