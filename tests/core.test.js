@@ -15,6 +15,7 @@ import { deterministicAgentSpec, generateAgentSpec, normalizeAgentSpec } from '.
 import { extractGitHubUrls, installPluginFromSource } from '../src/core/plugins.js';
 import { HIGH_CALIBER_PREAMBLE, PRESET_AGENTS } from '../src/core/presets.js';
 import { buildContextMessages, deterministicSummary } from '../src/core/context.js';
+import { applySimulation, runSimulation } from '../src/core/simulate.js';
 
 function makeTempDirs() {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'mausbot-test-'));
@@ -2095,4 +2096,41 @@ test('context budget caps oversized newest message and deterministicSummary pres
   assert.match(summary, /Decisions & Constraints:/);
   assert.match(summary, /Files Referenced:.*src\/core\/store\.js/);
   assert.match(summary, /Open Tasks:/);
+});
+
+test('multi-select domains persist and sandbox simulation isolates edits until 1-click apply', async () => {
+  const { base, homeDir, workspaceRoot } = makeTempDirs();
+  try {
+    fs.writeFileSync(path.join(workspaceRoot, 'package.json'), JSON.stringify({ name: 'sim-app', scripts: { test: 'node -e "process.exit(0)"' } }), 'utf8');
+    fs.writeFileSync(path.join(workspaceRoot, 'hello.txt'), 'before', 'utf8');
+    const store = new Store({ homeDir, workspaceRoot });
+    assert.equal(store.state.domainsSelected, false);
+    const saved = store.setDomains(['coding', 'electronics', 'unknown']);
+    assert.deepEqual(saved, ['coding', 'electronics']);
+    assert.equal(store.state.domainsSelected, true);
+
+    const fakeEngine = {
+      constructor: class {
+        constructor(simStore) {
+          this.simStore = simStore;
+        }
+        async sendMessage() {
+          fs.writeFileSync(path.join(this.simStore.getChannelWorkspaceRoot(), 'hello.txt'), 'after-sim', 'utf8');
+          return [{ content: 'Updated hello.txt in sandbox.' }];
+        }
+      },
+    };
+    const sim = await runSimulation({ store, engine: fakeEngine, channelId: 'thread-coder', prompt: 'update hello.txt' });
+    assert.equal(sim.testResult.ok, true);
+    assert.equal(sim.changes.length, 1);
+    assert.equal(sim.changes[0].relPath, 'hello.txt');
+    // Real workspace is untouched before applySimulation
+    assert.equal(fs.readFileSync(path.join(workspaceRoot, 'hello.txt'), 'utf8'), 'before');
+
+    const applied = applySimulation(sim.simId);
+    assert.deepEqual(applied.appliedFiles, ['hello.txt']);
+    assert.equal(fs.readFileSync(path.join(workspaceRoot, 'hello.txt'), 'utf8'), 'after-sim');
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true });
+  }
 });

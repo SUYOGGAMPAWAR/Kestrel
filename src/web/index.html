@@ -182,6 +182,7 @@
               <button id="openMindMapBtn" type="button" class="popover-option" role="menuitem"><span>Architecture Map</span><span class="popover-option-meta mono">/graph</span></button>
               <button id="compactBtn" type="button" class="popover-option" role="menuitem"><span>Compact context</span><span class="popover-option-meta mono">/compact</span></button>
               <button id="exportChatBtn" type="button" class="popover-option" role="menuitem"><span>Copy chat</span><span class="popover-option-meta mono">Shift: .md</span></button>
+              <button id="openDomainsBtn" type="button" class="popover-option" role="menuitem"><span>Domains</span><span class="popover-option-meta mono">Profile</span></button>
               <button id="toggleInspectorBtn" type="button" class="popover-option" role="menuitem" aria-expanded="false" aria-controls="inspector"><span>Configure</span><span class="popover-option-meta mono">Panel</span></button>
             </div>
           </div>
@@ -204,6 +205,7 @@
             <div class="composer-inner">
               <div id="mentionBar" class="mention-bar" hidden></div>
               <div id="workflowBar" class="mention-bar">
+                <button type="button" class="quiet-chip" id="simulateTaskBtn" title="Test in an isolated sandbox before touching workspace files">Simulate</button>
                 <button type="button" class="quiet-chip" data-workflow="Write unit tests for the recent changes and run npm test">Write Tests</button>
                 <button type="button" class="quiet-chip" data-workflow="Audit the active project for security, SSRF, and auth edge cases">Security Audit</button>
               </div>
@@ -654,6 +656,35 @@
         autocomplete="off"
       />
       <div id="paletteResults" role="listbox" style="max-height:360px;overflow-y:auto;display:flex;flex-direction:column;gap:4px"></div>
+    </div>
+  </dialog>
+
+  <dialog id="domainModal" class="modal" aria-labelledby="domainModalTitle">
+    <div class="modal-head">
+      <h2 id="domainModalTitle">Choose Your Domains</h2>
+      <button type="button" class="icon-btn" data-close-modal="domainModal" aria-label="Close">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6L6 18M6 6l12 12"/></svg>
+      </button>
+    </div>
+    <div class="modal-body" style="display:flex;flex-direction:column;gap:12px">
+      <p style="margin:0;color:var(--text-secondary);font-size:13px">Select one or more domains to tailor starters, tools, and simulation checks. You can change this anytime.</p>
+      <label class="key-row" style="display:flex;align-items:flex-start;gap:10px;cursor:pointer">
+        <input type="checkbox" name="domainChoice" value="coding" checked />
+        <span>
+          <strong>Software &amp; Coding</strong>
+          <div style="font-size:12px;color:var(--text-secondary)">Repo editing, multi-agent debates, Git diffs, Undo checkpoints, and sandboxed test simulation.</div>
+        </span>
+      </label>
+      <label class="key-row" style="display:flex;align-items:flex-start;gap:10px;cursor:pointer">
+        <input type="checkbox" name="domainChoice" value="electronics" />
+        <span>
+          <strong>Electronics &amp; Embedded</strong>
+          <div style="font-size:12px;color:var(--text-secondary)">ESP32/Arduino sketches, pin &amp; current sanity checks, and local <span class="mono">arduino-cli</span> / <span class="mono">ngspice</span> workflows.</div>
+        </span>
+      </label>
+      <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:4px">
+        <button type="button" id="saveDomainsBtn" class="primary-btn">Save &amp; Continue</button>
+      </div>
     </div>
   </dialog>
 

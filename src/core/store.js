@@ -77,6 +77,8 @@ export function createDefaultState() {
       },
     ],
     activeChannelId: 'thread-coder',
+    domains: [],
+    domainsSelected: false,
     bots,
     channels,
     threads,
@@ -1457,6 +1459,17 @@ export class Store {
     if (!p) return false;
     const firstUserId = this.ensureAuthState().users[0]?.id || '';
     return (p.ownerId || firstUserId) === userId;
+  }
+
+  setDomains(domains) {
+    const valid = new Set(['coding', 'electronics']);
+    const list = Array.isArray(domains)
+      ? [...new Set(domains.map((d) => String(d || '').trim().toLowerCase()).filter((d) => valid.has(d)))]
+      : [];
+    this.state.domains = list.length ? list : ['coding'];
+    this.state.domainsSelected = true;
+    this.saveState();
+    return this.state.domains;
   }
 
   disableUserTotp(userId, code) {

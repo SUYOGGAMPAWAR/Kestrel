@@ -15,6 +15,7 @@ import { PRESET_AGENTS } from './core/presets.js';
 import { installPluginFromSource, installPluginsFromSource } from './core/plugins.js';
 import { detectAndSaveApiKey, detectLocalModels, verifyProvider } from './core/providers.js';
 import { buildRagIndex, queryRagIndex } from './core/rag.js';
+import { applySimulation, runSimulation } from './core/simulate.js';
 import { Store } from './core/store.js';
 import { buildOtpAuthUri, generateTotpSecret, parseCookies, verifyTotpCode } from './core/auth.js';
 import { executeShellCommand, getEditHistoryStatus, redoLastFileEdit, undoLastFileEdit } from './core/tools.js';
@@ -953,6 +954,40 @@ export function createAppServer({ store, engine, webEdition = false } = {}) {
       if (req.method === 'POST' && pathname === '/api/edits/redo') {
         const out = redoLastFileEdit(appStore.state.workspaceRoot);
         return sendJson(res, out.ok ? 200 : 400, { ...out, state: getClientState() });
+      }
+
+      if (req.method === 'POST' && pathname === '/api/domains') {
+        const body = await readJsonBody(req);
+        const domains = appStore.setDomains(body.domains);
+        return sendJson(res, 200, { ok: true, domains, state: getClientState() });
+      }
+
+      if (req.method === 'POST' && pathname === '/api/simulate') {
+        const body = await readJsonBody(req);
+        const prompt = String(body.prompt || '').trim();
+        if (!prompt) return sendJson(res, 400, { error: 'Simulation prompt is required.' });
+        try {
+          const simulation = await runSimulation({
+            store: appStore,
+            engine,
+            channelId: body.channelId || appStore.state.activeChannelId,
+            prompt,
+            testCmd: body.testCmd || '',
+          });
+          return sendJson(res, 200, { ok: true, simulation });
+        } catch (err) {
+          return sendJson(res, 500, { error: err.message || 'Simulation failed.' });
+        }
+      }
+
+      if (req.method === 'POST' && pathname === '/api/simulate/apply') {
+        const body = await readJsonBody(req);
+        try {
+          const out = applySimulation(String(body.simId || '').trim());
+          return sendJson(res, 200, { ...out, state: getClientState() });
+        } catch (err) {
+          return sendJson(res, 400, { error: err.message });
+        }
       }
 
       if (req.method === 'GET' && pathname === '/api/mindmap') {

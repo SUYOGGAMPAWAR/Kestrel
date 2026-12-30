@@ -12,6 +12,7 @@ const state = {
   debatePhaseBanner: '',
   handoffNotes: [],
   pendingApprovals: [],
+  pendingSimulations: [],
   termHistory: [],
   termHistoryIdx: -1,
   createMode: 'bot',
@@ -1156,6 +1157,12 @@ function renderMessages() {
               'Review the routing and context compaction logic for edge cases',
               'Run git status via the shell tool and summarize uncommitted changes',
             ];
+    if (Array.isArray(d.domains) && d.domains.includes('electronics')) {
+      starterPrompts.unshift('Design and verify an ESP32 sketch that blinks an LED when temperature exceeds 30C');
+      if (!d.domains.includes('coding') && starterPrompts.length > 3) {
+        starterPrompts.splice(3);
+      }
+    }
 
     const rawName = authState?.user?.firstName || authState?.user?.name?.split(/\s+/)[0] || '';
     const firstName = rawName ? rawName.charAt(0).toUpperCase() + rawName.slice(1) : '';
@@ -1547,6 +1554,51 @@ function renderMessages() {
       });
       list.appendChild(card);
     }
+  }
+
+  for (const sim of state.pendingSimulations || []) {
+    const card = document.createElement('div');
+    card.className = 'tool-card';
+    const badge = sim.testResult?.ran
+      ? sim.testResult.ok
+        ? `<span class="status-pill verified">Verified (${escapeHtml(sim.testResult.command)})</span>`
+        : `<span class="status-pill failed">Failed (${escapeHtml(sim.testResult.command)})</span>`
+      : '<span class="status-pill simulated">Sandbox Ready</span>';
+    const filesHtml = (sim.changes || []).length
+      ? sim.changes.map((c) => `<div class="mono" style="font-size:11.5px">${escapeHtml(c.kind)}: ${escapeHtml(c.relPath)}</div>`).join('')
+      : '<div style="font-size:12px;color:var(--text-muted)">No file edits produced.</div>';
+    card.innerHTML = `
+      <div class="tool-card-head">
+        <strong>Sandbox Simulation</strong>
+        ${badge}
+      </div>
+      <div style="font-size:12.5px;color:var(--text-secondary);margin:6px 0">${escapeHtml((sim.summary || '').slice(0, 320))}</div>
+      ${filesHtml}
+      ${sim.testResult?.output ? `<pre class="diff-preview mono" style="max-height:120px;margin-top:6px">${escapeHtml(sim.testResult.output.slice(-600))}</pre>` : ''}
+      <div class="approval-actions" style="margin-top:8px">
+        ${(sim.changes || []).length ? `<button type="button" class="primary-btn" data-sim-apply="${escapeHtml(sim.simId)}">Apply to Workspace</button>` : ''}
+        <button type="button" class="subtle-btn" data-sim-dismiss="${escapeHtml(sim.simId)}">Dismiss</button>
+      </div>
+    `;
+    card.querySelector('[data-sim-apply]')?.addEventListener('click', async (e) => {
+      e.target.disabled = true;
+      e.target.textContent = 'Applying…';
+      try {
+        const res = await api('/api/simulate/apply', { method: 'POST', body: JSON.stringify({ simId: sim.simId }) });
+        state.pendingSimulations = state.pendingSimulations.filter((s) => s.simId !== sim.simId);
+        if (res.state) state.data = res.state;
+        showCompletionToast('Simulation applied', `${(res.appliedFiles || []).length} file(s) updated`);
+      } catch (err) {
+        state.streamError = err.message;
+      } finally {
+        renderAll();
+      }
+    });
+    card.querySelector('[data-sim-dismiss]')?.addEventListener('click', () => {
+      state.pendingSimulations = state.pendingSimulations.filter((s) => s.simId !== sim.simId);
+      renderMessages();
+    });
+    list.appendChild(card);
   }
 
   if (wasNearBottom) list.scrollTop = list.scrollHeight;
@@ -2064,6 +2116,35 @@ async function sendPrompt(prompt, attachments = []) {
   if ((!cleanPrompt && !outgoingAttachments.length) || state.streaming) return;
   const ch = activeChannel();
   if (!ch) return;
+  if (/^\/simulate(?:\s+|$)/i.test(cleanPrompt)) {
+    const simTask = cleanPrompt.replace(/^\/simulate\s*/i, '').trim();
+    if (!simTask) {
+      if (el('promptInput')) {
+        el('promptInput').value = '/simulate ';
+        el('promptInput').focus();
+      }
+      return;
+    }
+    el('sendBtn').disabled = true;
+    el('sendBtn').textContent = 'Simulating…';
+    try {
+      const res = await api('/api/simulate', {
+        method: 'POST',
+        body: JSON.stringify({ channelId: ch.id, prompt: simTask }),
+      });
+      if (res.simulation) {
+        state.pendingSimulations.push(res.simulation);
+        renderMessages();
+      }
+    } catch (err) {
+      state.streamError = err.message || 'Simulation failed.';
+      renderMessages();
+    } finally {
+      el('sendBtn').disabled = false;
+      el('sendBtn').textContent = 'Send';
+    }
+    return;
+  }
   const reqStartedAt = Date.now();
   const savedChatMedia = state.chatMedia;
   let sawDone = false;
@@ -2916,6 +2997,7 @@ function wireEvents() {
   const SLASH_COMMANDS = [
     { cmd: '/temp', desc: 'Spawn a temporary one-off agent (auto-deletes when done)' },
     { cmd: '/pr', desc: 'Run tests, summarize diff, and open a GitHub PR' },
+    { cmd: '/simulate', desc: 'Test solution in an isolated sandbox with 1-click Apply' },
     { cmd: '/init', desc: 'Generate KESTREL.md project memory' },
     { cmd: '/plan', desc: 'Read-only planning mode for next task' },
     { cmd: '/review', desc: 'Review git diff for bugs & security' },
@@ -3985,6 +4067,9 @@ async function finishSignIn(prefetchedStatus = null) {
   syncDesktopShellLock();
   state.data = await api('/api/state');
   renderAll();
+  if (!state.data?.domainsSelected && !state.data?.webEdition && el('domainModal') && !el('domainModal').open) {
+    el('domainModal').showModal();
+  }
   appendTerminalLine(`Kestryn shell ready in ${state.data.terminalCwd}`, 'term-line-meta');
   if (!state.data?.webEdition && state.data?.appVersion && el('updateBadge')) {
     const cur = String(state.data.appVersion).replace(/^v/, '');
@@ -4292,6 +4377,44 @@ function wireAuthEvents() {
     updateAccountUi();
     el('accountModal')?.close();
     showAuthGate();
+  });
+
+  function openDomainModal() {
+    const selected = new Set(state.data?.domains?.length ? state.data.domains : ['coding']);
+    document.querySelectorAll('input[name="domainChoice"]').forEach((cb) => {
+      cb.checked = selected.has(cb.value);
+    });
+    el('domainModal')?.showModal();
+  }
+
+  el('openDomainsBtn')?.addEventListener('click', () => {
+    if (el('topbarMoreMenu')) el('topbarMoreMenu').hidden = true;
+    openDomainModal();
+  });
+
+  el('saveDomainsBtn')?.addEventListener('click', async () => {
+    const picked = Array.from(document.querySelectorAll('input[name="domainChoice"]:checked')).map((cb) => cb.value);
+    const res = await api('/api/domains', {
+      method: 'POST',
+      body: JSON.stringify({ domains: picked.length ? picked : ['coding'] }),
+    });
+    if (res.state) state.data = res.state;
+    el('domainModal')?.close();
+    renderAll();
+    showCompletionToast('Domains saved', (res.domains || []).join(', '));
+  });
+
+  el('simulateTaskBtn')?.addEventListener('click', () => {
+    const inp = el('promptInput');
+    if (!inp) return;
+    const cur = inp.value.trim();
+    if (!cur) {
+      inp.value = '/simulate ';
+      inp.focus();
+      return;
+    }
+    inp.value = '';
+    sendPrompt(cur.startsWith('/simulate') ? cur : `/simulate ${cur}`);
   });
 }
 
