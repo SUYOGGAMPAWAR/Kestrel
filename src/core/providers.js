@@ -914,16 +914,30 @@ export async function verifyProvider(providerId, store) {
       return { ok: true, providerId, message: `Verified ${labelPrefix} (${discovered.length} models ready)`, models: discovered };
     }
 
-    if (
-      providerId === 'groq' ||
-      providerId === 'cerebras' ||
-      providerId === 'nvidia' ||
-      providerId === 'mistral' ||
-      providerId === 'zai' ||
-      providerId === 'sambanova' ||
-      providerId === 'huggingface' ||
-      providerId === 'github'
-    ) {
+    const DISCOVERY_TITLES = {
+      groq: 'Groq',
+      cerebras: 'Cerebras',
+      nvidia: 'NVIDIA',
+      mistral: 'Mistral',
+      zai: 'Z.AI',
+      sambanova: 'SambaNova',
+      huggingface: 'HF',
+      cohere: 'Cohere',
+      chutes: 'Chutes',
+      hyperbolic: 'Hyperbolic',
+      featherless: 'Featherless',
+      deepinfra: 'DeepInfra',
+      siliconflow: 'SiliconFlow',
+      novita: 'Novita',
+      together: 'Together',
+      fireworks: 'Fireworks',
+      deepseek: 'DeepSeek',
+      xai: 'xAI',
+      moonshot: 'Moonshot',
+      baseten: 'Baseten',
+    };
+
+    if (DISCOVERY_TITLES[providerId]) {
       const res = await fetch(`${meta.baseUrl}/models`, {
         headers: { Authorization: `Bearer ${apiKey}` },
         signal: controller.signal,
@@ -941,17 +955,7 @@ export async function verifyProvider(providerId, store) {
         const score = (id) => (/(coder|llama-3|deepseek|qwen|mistral|gpt-oss)/i.test(id) ? 1 : 0);
         return score(b.id) - score(a.id);
       });
-      const titleMap = {
-        groq: 'Groq',
-        nvidia: 'NVIDIA',
-        mistral: 'Mistral',
-        zai: 'Z.AI',
-        sambanova: 'SambaNova',
-        huggingface: 'HF',
-        github: 'GitHub',
-        cerebras: 'Cerebras',
-      };
-      const title = titleMap[providerId] || providerId;
+      const title = DISCOVERY_TITLES[providerId];
       const discovered = preferCoderFirst.slice(0, 14).map((m) => ({
         id: `${providerId}:${m.id}`,
         rawId: m.id,
@@ -963,7 +967,7 @@ export async function verifyProvider(providerId, store) {
         contextWindow: Number(m.context_window) || 128000,
       }));
       if (discovered.length) store.setDiscoveredModels(providerId, discovered);
-      return { ok: true, providerId, message: `Verified (${discovered.length} open-source models ready)`, models: discovered };
+      return { ok: true, providerId, message: `Verified (${discovered.length} models ready)`, models: discovered };
     }
 
     // OpenAI
@@ -992,10 +996,15 @@ export function guessProvidersFromApiKey(rawInput) {
   if (/^nvapi-/i.test(key)) return ['nvidia'];
   if (/^csk-/i.test(key)) return ['cerebras'];
   if (/^hf_/i.test(key)) return ['huggingface'];
-  if (/^(?:github_pat_|ghp_)/i.test(key)) return ['github'];
-  if (/^sk-(?:proj-|svcacct-|[A-Za-z0-9_-]{20,})/.test(key)) return ['openai'];
-  // Ambiguous keys (Mistral, SambaNova, Z.AI, etc.): probe in order
-  return ['mistral', 'sambanova', 'zai', 'openai', 'openrouter'];
+  if (/^xai-/i.test(key)) return ['xai'];
+  if (/^fw_/i.test(key)) return ['fireworks'];
+  if (/^tgp_v1_/i.test(key)) return ['together'];
+  if (/^cpk_/i.test(key)) return ['chutes'];
+  if (/^rc_/i.test(key)) return ['featherless'];
+  if (/^sk-(?:proj-|svcacct-)/.test(key)) return ['openai'];
+  if (/^sk-[A-Za-z0-9_-]{20,}$/.test(key)) return ['openai', 'deepseek', 'moonshot', 'siliconflow', 'novita', 'together'];
+  // Ambiguous / unprefixed keys (Mistral, SambaNova, Z.AI, Cohere, DeepInfra, Hyperbolic, Baseten)
+  return ['mistral', 'sambanova', 'zai', 'cohere', 'deepinfra', 'hyperbolic', 'baseten'];
 }
 
 export async function detectAndSaveApiKey(rawInput, store) {
