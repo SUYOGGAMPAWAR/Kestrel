@@ -109,6 +109,9 @@
         "rpm"
       ],
       "artifactName": "Kestryn-${version}-${arch}.${ext}"
+    },
+    "rpm": {
+      "compression": "xz"
     }
   },
   "engines": {
