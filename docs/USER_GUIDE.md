@@ -2,7 +2,15 @@
 
 **Kestryn** is a local-first, multi-agent coding workstation. Unlike a passive chat assistant, Kestryn spawns specialized agents that inspect your codebase, debate architecture, edit files with Undo checkpoints, run terminal commands and tests, and route across 20+ cloud and local AI providers with automatic failover.
 
-Your chats, API keys, accounts, and workspace files stay on your machine (`~/.kestrel` / `%USERPROFILE%\.kestrel`).
+Your keys, chats, messages, accounts, and workspace files are stored on your machine (`~/.kestrel` / `%USERPROFILE%\.kestrel`). Enable **Local-Only Mode** (with Ollama, Unsloth, or LM Studio) so nothing leaves your PC; when using cloud models, only redacted prompts and inspected file snippets are sent to that provider.
+
+---
+
+## Quick Start (2 Minutes)
+
+1. **Install Kestryn** using the installer for your OS (or run from source below).
+2. **Add a model:** Get a free API key from `console.groq.com` and paste it into **API Keys → Verify & Add** (or click **+ Local** if Ollama/LM Studio is running).
+3. **Open a safe folder:** Switch to a **copy of a project or a repo committed to Git**, then ask: *"Explain this project"*.
 
 ---
 
@@ -23,6 +31,8 @@ Download the latest installer from **https://kestryn-psi.vercel.app**:
 ### Running from Source / Web Mode / CLI
 Requires **Node.js 22.5+**:
 ```bash
+git clone https://github.com/SUYOGGAMPAWAR/Kestrel.git
+cd Kestrel
 npm install
 npm start       # Launch Desktop UI + local server
 npm run web     # Start browser UI (localhost)
@@ -97,7 +107,7 @@ or natural language like `"use a temporary agent to ..."`. Kestryn spawns an eph
 
 - **Autonomous Tool Loop:** Agents inspect your repo with `find_files`, `grep_search`, and `read_file`, edit with `edit_file` / `write_file`, and run tests via the workspace shell (with path containment and symlink checks).
 - **Undo / Redo Checkpoints:** After an agent edits files, **Undo** (`Ctrl+Z`) and **Redo** (`Ctrl+Shift+Z`) appear in the top bar to revert or re-apply file changes safely.
-- **Risky Action Approval Cards:** Destructive or high-risk commands (e.g., deleting files, `git push`, external network calls) pause for explicit **Approve** / **Reject** confirmation with risk annotations.
+- **Risky Action Approval Cards:** Destructive commands (e.g., deleting files, `git push`) and `fetch_url` calls outside an admin-configured allowed-domains list pause for explicit **Approve** / **Reject** confirmation with risk annotations.
 - **Git Review (`Git` button / `/review`):** Inspect `git status` and diffs inside the workspace.
 - **Terminal Drawer (`Terminal` button / `Ctrl+J`):** Run shell commands (`git status`, `npm test`, etc.) and inspect the **Router log** tab.
 
@@ -111,7 +121,7 @@ Type `/` in the message box to open the command menu:
 - `/review` — Open Git status & diff review.
 - `/graph` — Open the Architecture Map.
 - `/compact` — Summarize and compact long conversation history to save context tokens.
-- `/pr` — Draft a pull request summary from your workspace changes.
+- `/pr` — Run tests, summarize changes and, with your approval, push and open a GitHub pull request.
 - `/craft-transitions` — Append high-craft UI transition guidelines to `CLAUDE.md` / `KESTREL.md`.
 
 **Keyboard Shortcuts:**
@@ -136,12 +146,12 @@ Open **Plugins** in the bottom-left sidebar:
 Open **Account & 2FA** in the sidebar:
 - **Local Accounts & 2FA:** Create local accounts with TOTP two-factor authentication.
 - **Enterprise OIDC SSO:** Supports OIDC single sign-on (Google / Entra ID / Okta).
-- **RBAC Roles:** `admin`, `member`, and `viewer` (read-only) access controls.
+- **RBAC Roles:** `owner`, `admin`, `developer`, `member`, and `viewer` (read-only) access controls.
 - **Privacy & Governance:**
   - Cloud requests automatically redact detected API keys, secrets, and PII (while preserving full local context for local Ollama/Unsloth).
   - **Local-Only Mode:** Blocks all cloud provider calls when enabled.
   - **Daily Spend Budget:** Cap estimated daily API spend.
-  - **Tamper-Evident Audit Log:** Hash-chained audit events verifiable via `/api/audit/verify`.
+  - **Hash-Chained Audit Log:** Audit events are hash-chained (`/api/audit/verify`), which helps detect edits to the log.
 - **Self-Hosting & Observability:**
   - Deploy with `deploy/docker-compose.yml` or `deploy/k8s.yaml`.
   - Endpoints: `/health`, `/metrics`, `/api/rag`, `/api/eval`.
