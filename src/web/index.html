@@ -43,6 +43,11 @@
         <span class="workspace-edit-hint">Switch</span>
       </button>
 
+      <div id="divisionSwitcher" class="division-switcher" role="group" aria-label="Active division" hidden>
+        <button type="button" class="division-btn" data-division="coding" aria-pressed="true">Coding</button>
+        <button type="button" class="division-btn" data-division="electronics" aria-pressed="false">Electronics</button>
+      </div>
+
       <div class="sidebar-scroll">
         <div class="nav-group">
           <div class="nav-group-head">
@@ -645,6 +650,17 @@
         </div>
       </div>
 
+      <div class="key-row">
+        <div class="key-row-head">
+          <strong>Update Channel (Alpha / Beta Testing)</strong>
+          <select id="releaseChannelSelect" class="input-control" style="width:auto;min-height:30px;padding:4px 8px;font-size:12px">
+            <option value="stable">Stable</option>
+            <option value="beta">Beta (early builds)</option>
+            <option value="alpha">Alpha (bleeding edge)</option>
+          </select>
+        </div>
+      </div>
+
       <details id="adminControlsSection" class="key-row" hidden>
         <summary style="cursor:pointer;font-size:12.5px;font-weight:500">Admin: Team Roles &amp; Audit Integrity</summary>
         <div class="form-stack" style="margin-top:8px">
@@ -709,11 +725,11 @@
     <div class="modal-body" style="display:flex;flex-direction:column;gap:12px">
       <p style="margin:0;color:var(--text-secondary);font-size:13px">Select your domains and drag (or use ↑/↓) to set priority. <strong>#1 opens automatically</strong> when Kestryn starts.</p>
       <div id="domainPriorityList" style="display:flex;flex-direction:column;gap:8px">
-        <div class="key-row domain-drag-row" draggable="true" data-domain="coding" style="display:flex;align-items:center;gap:10px;cursor:grab">
-          <span class="mono domain-rank" style="color:var(--accent);font-weight:700;min-width:22px">#1</span>
+        <div class="domain-drag-row" draggable="true" data-domain="coding">
+          <span class="mono domain-rank" style="color:var(--accent);font-weight:700">#1</span>
           <span aria-hidden="true" style="color:var(--text-muted);user-select:none">⋮⋮</span>
           <input type="checkbox" name="domainChoice" value="coding" checked aria-label="Enable Software and Coding" />
-          <div style="flex:1">
+          <div style="min-width:0">
             <strong>Software &amp; Coding</strong>
             <div style="font-size:12px;color:var(--text-secondary)">Repo editing, multi-agent debates, Git diffs, Undo checkpoints, and sandboxed test simulation.</div>
           </div>
@@ -722,11 +738,11 @@
             <button type="button" class="quiet-chip domain-move-down" aria-label="Move down">↓</button>
           </div>
         </div>
-        <div class="key-row domain-drag-row" draggable="true" data-domain="electronics" style="display:flex;align-items:center;gap:10px;cursor:grab">
-          <span class="mono domain-rank" style="color:var(--accent);font-weight:700;min-width:22px">#2</span>
+        <div class="domain-drag-row" draggable="true" data-domain="electronics">
+          <span class="mono domain-rank" style="color:var(--accent);font-weight:700">#2</span>
           <span aria-hidden="true" style="color:var(--text-muted);user-select:none">⋮⋮</span>
           <input type="checkbox" name="domainChoice" value="electronics" aria-label="Enable Electronics and Embedded" />
-          <div style="flex:1">
+          <div style="min-width:0">
             <strong>Electronics &amp; Embedded</strong>
             <div style="font-size:12px;color:var(--text-secondary)">Opens directly in Circuit Lab: real-time ESP32/Arduino simulation, firmware &amp; live controls.</div>
           </div>

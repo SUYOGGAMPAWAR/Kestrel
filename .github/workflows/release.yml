@@ -5,6 +5,16 @@ on:
     tags:
       - "v*"
   workflow_dispatch:
+    inputs:
+      channel:
+        description: "Release channel"
+        required: true
+        default: "stable"
+        type: choice
+        options:
+          - stable
+          - beta
+          - alpha
 
 permissions:
   contents: write
@@ -21,6 +31,7 @@ jobs:
       version: ${{ steps.ver.outputs.version }}
       sha: ${{ steps.ver.outputs.sha }}
       is_tag: ${{ steps.ver.outputs.is_tag }}
+      is_prerelease: ${{ steps.ver.outputs.is_prerelease }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -28,18 +39,28 @@ jobs:
       - id: ver
         run: |
           SHA="${{ github.sha }}"
+          CHANNEL="${{ inputs.channel || 'stable' }}"
+          IS_PRE="false"
           if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
             VER="${GITHUB_REF_NAME#v}"
             IS_TAG="true"
+            [[ "$VER" == *-* ]] && IS_PRE="true"
           else
-            CUR=$(node -p "require('./package.json').version")
+            CUR=$(node -p "require('./package.json').version" | cut -d- -f1)
             IFS='.' read -r MAJ MIN PAT <<< "$CUR"
-            VER="${MAJ}.${MIN}.$((PAT + 1))"
+            NEXT="${MAJ}.${MIN}.$((PAT + 1))"
+            if [ "$CHANNEL" = "stable" ]; then
+              VER="$NEXT"
+            else
+              VER="${NEXT}-${CHANNEL}.${{ github.run_number }}"
+              IS_PRE="true"
+            fi
             IS_TAG="false"
           fi
           echo "version=$VER" >> "$GITHUB_OUTPUT"
           echo "sha=$SHA" >> "$GITHUB_OUTPUT"
           echo "is_tag=$IS_TAG" >> "$GITHUB_OUTPUT"
+          echo "is_prerelease=$IS_PRE" >> "$GITHUB_OUTPUT"
 
   build:
     needs: prepare
@@ -97,7 +118,7 @@ jobs:
           ref: main
           fetch-depth: 0
       - name: Bump version & push tag after successful builds
-        if: needs.prepare.outputs.is_tag == 'false'
+        if: needs.prepare.outputs.is_tag == 'false' && needs.prepare.outputs.is_prerelease == 'false'
         run: |
           VER="${{ needs.prepare.outputs.version }}"
           BUILT_SHA="${{ needs.prepare.outputs.sha }}"
@@ -170,7 +191,8 @@ jobs:
         with:
           tag_name: v${{ needs.prepare.outputs.version }}
           name: v${{ needs.prepare.outputs.version }}
-          make_latest: true
+          prerelease: ${{ needs.prepare.outputs.is_prerelease == 'true' }}
+          make_latest: ${{ needs.prepare.outputs.is_prerelease == 'false' }}
           body_path: release-body.md
           fail_on_unmatched_files: false
           files: |

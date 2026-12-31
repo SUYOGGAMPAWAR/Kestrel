@@ -72,6 +72,7 @@ export function createDefaultState() {
         id: 'proj-default',
         name: path.basename(rootDir) || 'Workspace',
         path: rootDir,
+        domain: 'coding',
         expanded: true,
         createdAt: now,
       },
@@ -79,6 +80,8 @@ export function createDefaultState() {
     activeChannelId: 'thread-coder',
     domains: [],
     domainsSelected: false,
+    activeDivision: 'coding',
+    releaseChannel: 'stable',
     bots,
     channels,
     threads,
@@ -667,7 +670,7 @@ export class Store {
     return (this.state.projects || []).find((p) => p.id === projectId) || null;
   }
 
-  createProject({ name = '', path: dirPath, createIfMissing = false, openInitialChat = true, ownerId = '' } = {}) {
+  createProject({ name = '', path: dirPath, createIfMissing = false, openInitialChat = true, ownerId = '', domain = '' } = {}) {
     const raw = String(dirPath || '').trim();
     if (!raw) throw new Error('Project directory path is required.');
     const expanded = raw.startsWith('~/') ? path.join(os.homedir(), raw.slice(2)) : raw === '~' ? os.homedir() : raw;
@@ -710,6 +713,7 @@ export class Store {
       id: `proj-${sanitizeHandle(projectName)}-${crypto.randomBytes(2).toString('hex')}`,
       name: projectName,
       path: resolved,
+      domain: domain || this.state.activeDivision || 'coding',
       ownerId: String(ownerId || ''),
       expanded: true,
       createdAt: new Date().toISOString(),
@@ -760,6 +764,7 @@ export class Store {
       id,
       kind: 'chat',
       projectId: project ? project.id : null,
+      domain: project?.domain || this.state.activeDivision || 'coding',
       ownerId: String(ownerId || project?.ownerId || ''),
       name: String(name || 'New chat').trim(),
       botIds: members,
@@ -1468,8 +1473,25 @@ export class Store {
       : [];
     this.state.domains = list.length ? list : ['coding'];
     this.state.domainsSelected = true;
+    this.state.activeDivision = this.state.domains[0];
     this.saveState();
     return this.state.domains;
+  }
+
+  setActiveDivision(division) {
+    const d = String(division || '').trim().toLowerCase();
+    if (d !== 'coding' && d !== 'electronics') throw new Error(`Invalid division: ${division}`);
+    this.state.activeDivision = d;
+    this.saveState();
+    return d;
+  }
+
+  setReleaseChannel(channel) {
+    const c = String(channel || '').trim().toLowerCase();
+    if (!['stable', 'beta', 'alpha'].includes(c)) throw new Error(`Invalid release channel: ${channel}`);
+    this.state.releaseChannel = c;
+    this.saveState();
+    return c;
   }
 
   disableUserTotp(userId, code) {

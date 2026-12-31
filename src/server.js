@@ -963,6 +963,26 @@ export function createAppServer({ store, engine, webEdition = false } = {}) {
         return sendJson(res, 200, { ok: true, domains, state: getClientState() });
       }
 
+      if (req.method === 'POST' && pathname === '/api/division') {
+        const body = await readJsonBody(req);
+        try {
+          const activeDivision = appStore.setActiveDivision(body.division);
+          return sendJson(res, 200, { ok: true, activeDivision, state: getClientState() });
+        } catch (err) {
+          return sendJson(res, 400, { error: err.message });
+        }
+      }
+
+      if (req.method === 'POST' && pathname === '/api/release-channel') {
+        const body = await readJsonBody(req);
+        try {
+          const releaseChannel = appStore.setReleaseChannel(body.channel);
+          return sendJson(res, 200, { ok: true, releaseChannel, state: getClientState() });
+        } catch (err) {
+          return sendJson(res, 400, { error: err.message });
+        }
+      }
+
       if (req.method === 'POST' && pathname === '/api/simulate') {
         const body = await readJsonBody(req);
         const prompt = String(body.prompt || '').trim();

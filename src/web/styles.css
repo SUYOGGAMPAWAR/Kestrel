@@ -2750,3 +2750,52 @@ body.desktop-mode #toggleTerminalBtn {
     transition: none;
   }
 }
+
+.domain-drag-row {
+  display: grid;
+  grid-template-columns: 30px 16px 20px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  cursor: grab;
+  text-align: left;
+}
+.domain-drag-row:hover {
+  border-color: var(--border-strong);
+}
+.domain-drag-row input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+.division-switcher {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  margin: 0 12px 10px;
+  padding: 3px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+}
+.division-switcher[hidden] {
+  display: none;
+}
+.division-btn {
+  min-height: 30px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.division-btn[aria-pressed="true"] {
+  background: var(--surface-2);
+  color: var(--text-primary);
+}

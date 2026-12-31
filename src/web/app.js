@@ -615,10 +615,23 @@ function renderSidebar() {
   if (!d) return;
   el('workspacePathLabel').textContent = d.workspaceRoot;
 
+  const enabledDomains = Array.isArray(d.domains) && d.domains.length ? d.domains : ['coding'];
+  const activeDiv = enabledDomains.includes(d.activeDivision) ? d.activeDivision : enabledDomains[0];
+  const divSwitcher = el('divisionSwitcher');
+  if (divSwitcher) {
+    divSwitcher.hidden = enabledDomains.length < 2;
+    divSwitcher.querySelectorAll('.division-btn').forEach((btn) => {
+      btn.setAttribute('aria-pressed', String(btn.dataset.division === activeDiv));
+    });
+  }
+  const hasElectronics = enabledDomains.includes('electronics');
+  if (el('toggleCircuitLabBtn')) el('toggleCircuitLabBtn').hidden = !hasElectronics;
+  if (el('openCircuitLabMenuBtn')) el('openCircuitLabMenuBtn').hidden = !hasElectronics;
+
   const projectList = el('projectNavList');
   if (projectList) {
     projectList.innerHTML = '';
-    const projects = d.projects || [];
+    const projects = (d.projects || []).filter((p) => (p.domain || 'coding') === activeDiv);
     if (!projects.length) {
       const li = document.createElement('li');
       li.innerHTML = '<div style="padding:4px 8px;font-size:11.5px;color:var(--text-muted)">No project folders yet. Click + Folder.</div>';
@@ -720,7 +733,7 @@ function renderSidebar() {
   const chatList = el('chatNavList');
   if (chatList) {
     chatList.innerHTML = '';
-    const generalChats = d.channels.filter((c) => c.kind === 'chat' && !c.projectId);
+    const generalChats = d.channels.filter((c) => c.kind === 'chat' && !c.projectId && (c.domain || 'coding') === activeDiv);
     if (!generalChats.length) {
       const li = document.createElement('li');
       li.innerHTML = '<div style="padding:4px 8px;font-size:11.5px;color:var(--text-muted)">Click + New for a general chat.</div>';
@@ -4075,20 +4088,36 @@ async function finishSignIn(prefetchedStatus = null) {
   } else if (state.data?.domains?.[0] === 'electronics' && !state.data?.webEdition) {
     el('openCircuitLabMenuBtn')?.click();
   }
+  if (el('releaseChannelSelect')) {
+    el('releaseChannelSelect').value = state.data?.releaseChannel || 'stable';
+  }
   appendTerminalLine(`Kestryn shell ready in ${state.data.terminalCwd}`, 'term-line-meta');
   if (!state.data?.webEdition && state.data?.appVersion && el('updateBadge')) {
     const cur = String(state.data.appVersion).replace(/^v/, '');
+    const channel = state.data?.releaseChannel || 'stable';
     const isNewer = (a, b) => {
-      const pa = a.split('.').map(Number);
-      const pb = b.split('.').map(Number);
+      const pa = a.split('-')[0].split('.').map(Number);
+      const pb = b.split('-')[0].split('.').map(Number);
       for (let i = 0; i < 3; i += 1) {
         if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) > (pb[i] || 0);
       }
-      return false;
+      return a !== b && a.includes('-') && !b.includes('-') ? false : a > b && pa.join('.') === pb.join('.');
     };
-    fetch('https://api.github.com/repos/SUYOGGAMPAWAR/Kestrel/releases/latest')
+    const relUrl =
+      channel === 'stable'
+        ? 'https://api.github.com/repos/SUYOGGAMPAWAR/Kestrel/releases/latest'
+        : 'https://api.github.com/repos/SUYOGGAMPAWAR/Kestrel/releases?per_page=10';
+    fetch(relUrl)
       .then((r) => (r.ok ? r.json() : null))
-      .then((rel) => {
+      .then((data) => {
+        const rel = Array.isArray(data)
+          ? data.find((r) => {
+              if (r.draft) return false;
+              if (channel === 'alpha') return true;
+              if (channel === 'beta') return !/-alpha/i.test(r.tag_name || '');
+              return !r.prerelease;
+            })
+          : data;
         const tag = String(rel?.tag_name || '').replace(/^v/, '');
         if (tag && isNewer(tag, cur)) {
           const badge = el('updateBadge');
@@ -4475,6 +4504,31 @@ function wireAuthEvents() {
       closeCircuitLab();
     }
     showCompletionToast('Domains saved', (res.domains || []).join(' → '));
+  });
+
+  document.querySelectorAll('.division-btn').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const div = btn.dataset.division;
+      if (!div) return;
+      const res = await api('/api/division', {
+        method: 'POST',
+        body: JSON.stringify({ division: div }),
+      });
+      if (res.state) state.data = res.state;
+      renderAll();
+      if (div === 'electronics') openCircuitLab();
+      else closeCircuitLab();
+    });
+  });
+
+  el('releaseChannelSelect')?.addEventListener('change', async (e) => {
+    const channel = e.target.value;
+    const res = await api('/api/release-channel', {
+      method: 'POST',
+      body: JSON.stringify({ channel }),
+    });
+    if (res.state) state.data = res.state;
+    showCompletionToast('Update channel saved', channel.toUpperCase());
   });
 
   el('simulateTaskBtn')?.addEventListener('click', () => {
