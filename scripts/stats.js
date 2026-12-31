@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-const REPO = 'SUYOGGAMPAWAR/Kestrel';
+const REPO = 'SUYOGGAMPAWAR/Kestryn';
 const SITE_URL = 'https://kestryn-psi.vercel.app';
 
 async function getJson(url) {

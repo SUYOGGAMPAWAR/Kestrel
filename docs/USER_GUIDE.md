@@ -31,8 +31,8 @@ Download the latest installer from **https://kestryn-psi.vercel.app**:
 ### Running from Source / Web Mode / CLI
 Requires **Node.js 22.5+**:
 ```bash
-git clone https://github.com/SUYOGGAMPAWAR/Kestrel.git
-cd Kestrel
+git clone https://github.com/SUYOGGAMPAWAR/Kestryn.git
+cd Kestryn
 npm install
 npm start       # Launch Desktop UI + local server
 npm run web     # Start browser UI (localhost)
@@ -42,8 +42,10 @@ npm run cli     # Interactive terminal CLI
 
 ---
 
-## 2. Workspaces & Projects
+## 2. Divisions, Workspaces & Projects
 
+- **Divisions & Priority Launch:** On first launch (or via **`⋯ → Domains`**), choose **Software & Coding**, **Electronics & Embedded**, or both, and drag to set priority. Your **#1** priority opens automatically on startup, Projects & Chats stay isolated per division, and Electronics UI stays hidden if you only use Coding.
+- **Circuit Lab (Electronics Division):** Split-pane real-time simulator with an Agent Command Bar on one side and a live animated SVG board (`ESP32-DevKit`, LEDs, temp sensor, push button, buzzer, servo), live controls, serial monitor, customizable Left/Right swap, and **Save `.ino`**.
 - **Default Workspace:** On first launch, Kestryn defaults to `~/KestrynWorkspace` (or your current project directory when launched from a terminal).
 - **Switch Workspace:** Click the folder bar at the top-left of the sidebar (`Switch`) to point Kestryn at any repository on your machine.
 - **Projects (`+ Folder`):** Add multiple project folders in the **Projects** sidebar section to switch between repositories without losing conversations.
@@ -116,6 +118,7 @@ or natural language like `"use a temporary agent to ..."`. Kestryn spawns an eph
 ## 6. Slash Commands & Shortcuts
 
 Type `/` in the message box to open the command menu:
+- `/simulate <task>` — Test edits and run tests in an isolated sandbox copy before 1-click Apply.
 - `/init` — Create `KESTREL.md` project memory in the active workspace.
 - `/temp <task>` — Run a task with an auto-deleting temporary agent.
 - `/review` — Open Git status & diff review.
@@ -125,6 +128,7 @@ Type `/` in the message box to open the command menu:
 - `/craft-transitions` — Append high-craft UI transition guidelines to `CLAUDE.md` / `KESTREL.md`.
 
 **Keyboard Shortcuts:**
+- `Ctrl+K` / `Cmd+K` — Command Palette & Conversation Search
 - `Enter` — Send message (`Shift+Enter` for newline)
 - `Ctrl+J` — Toggle Terminal drawer
 - `Ctrl+Z` / `Ctrl+Shift+Z` — Undo / Redo last file edit
@@ -160,7 +164,7 @@ Open **Account & 2FA** in the sidebar:
 
 ## 9. Reporting Bugs & Updates
 
-- **In-App Updates:** When a new version is published, an **Update ↗** badge appears in the top bar linking to `https://kestryn-psi.vercel.app/update.html`.
+- **In-App Updates & Release Channels:** Switch between `Stable`, `Beta`, and `Alpha` under **Account & 2FA** to opt into pre-release builds. When a new version is published, an **Update ↗** badge appears in the top bar linking to `https://kestryn-psi.vercel.app/update.html`.
 - **Report a Bug:** Visit **https://kestryn-psi.vercel.app/bug.html** to submit bug details directly to our triage queue.
 
 ---

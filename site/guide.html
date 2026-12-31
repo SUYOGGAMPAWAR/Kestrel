@@ -193,7 +193,7 @@
               <li><strong>Linux (AppImage):</strong> Run <code class="inline-code">chmod +x Kestryn-*.AppImage &amp;&amp; ./Kestryn-*.AppImage</code>.</li>
             </ul>
             <h3>Running from Source / CLI / Web</h3>
-            <pre class="code-box mono"><code>git clone https://github.com/SUYOGGAMPAWAR/Kestrel.git
+            <pre class="code-box mono"><code>git clone https://github.com/SUYOGGAMPAWAR/Kestryn.git
 cd Kestrel
 npm install
 npm start     # Desktop app
@@ -203,11 +203,13 @@ npm run cli   # Terminal CLI</code></pre>
           </article>
 
           <article class="guide-section" id="workspaces">
-            <h2>2. Workspaces &amp; Project Memory</h2>
+            <h2>2. Divisions, Workspaces &amp; Project Memory</h2>
             <ul>
+              <li><strong>Divisions &amp; Priority Launch:</strong> On first launch (or via <code class="inline-code">⋯ → Domains</code>), choose <strong>Software &amp; Coding</strong>, <strong>Electronics &amp; Embedded</strong>, or both, and drag to set priority. Your <strong>#1</strong> priority opens automatically on startup, Projects &amp; Chats stay separated per division, and Electronics UI stays hidden if you only use Coding.</li>
+              <li><strong>Circuit Lab (Electronics Division):</strong> Split-pane real-time simulator with an Agent Command Bar on one side and a live animated SVG board (<code class="inline-code">ESP32-DevKit</code>, LEDs, temp sensor, button, buzzer, servo), live controls, serial monitor, customizable Left/Right swap, and <strong>Save .ino</strong>.</li>
               <li><strong>Default Workspace:</strong> Uses <code class="inline-code">~/KestrynWorkspace</code> on first launch (or your current directory when started from a terminal).</li>
               <li><strong>Switch Workspace:</strong> Click the folder bar at the top-left of the sidebar (<strong>Switch</strong>) to open any local project folder.</li>
-              <li><strong>Projects (<code class="inline-code">+ Folder</code>):</strong> Pin multiple repositories in the sidebar and switch between them without losing threads.</li>
+              <li><strong>Projects (<code class="inline-code">+ Folder</code>):</strong> Pin multiple repositories in the sidebar (scoped to the active division) and switch between them without losing threads.</li>
               <li><strong>Project Memory (<code class="inline-code">KESTREL.md</code> / <code class="inline-code">CLAUDE.md</code>):</strong> Type <code class="inline-code">/init</code> in chat to generate <code class="inline-code">KESTREL.md</code> with build/test commands and project rules. Kestryn automatically loads <code class="inline-code">CLAUDE.md</code>, <code class="inline-code">KESTREL.md</code>, <code class="inline-code">.kestrel/CLAUDE.md</code>, and <code class="inline-code">.kestrel/memory.md</code>.</li>
             </ul>
           </article>
@@ -251,6 +253,7 @@ npm run cli   # Terminal CLI</code></pre>
           <article class="guide-section" id="commands">
             <h2>6. Slash Commands &amp; Keyboard Shortcuts</h2>
             <ul>
+              <li><code class="inline-code">/simulate &lt;task&gt;</code> — Test edits and run tests in an isolated sandbox copy before 1-click Apply.</li>
               <li><code class="inline-code">/init</code> — Generate <code class="inline-code">KESTREL.md</code> project memory.</li>
               <li><code class="inline-code">/temp &lt;task&gt;</code> — Run a one-off task with an auto-deleting temporary agent.</li>
               <li><code class="inline-code">/review</code> — Open Git status &amp; diff viewer.</li>
@@ -259,7 +262,7 @@ npm run cli   # Terminal CLI</code></pre>
               <li><code class="inline-code">/pr</code> — Run tests, summarize changes and, with your approval, push and open a GitHub pull request.</li>
               <li><code class="inline-code">/craft-transitions</code> — Append UI transition rules to project memory.</li>
             </ul>
-            <p><strong>Shortcuts:</strong> <code class="inline-code">Enter</code> send · <code class="inline-code">Shift+Enter</code> newline · <code class="inline-code">Ctrl+J</code> terminal · <code class="inline-code">Ctrl+Z</code> / <code class="inline-code">Ctrl+Shift+Z</code> undo/redo · <code class="inline-code">Ctrl+=</code> / <code class="inline-code">Ctrl+-</code> zoom (70%–140%).</p>
+            <p><strong>Shortcuts:</strong> <code class="inline-code">Ctrl+K</code> Command Palette &amp; Chat Search · <code class="inline-code">Enter</code> send · <code class="inline-code">Shift+Enter</code> newline · <code class="inline-code">Ctrl+J</code> terminal · <code class="inline-code">Ctrl+Z</code> / <code class="inline-code">Ctrl+Shift+Z</code> undo/redo · <code class="inline-code">Ctrl+=</code> / <code class="inline-code">Ctrl+-</code> zoom (70%–140%).</p>
           </article>
 
           <article class="guide-section" id="plugins">
@@ -273,6 +276,7 @@ npm run cli   # Terminal CLI</code></pre>
               <li><strong>Account &amp; 2FA:</strong> Local sign-in with TOTP two-factor authentication and Enterprise OIDC SSO support.</li>
               <li><strong>RBAC Roles:</strong> <code class="inline-code">owner</code>, <code class="inline-code">admin</code>, <code class="inline-code">developer</code>, <code class="inline-code">member</code>, and <code class="inline-code">viewer</code> (read-only).</li>
               <li><strong>Governance:</strong> Automatic secret &amp; PII redaction on cloud calls, <strong>Local-Only Mode</strong>, daily spend budget cap, and a hash-chained audit log (<code class="inline-code">/api/audit/verify</code>) that helps detect edits to the log.</li>
+              <li><strong>Update Channels:</strong> Choose <code class="inline-code">Stable</code>, <code class="inline-code">Beta</code>, or <code class="inline-code">Alpha</code> under <strong>Account &amp; 2FA</strong> to opt into pre-release builds.</li>
               <li><strong>Self-Hosting:</strong> Use <code class="inline-code">deploy/docker-compose.yml</code> or <code class="inline-code">deploy/k8s.yaml</code>; observability at <code class="inline-code">/health</code> and <code class="inline-code">/metrics</code>.</li>
             </ul>
           </article>
@@ -295,18 +299,18 @@ npm run cli   # Terminal CLI</code></pre>
       <a href="./index.html">Home</a>
       <a href="./changelog.html">Changelog</a>
       <a href="./bug.html">Report a bug</a>
-      <a href="https://github.com/SUYOGGAMPAWAR/Kestrel" target="_blank" rel="noreferrer">GitHub</a>
+      <a href="https://github.com/SUYOGGAMPAWAR/Kestryn" target="_blank" rel="noreferrer">GitHub</a>
     </span>
   </footer>
 
-  <a class="corner-star-btn" href="https://github.com/SUYOGGAMPAWAR/Kestrel" target="_blank" rel="noreferrer">
+  <a class="corner-star-btn" href="https://github.com/SUYOGGAMPAWAR/Kestryn" target="_blank" rel="noreferrer">
     <span class="star-glyph" aria-hidden="true">★</span>
     <span>Give us a Star</span>
   </a>
 
   <script>
     (function () {
-      const repo = 'SUYOGGAMPAWAR/Kestrel';
+      const repo = 'SUYOGGAMPAWAR/Kestryn';
       const updatesEl = document.getElementById('liveGuideUpdates');
       let liveReleasesMarkdown = '';
 
@@ -341,7 +345,7 @@ npm run cli   # Terminal CLI</code></pre>
               const items = lines.length
                 ? lines.map((l) => `<li>${esc(l.replace(/^[-*]\s+/, '').replace(/^###?\s+/, ''))}</li>`).join('')
                 : '<li>Multi-OS desktop release and stability updates.</li>';
-              return `<h3>${esc(rel.tag_name)}</h3><ul>${items}</ul>`;
+              return `<h3>${esc(rel.tag_name)} (Beta)</h3><ul>${items}</ul>`;
             })
             .join('');
 

@@ -36,7 +36,7 @@
           Install the new version over your existing copy — your accounts, chats, and encrypted <code class="inline-code">keys.json</code> stay intact.
         </p>
         <div class="hero-actions" id="download-update">
-          <a class="btn btn-primary" id="primaryUpdateBtn" href="https://github.com/SUYOGGAMPAWAR/Kestrel/releases/latest">Download Latest Installer</a>
+          <a class="btn btn-primary" id="primaryUpdateBtn" href="https://github.com/SUYOGGAMPAWAR/Kestryn/releases/latest">Download Latest Installer</a>
           <a class="btn" href="./changelog.html">View All Release Notes</a>
         </div>
       </div>
@@ -68,23 +68,23 @@
           <article class="card" id="card-win">
             <div class="card-head"><h3>Windows (x64)</h3></div>
             <div class="dl-links">
-              <a class="btn" id="dlWinExe" href="https://github.com/SUYOGGAMPAWAR/Kestrel/releases/latest">Kestryn-Setup.exe (Installer)</a>
-              <a class="btn" id="dlWinPortable" href="https://github.com/SUYOGGAMPAWAR/Kestrel/releases/latest">Kestryn-Portable.exe</a>
+              <a class="btn" id="dlWinExe" href="https://github.com/SUYOGGAMPAWAR/Kestryn/releases/latest">Kestryn-Setup.exe (Installer)</a>
+              <a class="btn" id="dlWinPortable" href="https://github.com/SUYOGGAMPAWAR/Kestryn/releases/latest">Kestryn-Portable.exe</a>
             </div>
           </article>
           <article class="card" id="card-mac">
             <div class="card-head"><h3>macOS</h3></div>
             <div class="dl-links">
-              <a class="btn" id="dlMacArm" href="https://github.com/SUYOGGAMPAWAR/Kestrel/releases/latest">Apple Silicon (arm64.dmg)</a>
-              <a class="btn" id="dlMacX64" href="https://github.com/SUYOGGAMPAWAR/Kestrel/releases/latest">Intel (x64.zip)</a>
+              <a class="btn" id="dlMacArm" href="https://github.com/SUYOGGAMPAWAR/Kestryn/releases/latest">Apple Silicon (arm64.dmg)</a>
+              <a class="btn" id="dlMacX64" href="https://github.com/SUYOGGAMPAWAR/Kestryn/releases/latest">Intel (x64.zip)</a>
             </div>
           </article>
           <article class="card" id="card-linux">
             <div class="card-head"><h3>Linux</h3></div>
             <div class="dl-links">
-              <a class="btn" id="dlLinuxRpm" href="https://github.com/SUYOGGAMPAWAR/Kestrel/releases/latest">Fedora / RHEL (.rpm)</a>
-              <a class="btn" id="dlLinuxDeb" href="https://github.com/SUYOGGAMPAWAR/Kestrel/releases/latest">Debian / Ubuntu (.deb)</a>
-              <a class="btn" id="dlLinuxAppImage" href="https://github.com/SUYOGGAMPAWAR/Kestrel/releases/latest">AppImage (x86_64)</a>
+              <a class="btn" id="dlLinuxRpm" href="https://github.com/SUYOGGAMPAWAR/Kestryn/releases/latest">Fedora / RHEL (.rpm)</a>
+              <a class="btn" id="dlLinuxDeb" href="https://github.com/SUYOGGAMPAWAR/Kestryn/releases/latest">Debian / Ubuntu (.deb)</a>
+              <a class="btn" id="dlLinuxAppImage" href="https://github.com/SUYOGGAMPAWAR/Kestryn/releases/latest">AppImage (x86_64)</a>
             </div>
           </article>
         </div>
@@ -103,7 +103,7 @@
 
   <script>
     (function () {
-      const repo = 'SUYOGGAMPAWAR/Kestrel';
+      const repo = 'SUYOGGAMPAWAR/Kestryn';
       const ua = navigator.userAgent || '';
       const os = /Windows/i.test(ua) ? 'win' : /Mac OS X|Macintosh/i.test(ua) ? 'mac' : 'linux';
       const osCard = document.getElementById('card-' + os);
@@ -111,9 +111,9 @@
       const params = new URLSearchParams(window.location.search);
       const reqVer = (params.get('v') || '').replace(/^v/, '');
       if (reqVer) {
-        document.getElementById('updateTitle').textContent = 'Update Kestryn to v' + reqVer;
-        document.getElementById('notesHeading').textContent = "What's new in v" + reqVer;
-        document.getElementById('notesTag').textContent = 'v' + reqVer;
+        document.getElementById('updateTitle').textContent = 'Update Kestryn to v' + reqVer + ' (Beta)';
+        document.getElementById('notesHeading').textContent = "What's new in v" + reqVer + ' (Beta)';
+        document.getElementById('notesTag').textContent = 'v' + reqVer + ' · Beta';
       }
 
       fetch('https://api.github.com/repos/' + repo + '/releases?per_page=10')
@@ -126,10 +126,10 @@
           if (!rel) return;
 
           const ver = String(rel.tag_name || '').replace(/^v/, '');
-          document.getElementById('updatePill').textContent = 'v' + ver + ' · Ready to download';
-          document.getElementById('updateTitle').textContent = 'Update Kestryn to v' + ver;
-          document.getElementById('notesHeading').textContent = "What's new in v" + ver;
-          document.getElementById('notesTag').textContent = 'v' + ver;
+          document.getElementById('updatePill').textContent = 'v' + ver + ' (Beta) · Ready to download';
+          document.getElementById('updateTitle').textContent = 'Update Kestryn to v' + ver + ' (Beta)';
+          document.getElementById('notesHeading').textContent = "What's new in v" + ver + ' (Beta)';
+          document.getElementById('notesTag').textContent = 'v' + ver + ' · Beta';
 
           const esc = (s) =>
             String(s || '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -218,7 +218,7 @@
         .catch(() => {});
     })();
   </script>
-  <a class="corner-star-btn" href="https://github.com/SUYOGGAMPAWAR/Kestrel" target="_blank" rel="noreferrer">
+  <a class="corner-star-btn" href="https://github.com/SUYOGGAMPAWAR/Kestryn" target="_blank" rel="noreferrer">
     <span class="star-glyph" aria-hidden="true">★</span>
     <span>Give us a Star</span>
   </a>

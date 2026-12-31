@@ -4105,8 +4105,8 @@ async function finishSignIn(prefetchedStatus = null) {
     };
     const relUrl =
       channel === 'stable'
-        ? 'https://api.github.com/repos/SUYOGGAMPAWAR/Kestrel/releases/latest'
-        : 'https://api.github.com/repos/SUYOGGAMPAWAR/Kestrel/releases?per_page=10';
+        ? 'https://api.github.com/repos/SUYOGGAMPAWAR/Kestryn/releases/latest'
+        : 'https://api.github.com/repos/SUYOGGAMPAWAR/Kestryn/releases?per_page=10';
     fetch(relUrl)
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {

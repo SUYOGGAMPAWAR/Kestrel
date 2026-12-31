@@ -82,8 +82,8 @@
       <div class="container">
         <div class="card">
           <div class="card-head">
-            <h3>v1.0.7 — Kestryn rename, Brotli compression, and Gemini schema fix</h3>
-            <span class="mono">Previous</span>
+            <h3>v1.0.7 (Beta) — Kestryn rename, Brotli compression, and Gemini schema fix</h3>
+            <span class="mono">Previous Beta</span>
           </div>
           <p><strong>Performance &amp; reliability:</strong> Added Brotli/Gzip compression, p95 latency metrics, <code class="inline-code">Idempotency-Key</code> replay protection, and fixed Gemini <code class="inline-code">create_document</code> tool schema validation.</p>
           <p><strong>UI &amp; plugins:</strong> Searchable <code class="inline-code">@agents</code> popover, skeleton loaders, optimistic message rendering, and mixed <code class="inline-code">.git</code> + named bundle plugin imports.</p>
@@ -97,13 +97,13 @@
     <span class="mono footer-links">
       <a href="./index.html">Home</a>
       <a href="./bug.html">Report a bug</a>
-      <a href="https://github.com/SUYOGGAMPAWAR/Kestrel" target="_blank" rel="noreferrer">GitHub</a>
+      <a href="https://github.com/SUYOGGAMPAWAR/Kestryn" target="_blank" rel="noreferrer">GitHub</a>
     </span>
   </footer>
 
   <script>
     (function () {
-      const repo = 'SUYOGGAMPAWAR/Kestrel';
+      const repo = 'SUYOGGAMPAWAR/Kestryn';
       const container = document.getElementById('liveReleases');
       if (!container) return;
 
@@ -172,11 +172,11 @@
               return `
                 <div class="card ${idx === 0 ? 'featured' : ''}" style="${idx > 0 ? 'margin-top:16px' : ''}">
                   <div class="card-head">
-                    <h3>v${esc(ver)}${date ? ` · ${esc(date)}` : ''}</h3>
-                    <span class="mono ${idx === 0 ? 'tag-ok' : ''}">${idx === 0 ? 'Latest' : 'Previous'}</span>
+                    <h3>v${esc(ver)} (Beta)${date ? ` · ${esc(date)}` : ''}</h3>
+                    <span class="mono ${idx === 0 ? 'tag-ok' : ''}">${idx === 0 ? 'Latest Beta' : 'Previous Beta'}</span>
                   </div>
                   ${formatBody(rel.body, ver)}
-                  <p style="margin-top:10px"><a class="btn ${idx === 0 ? 'btn-primary' : ''}" href="./update.html?v=${encodeURIComponent(ver)}">Download v${esc(ver)}</a></p>
+                  <p style="margin-top:10px"><a class="btn ${idx === 0 ? 'btn-primary' : ''}" href="./update.html?v=${encodeURIComponent(ver)}">Download v${esc(ver)} (Beta)</a></p>
                 </div>
               `;
             })
@@ -187,12 +187,12 @@
           const status = document.getElementById('latestRelStatus');
           if (title) title.textContent = 'Latest releases on GitHub';
           if (status) {
-            status.innerHTML = 'Could not load live release notes right now. <a href="https://github.com/SUYOGGAMPAWAR/Kestrel/releases" target="_blank" rel="noreferrer">View all releases on GitHub ↗</a>';
+            status.innerHTML = 'Could not load live release notes right now. <a href="https://github.com/SUYOGGAMPAWAR/Kestryn/releases" target="_blank" rel="noreferrer">View all releases on GitHub ↗</a>';
           }
         });
     })();
   </script>
-  <a class="corner-star-btn" href="https://github.com/SUYOGGAMPAWAR/Kestrel" target="_blank" rel="noreferrer">
+  <a class="corner-star-btn" href="https://github.com/SUYOGGAMPAWAR/Kestryn" target="_blank" rel="noreferrer">
     <span class="star-glyph" aria-hidden="true">★</span>
     <span>Give us a Star</span>
   </a>
