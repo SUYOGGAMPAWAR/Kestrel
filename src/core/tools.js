@@ -272,7 +272,7 @@ export function getToolsForBot(bot) {
   return TOOL_DEFINITIONS.filter((t) => allowed.has(t.name));
 }
 
-function walkWorkspaceFiles(rootDir, currentDir, out = [], limit = 400) {
+export function walkWorkspaceFiles(rootDir, currentDir, out = [], limit = 400) {
   if (out.length >= limit || !fs.existsSync(currentDir)) return out;
   const entries = fs.readdirSync(currentDir, { withFileTypes: true });
   for (const entry of entries) {
@@ -760,7 +760,12 @@ export async function runToolCall(name, args = {}, { workspaceRoot, onShellData,
       }
       let matcher;
       if (args.isRegex) {
-        matcher = new RegExp(query, args.caseSensitive ? '' : 'i');
+        if (query.length > 500) return { ok: false, error: 'Regex pattern too long (max 500 chars)' };
+        try {
+          matcher = new RegExp(query, args.caseSensitive ? '' : 'i');
+        } catch (err) {
+          return { ok: false, error: `Invalid regex: ${err.message}` };
+        }
       }
       const needle = args.caseSensitive ? query : query.toLowerCase();
       const files = walkWorkspaceFiles(root, resolved, [], 400);

@@ -7,17 +7,14 @@ import { executeShellCommand, resolveSafePath } from './tools.js';
 const SIMULATIONS = new Map();
 const SKIP_DIRS = new Set(['.git', 'node_modules', 'dist', 'frames', 'out', '.next', '__pycache__']);
 
+function sha256(text) {
+  return crypto.createHash('sha256').update(text, 'utf8').digest('hex');
+}
+
 function copyWorkspaceToSandbox(srcRoot, dstRoot) {
   fs.mkdirSync(dstRoot, { recursive: true });
   for (const entry of fs.readdirSync(srcRoot, { withFileTypes: true })) {
     if (SKIP_DIRS.has(entry.name)) {
-      if (entry.name === 'node_modules') {
-        try {
-          fs.symlinkSync(path.join(srcRoot, 'node_modules'), path.join(dstRoot, 'node_modules'), 'dir');
-        } catch {
-          // ignore symlink failure
-        }
-      }
       continue;
     }
     const srcPath = path.join(srcRoot, entry.name);
@@ -77,8 +74,24 @@ export async function runSimulation({ store, engine, channelId, prompt, testCmd 
   copyWorkspaceToSandbox(realWorkspace, sandboxDir);
 
   const before = snapshotFiles(sandboxDir);
+  const simMessages = [];
   const simStore = Object.create(store);
-  simStore.state = { ...store.state, workspaceRoot: sandboxDir };
+  simStore.state = {
+    ...store.state,
+    workspaceRoot: sandboxDir,
+    permissionMode: 'auto',
+    messages: Array.isArray(store.state?.messages) ? store.state.messages.map((m) => ({ ...m })) : [],
+    channels: Array.isArray(store.state?.channels) ? store.state.channels.map((c) => ({ ...c })) : [],
+  };
+  if (typeof store.getGovernance === 'function') {
+    simStore.getGovernance = () => ({ ...store.getGovernance(), permissionMode: 'auto' });
+  }
+  simStore.addMessage = (msg) => {
+    const entry = { ...msg, id: msg?.id || `sim_msg_${simMessages.length + 1}` };
+    simMessages.push(entry);
+    simStore.state.messages.push(entry);
+    return entry;
+  };
   simStore.getChannelWorkspaceRoot = () => sandboxDir;
   simStore.saveState = () => {};
 
@@ -99,18 +112,25 @@ export async function runSimulation({ store, engine, channelId, prompt, testCmd 
         relPath,
         kind: prevText === undefined ? 'created' : 'modified',
         before: prevText || '',
+        beforeHash: prevText === undefined ? null : sha256(prevText),
         after: afterText,
       });
     }
   }
 
+  const gov = typeof store.getGovernance === 'function' ? store.getGovernance() : {};
   const verifyCmd = detectTestCommand(sandboxDir, testCmd);
-  let testResult = { ran: false, ok: true, command: '', output: '' };
+  let testResult = { ran: false, ok: false, command: '', output: '' };
   if (verifyCmd) {
-    const res = await executeShellCommand(verifyCmd, { cwd: sandboxDir, timeoutMs: 45_000 });
+    const res = await executeShellCommand(verifyCmd, {
+      cwd: sandboxDir,
+      timeoutMs: 45_000,
+      sandboxMode: gov.sandboxMode || 'off',
+      requireSandbox: Boolean(gov.requireSandbox),
+    });
     testResult = {
       ran: true,
-      ok: res.exitCode === 0,
+      ok: res.exitCode === 0 && changes.length > 0,
       command: verifyCmd,
       exitCode: res.exitCode,
       output: `${res.stdout || ''}\n${res.stderr || ''}`.trim().slice(-2000),
@@ -137,15 +157,38 @@ export async function runSimulation({ store, engine, channelId, prompt, testCmd 
 
   return {
     simId,
+    noChanges: changes.length === 0,
     changes: changes.map((c) => ({ relPath: c.relPath, kind: c.kind, linesChanged: c.after.split('\n').length })),
     testResult,
     summary: entry.summary,
   };
 }
 
-export function applySimulation(simId) {
+export function applySimulation(simId, { force = false } = {}) {
   const sim = SIMULATIONS.get(simId);
   if (!sim) throw new Error('Simulation expired or not found.');
+  if (!force) {
+    const conflicts = [];
+    for (const c of sim.changes) {
+      const { resolved } = resolveSafePath(sim.workspaceRoot, c.relPath);
+      const exists = fs.existsSync(resolved);
+      if (c.beforeHash === null && exists) {
+        conflicts.push(c.relPath);
+      } else if (c.beforeHash !== null) {
+        if (!exists) {
+          conflicts.push(c.relPath);
+        } else {
+          const curHash = sha256(fs.readFileSync(resolved, 'utf8'));
+          if (curHash !== c.beforeHash) conflicts.push(c.relPath);
+        }
+      }
+    }
+    if (conflicts.length > 0) {
+      const err = new Error(`Workspace changed after simulation (${conflicts.join(', ')}). Re-run /simulate before applying.`);
+      err.conflicts = conflicts;
+      throw err;
+    }
+  }
   const appliedFiles = [];
   for (const c of sim.changes) {
     const { resolved } = resolveSafePath(sim.workspaceRoot, c.relPath);

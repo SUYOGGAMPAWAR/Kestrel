@@ -1530,7 +1530,16 @@ function renderMessages() {
   if (showLiveForChannel && state.streamError) {
     const errCard = document.createElement('div');
     errCard.className = 'stream-error-card mono';
-    errCard.textContent = `Error: ${state.streamError}`;
+    errCard.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+        <span>Error: ${escapeHtml(state.streamError)}</span>
+        <button type="button" class="quiet-chip" id="explainStreamErrBtn">Explain &amp; Fix</button>
+      </div>
+    `;
+    errCard.querySelector('#explainStreamErrBtn')?.addEventListener('click', () => {
+      const msg = state.streamError;
+      sendPrompt(`Explain what caused this error in plain language, propose a fix, and ask before applying it:\n${msg}`);
+    });
     list.appendChild(errCard);
   }
 
@@ -1612,6 +1621,28 @@ function renderMessages() {
       renderMessages();
     });
     list.appendChild(card);
+  }
+
+  if (list.children.length === 0 && !state.streaming) {
+    const guide = document.createElement('div');
+    guide.className = 'guided-start-card';
+    guide.innerHTML = `
+      <strong style="font-size:15px">What do you want to make?</strong>
+      <div style="font-size:12.5px;color:var(--text-secondary)">Pick a starting point or describe your goal below. Complex tasks preview a plain-language plan before editing files.</div>
+      <div class="guided-start-chips">
+        <button type="button" class="quiet-chip" data-guided-prompt="Explain this project structure and how to run tests">Explain this project</button>
+        <button type="button" class="quiet-chip" data-guided-prompt="/plan Preview what you will change before editing, then fix any failing tests">Plan &amp; fix failing tests</button>
+        <button type="button" class="quiet-chip" data-guided-prompt="/simulate Add a small health-check helper and verify with tests">Simulate change safely</button>
+        <button type="button" class="quiet-chip" data-guided-lab="temperature-alarm">Electronics: Temperature Alarm</button>
+      </div>
+    `;
+    guide.querySelectorAll('[data-guided-prompt]').forEach((b) => {
+      b.addEventListener('click', () => sendPrompt(b.dataset.guidedPrompt));
+    });
+    guide.querySelector('[data-guided-lab]')?.addEventListener('click', () => {
+      el('openCircuitLabMenuBtn')?.click();
+    });
+    list.appendChild(guide);
   }
 
   if (wasNearBottom) list.scrollTop = list.scrollHeight;
@@ -4477,6 +4508,13 @@ function wireAuthEvents() {
     el('domainModal')?.showModal();
   }
 
+  document.querySelectorAll('[data-close-modal]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = btn.getAttribute('data-close-modal');
+      if (id) el(id)?.close();
+    });
+  });
+
   el('openDomainsBtn')?.addEventListener('click', () => {
     if (el('topbarMoreMenu')) el('topbarMoreMenu').hidden = true;
     openDomainModal();
@@ -4550,6 +4588,52 @@ function wireAuthEvents() {
   let labTickTimer = null;
   let labBlinkPhase = false;
   let labLastSerialKey = '';
+  let labDragging = null;
+  let labView3D = true;
+  let labSelected = null;
+  let labBeginnerMode = true;
+  let labHwVerified = false;
+  let labTickBusy = false;
+  let lab3d = null;
+  const labHistory = [];
+
+  async function ensureLab3D() {
+    const stage = el('labBoardStage');
+    if (!stage || !labView3D || lab3d) return;
+    try {
+      const { CircuitLab3D } = await import('/lab3d.js');
+      if (!labView3D) return;
+      lab3d = new CircuitLab3D(stage, {
+        onSelect: (sel) => {
+          labSelected = sel;
+          renderLabInspector();
+        },
+      });
+      await lab3d.initPromise;
+      if (lab3d.ready && labCircuit && (labCircuit.board || labCircuit.parts?.length)) {
+        lab3d.updateCircuit(labCircuit, labRunning);
+      } else if (!lab3d.ready) {
+        lab3d.dispose();
+        lab3d = null;
+      }
+    } catch {
+      lab3d = null;
+    }
+  }
+
+  function pushLabHistory(label) {
+    if (!labCircuit) return;
+    labHistory.push({
+      label: `${new Date().toLocaleTimeString()} · ${label}`,
+      snapshot: JSON.parse(JSON.stringify(labCircuit)),
+    });
+    if (labHistory.length > 20) labHistory.shift();
+    const sel = el('labHistorySelect');
+    if (sel) {
+      sel.innerHTML = `<option value="">History (${labHistory.length})</option>` +
+        labHistory.map((h, i) => `<option value="${i}">${escapeHtml(h.label)}</option>`).reverse().join('');
+    }
+  }
 
   function applyLabLayout() {
     const pane = el('circuitLabPane');
@@ -4587,84 +4671,639 @@ function wireAuthEvents() {
     const stage = el('labBoardStage');
     const fwEl = el('labFirmwarePreview');
     if (!stage || !labCircuit) return;
-    if (fwEl) fwEl.textContent = labCircuit.firmware || '';
+    if (fwEl && document.activeElement !== fwEl) fwEl.value = labCircuit.firmware || '';
 
     const parts = labCircuit.parts || [];
+    if (!labCircuit.board && parts.length === 0) {
+      if (lab3d) {
+        lab3d.dispose();
+        lab3d = null;
+      }
+      stage.innerHTML = `
+        <svg viewBox="0 0 640 330" role="img" aria-label="Empty circuit canvas">
+          <rect x="24" y="24" width="592" height="282" rx="14" fill="none" stroke="rgba(236,232,223,0.16)" stroke-dasharray="6 6" stroke-width="1.5"/>
+          <text x="320" y="156" text-anchor="middle" fill="#ece8df" font-size="14" font-weight="600">Clean slate</text>
+          <text x="320" y="178" text-anchor="middle" fill="#aba498" font-size="11.5">Drag a board &amp; devices from the tray below, or tell the agent what to wire</text>
+        </svg>
+      `;
+      return;
+    }
+    if (labView3D) {
+      if (lab3d?.ready) {
+        lab3d.updateCircuit(labCircuit, labRunning);
+        return;
+      }
+      ensureLab3D();
+    } else if (lab3d) {
+      lab3d.dispose();
+      lab3d = null;
+    }
+
     const positions = [
-      { x: 95, y: 75 },
-      { x: 95, y: 215 },
-      { x: 525, y: 75 },
-      { x: 525, y: 215 },
-      { x: 310, y: 255 },
+      { x: 60, y: 55 },
+      { x: 60, y: 205 },
+      { x: 485, y: 55 },
+      { x: 485, y: 205 },
+      { x: 272, y: 245 },
     ];
-    const mcuX = 240;
-    const mcuY = 85;
+    const boardPos = labCircuit.boardPos || { x: 250, y: 95 };
+    const mcuX = Number(boardPos.x ?? 250);
+    const mcuY = Number(boardPos.y ?? 95);
     const mcuW = 140;
     const mcuH = 110;
+    const netTypes = new Set(['router', 'switch', 'l3switch', 'hub', 'ap', 'firewall', 'server', 'pc', 'printer', 'ipphone', 'cloud', 'modem']);
+
+    const partCoords = parts.map((p, idx) => {
+      const fallback = positions[idx % positions.length];
+      return {
+        p,
+        idx,
+        px: Number.isFinite(Number(p.x)) ? Number(p.x) : fallback.x,
+        py: Number.isFinite(Number(p.y)) ? Number(p.y) : fallback.y,
+      };
+    });
 
     const wiresSvg = [];
     const partsSvg = [];
 
-    parts.forEach((p, idx) => {
-      const pos = positions[idx % positions.length];
-      const cx = pos.x + 48;
-      const cy = pos.y + 28;
-      const mx = cx < mcuX + mcuW / 2 ? mcuX : mcuX + mcuW;
-      const my = mcuY + 26 + ((idx * 22) % (mcuH - 36));
-      const isActive = Boolean(p.active || p.pressed || p.triggered || (p.type === 'servo' && Number(p.angle || 0) > 0) || (p.type === 'temp' && Number(p.value || 0) > 30));
-      const wireColor = isActive ? '#d4a359' : '#4a463f';
-      wiresSvg.push(
-        `<path d="M ${mx} ${my} C ${(mx + cx) / 2} ${my}, ${(mx + cx) / 2} ${cy}, ${cx} ${cy}" fill="none" stroke="${wireColor}" stroke-width="2.5" class="${isActive ? 'lab-wire-active' : ''}"/>`
-      );
+    // Smart wiring: hardware parts -> MCU board; network nodes -> Switch/Router/chain
+    const netHub = partCoords.find((x) => x.p.type === 'switch' || x.p.type === 'l3switch' || x.p.type === 'hub') || partCoords.find((x) => x.p.type === 'router');
+    const netNodes = partCoords.filter((x) => netTypes.has(x.p.type));
 
-      let glyph = '';
-      if (p.type === 'led') {
-        const lit = Boolean(p.active);
-        const col = p.color || '#ff5a4f';
-        glyph = `
-          <circle cx="48" cy="24" r="${lit ? 16 : 11}" fill="${col}" opacity="${lit ? '0.28' : '0'}" class="lab-led-glow"/>
-          <circle cx="48" cy="24" r="9" fill="${lit ? col : '#322f2a'}" stroke="${col}" stroke-width="2" class="lab-led-glow"/>
-        `;
-      } else if (p.type === 'temp') {
-        glyph = `<rect x="34" y="14" width="28" height="20" rx="4" fill="#232933" stroke="#7ba6c9" stroke-width="1.8"/><text x="48" y="28" text-anchor="middle" fill="#ece8df" font-size="10" font-family="monospace">${Number(p.value ?? 24)}°C</text>`;
-      } else if (p.type === 'button') {
-        glyph = `<rect x="34" y="12" width="28" height="24" rx="5" fill="#262420" stroke="#aba498" stroke-width="1.5"/><circle cx="48" cy="24" r="7" fill="${p.pressed ? '#d4a359' : '#6c665d'}"/>`;
-      } else if (p.type === 'buzzer') {
-        glyph = `<circle cx="48" cy="24" r="11" fill="#1e1c18" stroke="${p.active ? '#d4a359' : '#6c665d'}" stroke-width="2"/>${p.active ? '<circle cx="48" cy="24" r="16" fill="none" stroke="#d4a359" stroke-width="1.5" opacity="0.65"/>' : ''}<circle cx="48" cy="24" r="3" fill="#ece8df"/>`;
-      } else if (p.type === 'servo') {
-        const ang = Number(p.angle || 0);
-        glyph = `<rect x="32" y="14" width="32" height="20" rx="4" fill="#232933" stroke="#7fb069" stroke-width="1.6"/><line x1="48" y1="24" x2="64" y2="24" stroke="#ece8df" stroke-width="3" stroke-linecap="round" class="lab-servo-arm" style="transform:rotate(${-ang}deg)"/>`;
-      } else {
-        const on = Boolean(p.triggered || p.active);
-        glyph = `<rect x="30" y="13" width="36" height="22" rx="4" fill="#232933" stroke="${on ? '#d4a359' : '#7ba6c9'}" stroke-width="1.8"/><circle cx="48" cy="24" r="5" fill="${on ? '#d4a359' : '#4a463f'}"/>`;
+    partCoords.forEach(({ p, idx, px, py }) => {
+      const cx = px + 48;
+      const cy = py + 28;
+      const isNet = netTypes.has(p.type);
+      const isActive = Boolean(p.active || p.pressed || p.triggered || (p.type === 'servo' && Number(p.angle || 0) > 0) || (p.type === 'temp' && Number(p.value || 0) > 30));
+      const wireColor = isNet ? (p.active ? '#58a6ff' : '#3d4f63') : (isActive ? '#d4a359' : '#4a463f');
+
+      if (!isNet && labCircuit.board) {
+        const mx = cx < mcuX + mcuW / 2 ? mcuX : mcuX + mcuW;
+        const my = mcuY + 26 + ((idx * 22) % (mcuH - 36));
+        wiresSvg.push(
+          `<path d="M ${mx} ${my} C ${(mx + cx) / 2} ${my}, ${(mx + cx) / 2} ${cy}, ${cx} ${cy}" fill="none" stroke="${wireColor}" stroke-width="2.5" class="${isActive ? 'lab-wire-active' : ''}"/>`
+        );
+      } else if (isNet && netHub && netHub.p.id !== p.id) {
+        const hx = netHub.px + 48;
+        const hy = netHub.py + 28;
+        const dash = p.type === 'ap' ? 'stroke-dasharray="4 4"' : '';
+        wiresSvg.push(
+          `<line x1="${hx}" y1="${hy}" x2="${cx}" y2="${cy}" stroke="${wireColor}" stroke-width="2.2" ${dash} class="${isActive ? 'lab-wire-active' : ''}"/>`
+        );
+      } else if (isNet && !netHub) {
+        const nIdx = netNodes.findIndex((n) => n.p.id === p.id);
+        if (nIdx > 0) {
+          const prev = netNodes[nIdx - 1];
+          wiresSvg.push(
+            `<line x1="${prev.px + 48}" y1="${prev.py + 28}" x2="${cx}" y2="${cy}" stroke="${wireColor}" stroke-width="2.2" class="${isActive ? 'lab-wire-active' : ''}"/>`
+          );
+        }
+      }
+      if (isNet && labCircuit.board && (p.type === 'router' || p.type === 'ap' || p.type === 'switch')) {
+        if (/esp32/i.test(labCircuit.board) || netNodes.length === 1) {
+          const mx = mcuX + mcuW / 2;
+          const my = mcuY + mcuH / 2;
+          wiresSvg.push(
+            `<line x1="${mx}" y1="${my}" x2="${cx}" y2="${cy}" stroke="${isActive ? '#58a6ff' : '#3d4f63'}" stroke-width="2" stroke-dasharray="5 4" class="${isActive ? 'lab-wire-active' : ''}"/>`
+          );
+        }
       }
 
+      let glyph = '';
+      if (labView3D) {
+        if (p.type === 'led') {
+          const lit = Boolean(p.active);
+          const rawCol = String(p.color || '#ff5a4f').trim();
+          const col = /^#[0-9a-f]{3,8}$/i.test(rawCol) ? rawCol : '#ff5a4f';
+          glyph = `
+            <ellipse cx="48" cy="36" rx="12" ry="4" fill="rgba(0,0,0,0.45)"/>
+            <line x1="44" y1="30" x2="44" y2="41" stroke="#b9b2a4" stroke-width="1.8"/>
+            <line x1="52" y1="30" x2="52" y2="39" stroke="#999184" stroke-width="1.8"/>
+            <circle cx="48" cy="21" r="${lit ? 18 : 10}" fill="${col}" opacity="${lit ? '0.32' : '0'}" class="lab-led-glow"/>
+            <path d="M 39 29 L 39 18 A 9 9 0 0 1 57 18 L 57 29 Z" fill="${lit ? col : '#2f2c26'}" stroke="${col}" stroke-width="1.6" class="lab-led-glow"/>
+            <ellipse cx="48" cy="29" rx="10.5" ry="3.2" fill="${lit ? col : '#3d3932'}" stroke="${col}" stroke-width="1.2"/>
+            <ellipse cx="44" cy="16" rx="2.5" ry="4.5" fill="#fff" opacity="${lit ? '0.55' : '0.18'}" transform="rotate(-18 44 16)"/>
+          `;
+        } else if (p.type === 'bulb') {
+          const lit = Boolean(p.active);
+          glyph = `
+            <ellipse cx="48" cy="38" rx="12" ry="4" fill="rgba(0,0,0,0.45)"/>
+            <circle cx="48" cy="18" r="${lit ? 19 : 11}" fill="#ffd25a" opacity="${lit ? '0.34' : '0'}" class="lab-led-glow"/>
+            <path d="M 38 18 A 10 10 0 1 1 58 18 C 58 24 53 26 53 30 L 43 30 C 43 26 38 24 38 18 Z" fill="${lit ? 'url(#labBulbGlow)' : '#25231e'}" stroke="${lit ? '#ffe89e' : '#7b7468'}" stroke-width="1.6"/>
+            <rect x="43" y="30" width="10" height="6" rx="1.5" fill="#9c9487"/>
+            <path d="M 45 20 Q 48 14 51 20" fill="none" stroke="${lit ? '#fff6cf' : '#6c665d'}" stroke-width="1.4"/>
+          `;
+        } else if (p.type === 'temp') {
+          glyph = `
+            <ellipse cx="48" cy="38" rx="16" ry="4.5" fill="rgba(0,0,0,0.45)"/>
+            <polygon points="33,15 51,9 65,15 47,21" fill="#3a89c9"/>
+            <polygon points="33,15 47,21 47,36 33,30" fill="#236499"/>
+            <polygon points="47,21 65,15 65,30 47,36" fill="#184770"/>
+            <line x1="38" y1="32" x2="38" y2="40" stroke="#c8c2b6" stroke-width="1.5"/>
+            <line x1="45" y1="35" x2="45" y2="42" stroke="#c8c2b6" stroke-width="1.5"/>
+            <line x1="52" y1="34" x2="52" y2="41" stroke="#c8c2b6" stroke-width="1.5"/>
+            <text x="56" y="29" text-anchor="middle" fill="#eef6ff" font-size="8.5" font-weight="700" font-family="monospace">${Number(p.value ?? 24)}°</text>
+          `;
+        } else if (p.type === 'button') {
+          const down = Boolean(p.pressed);
+          glyph = `
+            <ellipse cx="48" cy="37" rx="15" ry="4.5" fill="rgba(0,0,0,0.45)"/>
+            <polygon points="33,22 48,16 63,22 48,28" fill="#524d45"/>
+            <polygon points="33,22 48,28 48,35 33,29" fill="#38342e"/>
+            <polygon points="48,28 63,22 63,29 48,35" fill="#272420"/>
+            <ellipse cx="48" cy="${down ? 21 : 18}" rx="6.5" ry="3.5" fill="${down ? '#d4a359' : '#c94c4c'}" stroke="#1c1916" stroke-width="1"/>
+          `;
+        } else if (p.type === 'buzzer') {
+          glyph = `
+            <ellipse cx="48" cy="37" rx="14" ry="4.5" fill="rgba(0,0,0,0.45)"/>
+            <path d="M 35 20 L 35 31 A 13 5 0 0 0 61 31 L 61 20 Z" fill="#1d1b18" stroke="#4a453d" stroke-width="1.2"/>
+            <ellipse cx="48" cy="20" rx="13" ry="5" fill="#2e2b25" stroke="${p.active ? '#d4a359' : '#6c665d'}" stroke-width="1.4"/>
+            <circle cx="48" cy="20" r="2.6" fill="#0d0c0a"/>
+            ${p.active ? '<path d="M 30 14 Q 26 20 30 26 M 66 14 Q 70 20 66 26" fill="none" stroke="#d4a359" stroke-width="1.6" stroke-linecap="round"/>' : ''}
+          `;
+        } else if (p.type === 'servo') {
+          const ang = Number(p.angle || 0);
+          glyph = `
+            <ellipse cx="48" cy="38" rx="18" ry="4.5" fill="rgba(0,0,0,0.45)"/>
+            <polygon points="30,20 50,13 66,19 46,26" fill="#2c7dc7"/>
+            <polygon points="30,20 46,26 46,37 30,31" fill="#1e5c96"/>
+            <polygon points="46,26 66,19 66,30 46,37" fill="#15426d"/>
+            <ellipse cx="52" cy="17" rx="5" ry="2.6" fill="#d9e2ec"/>
+            <line x1="52" y1="17" x2="67" y2="17" stroke="#f5f3ee" stroke-width="3" stroke-linecap="round" class="lab-servo-arm" style="transform:rotate(${-ang}deg)"/>
+          `;
+        } else if (p.type === 'motor') {
+          const on = Boolean(p.active);
+          glyph = `
+            <ellipse cx="48" cy="38" rx="16" ry="4.5" fill="rgba(0,0,0,0.45)"/>
+            <path d="M 32 18 L 54 18 A 6 10 0 0 1 54 34 L 32 34 Z" fill="#4f5661" stroke="#858e9b" stroke-width="1.2"/>
+            <ellipse cx="32" cy="26" rx="5" ry="8" fill="#323740" stroke="#707885" stroke-width="1.2"/>
+            <line x1="58" y1="26" x2="68" y2="26" stroke="#d4a359" stroke-width="3" stroke-linecap="round"/>
+            <circle cx="67" cy="26" r="4.5" fill="none" stroke="${on ? '#7fb069' : '#6c665d'}" stroke-width="1.6" stroke-dasharray="${on ? '3 2' : 'none'}"/>
+          `;
+        } else if (p.type === 'pot') {
+          const pct = Number(p.value ?? 50);
+          const rot = -135 + (pct / 100) * 270;
+          glyph = `
+            <ellipse cx="48" cy="38" rx="14" ry="4.5" fill="rgba(0,0,0,0.45)"/>
+            <ellipse cx="48" cy="29" rx="13" ry="6" fill="#1e5c96"/>
+            <path d="M 38 19 L 38 28 A 10 4.5 0 0 0 58 28 L 58 19 Z" fill="#2e343d"/>
+            <ellipse cx="48" cy="19" rx="10" ry="4.5" fill="#4b5360" stroke="#7ba6c9" stroke-width="1.2"/>
+            <line x1="48" y1="19" x2="48" y2="11" stroke="#d4a359" stroke-width="2.2" stroke-linecap="round" style="transform-box:fill-box;transform-origin:48px 19px;transform:rotate(${rot}deg)"/>
+          `;
+        } else if (p.type === 'router') {
+          glyph = `
+            <ellipse cx="48" cy="38" rx="19" ry="6" fill="rgba(0,0,0,0.48)"/>
+            <path d="M 30 21 L 30 33 A 18 7 0 0 0 66 33 L 66 21 Z" fill="url(#labCiscoSide)" stroke="#1b4965" stroke-width="1.2"/>
+            <ellipse cx="48" cy="21" rx="18" ry="7" fill="url(#labCiscoTop)" stroke="#7cc6fe" stroke-width="1.2"/>
+            <path d="M 41 21 L 55 21 M 48 17 L 48 25" stroke="#eef8ff" stroke-width="1.6" stroke-linecap="round"/>
+            <circle cx="38" cy="33" r="1.6" fill="${p.active ? '#7fb069' : '#6c665d'}"/>
+            <circle cx="43" cy="34" r="1.6" fill="${p.active ? '#d4a359' : '#6c665d'}"/>
+          `;
+        } else if (p.type === 'switch') {
+          glyph = `
+            <ellipse cx="48" cy="38" rx="22" ry="5" fill="rgba(0,0,0,0.48)"/>
+            <polygon points="24,20 42,12 72,18 54,26" fill="#2d74a8"/>
+            <polygon points="24,20 54,26 54,36 24,30" fill="#1c4e75"/>
+            <polygon points="54,26 72,18 72,28 54,36" fill="#143754"/>
+            <rect x="28" y="25" width="4" height="3" fill="#0d141c"/><rect x="34" y="26" width="4" height="3" fill="#0d141c"/>
+            <rect x="40" y="27" width="4" height="3" fill="#0d141c"/><rect x="46" y="28" width="4" height="3" fill="#0d141c"/>
+            <circle cx="30" cy="23.5" r="1.1" fill="${p.active ? '#7fb069' : '#555'}"/><circle cx="36" cy="24.5" r="1.1" fill="${p.active ? '#7fb069' : '#555'}"/>
+            <path d="M 38 18 L 58 18 M 44 15 L 52 21" stroke="#d9f0ff" stroke-width="1.3" stroke-linecap="round"/>
+          `;
+        } else if (p.type === 'ap') {
+          glyph = `
+            <ellipse cx="48" cy="38" rx="18" ry="5" fill="rgba(0,0,0,0.45)"/>
+            <line x1="36" y1="22" x2="33" y2="8" stroke="#9ea6b2" stroke-width="2" stroke-linecap="round"/>
+            <line x1="60" y1="22" x2="63" y2="8" stroke="#9ea6b2" stroke-width="2" stroke-linecap="round"/>
+            <polygon points="30,24 48,18 66,24 48,30" fill="#d9e2ec"/>
+            <polygon points="30,24 48,30 48,36 30,30" fill="#9fb3c8"/>
+            <polygon points="48,30 66,24 66,30 48,36" fill="#627d98"/>
+            ${p.active ? '<path d="M 42 12 Q 48 7 54 12 M 38 9 Q 48 2 58 9" fill="none" stroke="#58a6ff" stroke-width="1.5" stroke-linecap="round"/>' : ''}
+          `;
+        } else if (p.type === 'firewall') {
+          glyph = `
+            <ellipse cx="48" cy="38" rx="20" ry="5" fill="rgba(0,0,0,0.48)"/>
+            <polygon points="27,18 46,11 69,17 50,24" fill="#c94c4c"/>
+            <polygon points="27,18 50,24 50,36 27,30" fill="#993030"/>
+            <polygon points="50,24 69,17 69,29 50,36" fill="#6b1f1f"/>
+            <line x1="38" y1="21" x2="38" y2="33" stroke="#e8a0a0" stroke-width="0.9" opacity="0.6"/>
+            <line x1="27" y1="24" x2="50" y2="30" stroke="#e8a0a0" stroke-width="0.9" opacity="0.6"/>
+            <circle cx="59" cy="25" r="2.2" fill="${p.active ? '#7fb069' : '#555'}"/>
+          `;
+        } else if (p.type === 'server') {
+          glyph = `
+            <ellipse cx="48" cy="40" rx="16" ry="4.5" fill="rgba(0,0,0,0.5)"/>
+            <polygon points="34,12 48,7 62,12 48,17" fill="#525a66"/>
+            <polygon points="34,12 48,17 48,39 34,34" fill="#2c323b"/>
+            <polygon points="48,17 62,12 62,34 48,39" fill="#1c2026"/>
+            <line x1="37" y1="20" x2="45" y2="23" stroke="#707987" stroke-width="1.6"/>
+            <line x1="37" y1="25" x2="45" y2="28" stroke="#707987" stroke-width="1.6"/>
+            <circle cx="44" cy="33" r="1.6" fill="${p.active ? '#7fb069' : '#555'}"/>
+          `;
+        } else if (p.type === 'pc') {
+          glyph = `
+            <ellipse cx="48" cy="39" rx="19" ry="4.5" fill="rgba(0,0,0,0.45)"/>
+            <polygon points="30,13 54,10 54,28 30,31" fill="#28313d" stroke="#7b8794" stroke-width="1.3"/>
+            <polygon points="33,16 51,14 51,25 33,27" fill="${p.active ? '#3a7ca5' : '#1b222c'}"/>
+            <rect x="40" y="29" width="4" height="5" fill="#616e7c"/>
+            <polygon points="56,17 66,14 66,35 56,37" fill="#323f4b" stroke="#616e7c" stroke-width="1"/>
+          `;
+        } else if (p.type === 'cloud') {
+          glyph = `
+            <ellipse cx="48" cy="38" rx="22" ry="4.5" fill="rgba(0,0,0,0.35)"/>
+            <path d="M 32 31 A 7 7 0 0 1 34 18 A 10 10 0 0 1 54 15 A 8 8 0 0 1 65 23 A 6 6 0 0 1 62 31 Z" fill="#2a4365" stroke="#63b3ed" stroke-width="1.6"/>
+            <text x="48" y="26" text-anchor="middle" fill="#bee3f8" font-size="8.5" font-weight="700" font-family="monospace">WAN</text>
+          `;
+        } else if (p.type === 'modem') {
+          glyph = `
+            <ellipse cx="48" cy="38" rx="18" ry="4.5" fill="rgba(0,0,0,0.45)"/>
+            <polygon points="29,21 48,15 67,21 48,27" fill="#3e4c59"/>
+            <polygon points="29,21 48,27 48,35 29,29" fill="#1f2933"/>
+            <polygon points="48,27 67,21 67,29 48,35" fill="#141a21"/>
+            <circle cx="35" cy="27" r="1.4" fill="${p.active ? '#7fb069' : '#555'}"/>
+            <circle cx="40" cy="29" r="1.4" fill="${p.active ? '#58a6ff' : '#555'}"/>
+            <circle cx="45" cy="31" r="1.4" fill="${p.active ? '#d4a359' : '#555'}"/>
+          `;
+        } else if (p.type === 'lcd') {
+          glyph = `
+            <ellipse cx="48" cy="38" rx="22" ry="4.5" fill="rgba(0,0,0,0.45)"/>
+            <polygon points="24,16 68,11 72,30 28,35" fill="#1b5e20" stroke="#4caf50" stroke-width="1.1"/>
+            <polygon points="28,18 65,14 68,27 31,31" fill="${p.active ? '#7fb069' : '#2e4d23'}"/>
+            <text x="48" y="25" text-anchor="middle" fill="#0d1b0a" font-size="7" font-weight="700" font-family="monospace">16x2 LCD</text>
+          `;
+        } else if (p.type === 'oled') {
+          glyph = `
+            <ellipse cx="48" cy="38" rx="16" ry="4.5" fill="rgba(0,0,0,0.45)"/>
+            <polygon points="32,14 64,11 66,31 34,34" fill="#143a66" stroke="#58a6ff" stroke-width="1.1"/>
+            <polygon points="35,17 61,15 62,27 36,29" fill="#090c12"/>
+            <text x="49" y="24" text-anchor="middle" fill="#58a6ff" font-size="7" font-family="monospace">SSD1306</text>
+          `;
+        } else if (p.type === 'l3switch') {
+          glyph = `
+            <ellipse cx="48" cy="38" rx="22" ry="5" fill="rgba(0,0,0,0.48)"/>
+            <polygon points="24,19 42,11 72,17 54,25" fill="#2b6cb0"/>
+            <polygon points="24,19 54,25 54,36 24,30" fill="#1a4971"/>
+            <polygon points="54,25 72,17 72,28 54,36" fill="#11314d"/>
+            <circle cx="48" cy="18" r="5" fill="none" stroke="#90cdf4" stroke-width="1.3"/>
+            <path d="M 43 18 L 53 18 M 48 14 L 48 22" stroke="#eef8ff" stroke-width="1.2"/>
+          `;
+        } else if (p.type === 'hub') {
+          glyph = `
+            <ellipse cx="48" cy="38" rx="21" ry="5" fill="rgba(0,0,0,0.45)"/>
+            <polygon points="26,21 44,14 70,20 52,27" fill="#4a5568"/>
+            <polygon points="26,21 52,27 52,35 26,29" fill="#2d3748"/>
+            <polygon points="52,27 70,20 70,28 52,35" fill="#1a202c"/>
+            <path d="M 39 20 L 57 20" stroke="#e2e8f0" stroke-width="1.5" stroke-linecap="round"/>
+          `;
+        } else if (p.type === 'printer') {
+          glyph = `
+            <ellipse cx="48" cy="39" rx="18" ry="4.5" fill="rgba(0,0,0,0.45)"/>
+            <polygon points="32,16 48,11 64,16 48,21" fill="#cbd5e0"/>
+            <polygon points="32,16 48,21 48,35 32,30" fill="#a0aec0"/>
+            <polygon points="48,21 64,16 64,30 48,35" fill="#718096"/>
+            <polygon points="41,9 55,9 53,16 39,16" fill="#f7fafc"/>
+          `;
+        } else if (p.type === 'ipphone') {
+          glyph = `
+            <ellipse cx="48" cy="38" rx="16" ry="4.5" fill="rgba(0,0,0,0.45)"/>
+            <polygon points="34,19 52,13 64,19 46,25" fill="#2d3748" stroke="#63b3ed" stroke-width="1"/>
+            <polygon points="34,19 46,25 46,35 34,29" fill="#1a202c"/>
+            <polygon points="46,25 64,19 64,29 46,35" fill="#171923"/>
+            <rect x="44" y="16" width="9" height="5" fill="#4299e1" transform="skewY(-18)"/>
+          `;
+        } else {
+          const on = Boolean(p.triggered || p.active);
+          const isUltra = /ultra|hc-sr04|distance/i.test(p.label || '');
+          glyph = isUltra
+            ? `
+              <ellipse cx="48" cy="38" rx="19" ry="4.5" fill="rgba(0,0,0,0.45)"/>
+              <polygon points="27,18 65,12 69,26 31,32" fill="#1f5c99" stroke="#5aa1e3" stroke-width="1.2"/>
+              <circle cx="39" cy="23" r="6" fill="#cfd6df" stroke="#6c7582" stroke-width="1.4"/>
+              <circle cx="57" cy="20" r="6" fill="#cfd6df" stroke="#6c7582" stroke-width="1.4"/>
+              <circle cx="39" cy="23" r="3" fill="#232830"/>
+              <circle cx="57" cy="20" r="3" fill="#232830"/>
+            `
+            : `
+              <ellipse cx="48" cy="38" rx="17" ry="4.5" fill="rgba(0,0,0,0.45)"/>
+              <polygon points="29,20 48,13 67,20 48,27" fill="#1c5d99"/>
+              <polygon points="29,20 48,27 48,34 29,27" fill="#144370"/>
+              <polygon points="48,27 67,20 67,27 48,34" fill="#0d2f52"/>
+              <circle cx="44" cy="19" r="3.2" fill="#1d222b" stroke="#8592a6" stroke-width="1"/>
+              <circle cx="53" cy="21" r="3.2" fill="${on ? '#ff6b57' : '#d8dee9'}" stroke="#8592a6" stroke-width="1"/>
+            `;
+        }
+      } else {
+        if (p.type === 'led') {
+          const lit = Boolean(p.active);
+          const rawCol = String(p.color || '#ff5a4f').trim();
+          const col = /^#[0-9a-f]{3,8}$/i.test(rawCol) ? rawCol : '#ff5a4f';
+          glyph = `
+            <circle cx="48" cy="24" r="${lit ? 16 : 11}" fill="${col}" opacity="${lit ? '0.28' : '0'}" class="lab-led-glow"/>
+            <circle cx="48" cy="24" r="9" fill="${lit ? col : '#322f2a'}" stroke="${col}" stroke-width="2" class="lab-led-glow"/>
+          `;
+        } else if (p.type === 'bulb') {
+          const lit = Boolean(p.active);
+          glyph = `
+            <circle cx="48" cy="22" r="${lit ? 18 : 11}" fill="#ffd25a" opacity="${lit ? '0.32' : '0'}" class="lab-led-glow"/>
+            <circle cx="48" cy="22" r="10" fill="${lit ? '#ffd25a' : '#2b2822'}" stroke="${lit ? '#ffe89e' : '#7b7468'}" stroke-width="1.8"/>
+            <rect x="43" y="31" width="10" height="5" rx="1.5" fill="#8b8376"/>
+          `;
+        } else if (p.type === 'motor') {
+          const on = Boolean(p.active);
+          glyph = `
+            <circle cx="48" cy="24" r="11" fill="#232933" stroke="${on ? '#7fb069' : '#6c665d'}" stroke-width="2"/>
+            <line x1="40" y1="24" x2="56" y2="24" stroke="${on ? '#d4a359' : '#9c9589'}" stroke-width="2.2"/>
+            <line x1="48" y1="16" x2="48" y2="32" stroke="${on ? '#d4a359' : '#9c9589'}" stroke-width="2.2"/>
+          `;
+        } else if (p.type === 'pot') {
+          const pct = Number(p.value ?? 50);
+          const rot = -135 + (pct / 100) * 270;
+          glyph = `
+            <circle cx="48" cy="24" r="11" fill="#262420" stroke="#7ba6c9" stroke-width="1.8"/>
+            <line x1="48" y1="24" x2="48" y2="14" stroke="#d4a359" stroke-width="2.2" stroke-linecap="round" style="transform-box:fill-box;transform-origin:48px 24px;transform:rotate(${rot}deg)"/>
+          `;
+        } else if (p.type === 'temp') {
+          glyph = `<rect x="34" y="14" width="28" height="20" rx="4" fill="#232933" stroke="#7ba6c9" stroke-width="1.8"/><text x="48" y="28" text-anchor="middle" fill="#ece8df" font-size="10" font-family="monospace">${Number(p.value ?? 24)}°C</text>`;
+        } else if (p.type === 'button') {
+          glyph = `<rect x="34" y="12" width="28" height="24" rx="5" fill="#262420" stroke="#aba498" stroke-width="1.5"/><circle cx="48" cy="24" r="7" fill="${p.pressed ? '#d4a359' : '#6c665d'}"/>`;
+        } else if (p.type === 'buzzer') {
+          glyph = `<circle cx="48" cy="24" r="11" fill="#1e1c18" stroke="${p.active ? '#d4a359' : '#6c665d'}" stroke-width="2"/>${p.active ? '<circle cx="48" cy="24" r="16" fill="none" stroke="#d4a359" stroke-width="1.5" opacity="0.65"/>' : ''}<circle cx="48" cy="24" r="3" fill="#ece8df"/>`;
+        } else if (p.type === 'servo') {
+          const ang = Number(p.angle || 0);
+          glyph = `<rect x="32" y="14" width="32" height="20" rx="4" fill="#232933" stroke="#7fb069" stroke-width="1.6"/><line x1="48" y1="24" x2="64" y2="24" stroke="#ece8df" stroke-width="3" stroke-linecap="round" class="lab-servo-arm" style="transform:rotate(${-ang}deg)"/>`;
+        } else {
+          const on = Boolean(p.triggered || p.active);
+          glyph = `<rect x="30" y="13" width="36" height="22" rx="4" fill="#232933" stroke="${on ? '#58a6ff' : '#7ba6c9'}" stroke-width="1.8"/><circle cx="48" cy="24" r="5" fill="${on ? '#58a6ff' : '#4a463f'}"/>`;
+        }
+      }
+
+      const isSel = labSelected && labSelected.kind === 'part' && labSelected.id === p.id;
       partsSvg.push(`
-        <g transform="translate(${pos.x},${pos.y})">
-          <rect width="96" height="62" rx="10" fill="#171613" stroke="rgba(236,232,223,0.18)" stroke-width="1.2"/>
+        <g class="lab-drag-node" data-drag-part="${escapeHtml(p.id)}" transform="translate(${px},${py})">
+          <rect width="96" height="62" rx="10" fill="${labView3D ? 'rgba(23,22,19,0.72)' : '#171613'}" stroke="${isSel ? '#d4a359' : 'rgba(236,232,223,0.16)'}" stroke-width="${isSel ? '2' : '1.1'}"/>
           ${glyph}
-          <text x="48" y="52" text-anchor="middle" fill="#aba498" font-size="9.5" font-family="sans-serif">${escapeHtml(p.label)} (${escapeHtml(p.pin)})</text>
+          <text x="48" y="54" text-anchor="middle" fill="#cbc4b6" font-size="9.5" font-family="sans-serif">${escapeHtml(p.label)} (${escapeHtml(p.pin)})</text>
         </g>
       `);
     });
 
+    let boardSvg = '';
+    if (labCircuit.board) {
+      if (labView3D) {
+        const bName = labCircuit.board;
+        const isEsp = /esp32/i.test(bName);
+        const isPico = /pico/i.test(bName);
+        const isStm = /stm32|bluepill/i.test(bName);
+        const pcbTop = isEsp ? '#20242b' : isPico ? '#1f7a4c' : isStm ? '#184e9e' : '#16697a';
+        const pcbEdge = isEsp ? '#111418' : isPico ? '#124a2e' : isStm ? '#0f3063' : '#0d4450';
+        boardSvg = `
+          <g class="lab-drag-node" data-drag-board="1" transform="translate(${mcuX},${mcuY})">
+            <ellipse cx="70" cy="102" rx="64" ry="12" fill="rgba(0,0,0,0.48)"/>
+            <polygon points="10,28 70,4 134,28 74,52" fill="${pcbTop}" stroke="#d4a359" stroke-width="1.2"/>
+            <polygon points="10,28 74,52 74,62 10,38" fill="${pcbEdge}"/>
+            <polygon points="74,52 134,28 134,38 74,62" fill="#09161b"/>
+            <rect x="2" y="18" width="18" height="14" rx="2" fill="url(#labMetalGrad)" stroke="#555" stroke-width="0.9" transform="skewY(20)"/>
+            <polygon points="56,22 76,14 96,22 76,30" fill="${isEsp ? '#bfc7d1' : '#18191d'}" stroke="#5e6570" stroke-width="0.9"/>
+            <line x1="26" y1="31" x2="66" y2="47" stroke="#d4a359" stroke-width="2.4" stroke-dasharray="2 3"/>
+            <line x1="78" y1="10" x2="118" y2="26" stroke="#d4a359" stroke-width="2.4" stroke-dasharray="2 3"/>
+            <circle cx="112" cy="28" r="2.5" fill="${labRunning ? '#7fb069' : '#d4a359'}"/>
+            <text x="70" y="82" text-anchor="middle" fill="#ece8df" font-size="12" font-weight="700">${escapeHtml(bName)}</text>
+            <text x="70" y="96" text-anchor="middle" fill="#d4a359" font-size="9.5" font-family="monospace">${labRunning ? '3D SIM RUNNING' : 'PAUSED'}</text>
+          </g>
+        `;
+      } else {
+        boardSvg = `
+          <g class="lab-drag-node" data-drag-board="1" transform="translate(${mcuX},${mcuY})">
+            <rect width="${mcuW}" height="${mcuH}" rx="12" fill="#1b1a17" stroke="#d4a359" stroke-width="1.8"/>
+            <rect x="34" y="-8" width="72" height="16" rx="3" fill="#3a3630"/>
+            <text x="${mcuW / 2}" y="52" text-anchor="middle" fill="#ece8df" font-size="13" font-weight="700">${escapeHtml(labCircuit.board)}</text>
+            <text x="${mcuW / 2}" y="72" text-anchor="middle" fill="#d4a359" font-size="10" font-family="monospace">${labRunning ? 'SIM RUNNING' : 'PAUSED'}</text>
+          </g>
+        `;
+      }
+    }
+
     stage.innerHTML = `
-      <svg viewBox="0 0 640 330" role="img" aria-label="Live circuit diagram">
+      <svg viewBox="0 0 640 330" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Live circuit and network diagram">
+        <defs>
+          <linearGradient id="labMetalGrad" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stop-color="#e2e8f0"/><stop offset="100%" stop-color="#718096"/>
+          </linearGradient>
+          <linearGradient id="labCiscoTop" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stop-color="#4ea8de"/><stop offset="100%" stop-color="#1d6fa5"/>
+          </linearGradient>
+          <linearGradient id="labCiscoSide" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#1b5e8a"/><stop offset="100%" stop-color="#0d3550"/>
+          </linearGradient>
+          <radialGradient id="labBulbGlow" cx="50%" cy="45%" r="55%">
+            <stop offset="0%" stop-color="#fff8d6"/><stop offset="100%" stop-color="#f6c445"/>
+          </radialGradient>
+        </defs>
         ${wiresSvg.join('')}
-        <g transform="translate(${mcuX},${mcuY})">
-          <rect width="${mcuW}" height="${mcuH}" rx="12" fill="#1b1a17" stroke="#d4a359" stroke-width="1.8"/>
-          <rect x="34" y="-8" width="72" height="16" rx="3" fill="#3a3630"/>
-          <text x="${mcuW / 2}" y="52" text-anchor="middle" fill="#ece8df" font-size="13" font-weight="700">${escapeHtml(labCircuit.board || 'ESP32-DevKit')}</text>
-          <text x="${mcuW / 2}" y="72" text-anchor="middle" fill="#d4a359" font-size="10" font-family="monospace">${labRunning ? 'SIM RUNNING' : 'PAUSED'}</text>
-        </g>
+        ${boardSvg}
         ${partsSvg.join('')}
       </svg>
     `;
   }
 
+  const LAB_BOARD_SPECS = {
+    'Arduino Uno': {
+      specs: 'ATmega328P · 16 MHz · 5V · 14 Digital (6 PWM) · 6 Analog · 32 KB Flash',
+      fields: [
+        { key: 'baud', label: 'Serial Baud', type: 'select', options: ['9600', '115200'], def: '115200' },
+        { key: 'vcc', label: 'Logic Voltage', type: 'select', options: ['5V'], def: '5V' },
+      ],
+    },
+    'Arduino Mega 2560': {
+      specs: 'ATmega2560 · 16 MHz · 5V · 54 Digital (15 PWM) · 16 Analog · 256 KB Flash',
+      fields: [
+        { key: 'baud', label: 'Serial Baud', type: 'select', options: ['9600', '115200'], def: '115200' },
+        { key: 'vcc', label: 'Logic Voltage', type: 'select', options: ['5V'], def: '5V' },
+      ],
+    },
+    'Arduino Nano': {
+      specs: 'ATmega328P · 16 MHz · 5V · 22 Digital · 8 Analog · Mini-USB',
+      fields: [
+        { key: 'baud', label: 'Serial Baud', type: 'select', options: ['9600', '115200'], def: '115200' },
+      ],
+    },
+    'ESP32-DevKit': {
+      specs: 'Xtensa LX6 Dual-Core 240 MHz · 3.3V · 34 GPIO · Wi-Fi 802.11 b/g/n · BLE 4.2 · 4 MB Flash',
+      fields: [
+        { key: 'baud', label: 'Serial Baud', type: 'select', options: ['115200', '9600'], def: '115200' },
+        { key: 'wifiMode', label: 'Wi-Fi Mode', type: 'select', options: ['STA', 'AP', 'OFF'], def: 'STA' },
+        { key: 'ssid', label: 'SSID', type: 'text', def: 'Kestryn-IoT' },
+      ],
+    },
+    'Raspberry Pi Pico': {
+      specs: 'RP2040 Dual Cortex-M0+ 133 MHz · 3.3V · 26 GPIO · 3 ADC · 2 MB QSPI Flash',
+      fields: [
+        { key: 'baud', label: 'UART Baud', type: 'select', options: ['115200', '9600'], def: '115200' },
+      ],
+    },
+    'STM32 BluePill': {
+      specs: 'STM32F103C8T6 Cortex-M3 72 MHz · 3.3V · 37 GPIO · 64 KB Flash · CAN/USB',
+      fields: [
+        { key: 'baud', label: 'USART Baud', type: 'select', options: ['115200', '9600'], def: '115200' },
+      ],
+    },
+  };
+
+  const LAB_PART_SPECS = {
+    led: { specs: '5mm LED · Vf 2.0–3.2V · If 20mA', fields: [{ key: 'pin', label: 'Anode (+) Pin', type: 'text' }, { key: 'resistor', label: 'Series Resistor', type: 'select', options: ['220 Ω', '330 Ω', '1 kΩ', 'None'], def: '220 Ω' }, { key: 'gnd', label: 'Cathode (−)', type: 'select', options: ['GND', 'Unconnected'], def: 'GND' }, { key: 'color', label: 'Color', type: 'select', options: ['#ff5a4f', '#7fb069', '#58a6ff', '#d4a359'], def: '#ff5a4f' }] },
+    bulb: { specs: '5V Relay + Load · Coil 70mA · Contact 10A 250VAC', fields: [{ key: 'pin', label: 'IN Control Pin', type: 'text' }, { key: 'vcc', label: 'VCC (5V)', type: 'select', options: ['5V', 'Unconnected'], def: '5V' }, { key: 'gnd', label: 'GND', type: 'select', options: ['GND', 'Unconnected'], def: 'GND' }, { key: 'trigger', label: 'Trigger', type: 'select', options: ['Active HIGH', 'Active LOW'], def: 'Active HIGH' }] },
+    temp: { specs: 'DHT11/DHT22 · 3.3–5V · 1-Wire Digital · 0–50°C / -40–80°C', fields: [{ key: 'pin', label: 'DATA Pin', type: 'text' }, { key: 'vcc', label: 'VCC', type: 'select', options: ['5V', '3.3V', 'Unconnected'], def: '5V' }, { key: 'gnd', label: 'GND', type: 'select', options: ['GND', 'Unconnected'], def: 'GND' }, { key: 'pullup', label: 'Pull-up', type: 'select', options: ['10 kΩ', 'Internal', 'None'], def: '10 kΩ' }, { key: 'model', label: 'Model', type: 'select', options: ['DHT11', 'DHT22'], def: 'DHT22' }] },
+    button: { specs: 'Tactile Momentary Switch · 50mA 12VDC', fields: [{ key: 'pin', label: 'GPIO Pin', type: 'text' }, { key: 'gnd', label: 'GND', type: 'select', options: ['GND', 'Unconnected'], def: 'GND' }, { key: 'pullMode', label: 'Pin Mode', type: 'select', options: ['INPUT_PULLUP', 'INPUT'], def: 'INPUT_PULLUP' }] },
+    pot: { specs: '10 kΩ Linear Potentiometer · 10-bit ADC (0–1023)', fields: [{ key: 'pin', label: 'Wiper (Analog)', type: 'text' }, { key: 'vcc', label: 'VCC', type: 'select', options: ['5V', '3.3V', 'Unconnected'], def: '5V' }, { key: 'gnd', label: 'GND', type: 'select', options: ['GND', 'Unconnected'], def: 'GND' }, { key: 'ohms', label: 'Resistance', type: 'select', options: ['10 kΩ', '50 kΩ', '100 kΩ'], def: '10 kΩ' }] },
+    buzzer: { specs: 'Piezo Buzzer · 3.3–5V · Resonant ~2000 Hz', fields: [{ key: 'pin', label: 'Signal (+) Pin', type: 'text' }, { key: 'gnd', label: 'GND (−)', type: 'select', options: ['GND', 'Unconnected'], def: 'GND' }, { key: 'bzType', label: 'Type', type: 'select', options: ['Active', 'Passive'], def: 'Passive' }] },
+    servo: { specs: 'SG90 Micro Servo · 4.8–6V · 50Hz PWM (500–2400µs)', fields: [{ key: 'pin', label: 'Signal (Orange)', type: 'text' }, { key: 'vcc', label: 'VCC (Red)', type: 'select', options: ['5V', 'VIN', 'Unconnected'], def: '5V' }, { key: 'gnd', label: 'GND (Brown)', type: 'select', options: ['GND', 'Unconnected'], def: 'GND' }] },
+    motor: { specs: 'Brushed DC Motor · 3–12V · L298N / MOSFET Driver', fields: [{ key: 'pin', label: 'PWM Pin', type: 'text' }, { key: 'driver', label: 'Driver', type: 'select', options: ['L298N H-Bridge', 'MOSFET + Diode', 'Direct (Unsafe)'], def: 'MOSFET + Diode' }, { key: 'voltage', label: 'External Supply', type: 'select', options: ['5V', '9V', '12V', 'Unconnected'], def: '5V' }, { key: 'gnd', label: 'Common GND', type: 'select', options: ['GND', 'Unconnected'], def: 'GND' }] },
+    lcd: { specs: 'HD44780 16x2 Character LCD · PCF8574 I2C · 5V', fields: [{ key: 'pin', label: 'I2C Addr', type: 'select', options: ['I2C 0x27', 'I2C 0x3F'], def: 'I2C 0x27' }, { key: 'vcc', label: 'VCC (5V)', type: 'select', options: ['5V', 'Unconnected'], def: '5V' }, { key: 'gnd', label: 'GND', type: 'select', options: ['GND', 'Unconnected'], def: 'GND' }, { key: 'backlight', label: 'Backlight', type: 'select', options: ['ON', 'OFF'], def: 'ON' }] },
+    oled: { specs: 'SSD1306 128x64 OLED · I2C · 3.3–5V', fields: [{ key: 'pin', label: 'I2C Addr', type: 'select', options: ['I2C 0x3C', 'I2C 0x3D'], def: 'I2C 0x3C' }, { key: 'vcc', label: 'VCC', type: 'select', options: ['3.3V', '5V', 'Unconnected'], def: '3.3V' }, { key: 'gnd', label: 'GND', type: 'select', options: ['GND', 'Unconnected'], def: 'GND' }] },
+    pir: { specs: 'HC-SR501 PIR Motion · 5–20V · 3.3V TTL OUT · 7m Range', fields: [{ key: 'pin', label: 'OUT Pin', type: 'text' }, { key: 'vcc', label: 'VCC (5V)', type: 'select', options: ['5V', 'VIN', 'Unconnected'], def: '5V' }, { key: 'gnd', label: 'GND', type: 'select', options: ['GND', 'Unconnected'], def: 'GND' }, { key: 'triggerMode', label: 'Jumper Mode', type: 'select', options: ['Repeat (H)', 'Single (L)'], def: 'Repeat (H)' }, { key: 'delaySec', label: 'Hold Delay (s)', type: 'text', def: '5' }] },
+    ultrasonic: { specs: 'HC-SR04 Ultrasonic · 5V · 40 kHz · 2–400 cm', fields: [{ key: 'pin', label: 'TRIG Pin', type: 'text' }, { key: 'echoPin', label: 'ECHO Pin', type: 'text', def: 'D3' }, { key: 'vcc', label: 'VCC (5V)', type: 'select', options: ['5V', 'Unconnected'], def: '5V' }, { key: 'gnd', label: 'GND', type: 'select', options: ['GND', 'Unconnected'], def: 'GND' }] },
+    ir: { specs: 'IR Obstacle Sensor · 3.3–5V · Active LOW · 2–30 cm', fields: [{ key: 'pin', label: 'OUT Pin', type: 'text' }, { key: 'vcc', label: 'VCC', type: 'select', options: ['5V', '3.3V', 'Unconnected'], def: '5V' }, { key: 'gnd', label: 'GND', type: 'select', options: ['GND', 'Unconnected'], def: 'GND' }, { key: 'logic', label: 'Output Logic', type: 'select', options: ['Active LOW', 'Active HIGH'], def: 'Active LOW' }] },
+    ldr: { specs: 'LDR Photoresistor Module · 3.3–5V · 10 kΩ Divider', fields: [{ key: 'pin', label: 'AO / DO Pin', type: 'text' }, { key: 'vcc', label: 'VCC', type: 'select', options: ['5V', '3.3V', 'Unconnected'], def: '5V' }, { key: 'gnd', label: 'GND', type: 'select', options: ['GND', 'Unconnected'], def: 'GND' }] },
+    mq2: { specs: 'MQ-2 Gas/Smoke Sensor · 5V Heater (~160mA) · Analog/Digital', fields: [{ key: 'pin', label: 'AO / DO Pin', type: 'text' }, { key: 'vcc', label: 'VCC (5V Heater)', type: 'select', options: ['5V', 'Unconnected'], def: '5V' }, { key: 'gnd', label: 'GND', type: 'select', options: ['GND', 'Unconnected'], def: 'GND' }, { key: 'gasTarget', label: 'Target Gas', type: 'select', options: ['Smoke / LPG', 'Methane', 'CO'], def: 'Smoke / LPG' }] },
+    sensor: { specs: 'Digital/Analog Module · 3.3–5V', fields: [{ key: 'pin', label: 'Signal Pin', type: 'text' }, { key: 'vcc', label: 'VCC', type: 'select', options: ['5V', '3.3V', 'Unconnected'], def: '5V' }, { key: 'gnd', label: 'GND', type: 'select', options: ['GND', 'Unconnected'], def: 'GND' }] },
+    router: { specs: 'Cisco IOS Router · Gi0/0, Gi0/1, S0/0/0', fields: [{ key: 'pin', label: 'Interface', type: 'text' }, { key: 'ip', label: 'IPv4 Address', type: 'text', def: '192.168.1.1' }, { key: 'mask', label: 'Subnet Mask', type: 'text', def: '255.255.255.0' }, { key: 'routing', label: 'Routing', type: 'select', options: ['Static', 'OSPF', 'RIPv2', 'EIGRP'], def: 'OSPF' }] },
+    switch: { specs: 'Cisco 2960 L2 Switch · 24x Fa + 2x Gi · PVST+', fields: [{ key: 'pin', label: 'Port', type: 'text' }, { key: 'vlan', label: 'VLAN ID', type: 'text', def: '1' }, { key: 'portMode', label: 'Switchport Mode', type: 'select', options: ['Access', 'Trunk'], def: 'Access' }, { key: 'speed', label: 'Speed/Duplex', type: 'select', options: ['100/Full', '1000/Full', 'Auto'], def: 'Auto' }] },
+    l3switch: { specs: 'Cisco 3560 Multilayer Switch · SVI + Inter-VLAN Routing', fields: [{ key: 'pin', label: 'Port', type: 'text' }, { key: 'ip', label: 'SVI IP', type: 'text', def: '192.168.10.1' }, { key: 'vlan', label: 'VLAN ID', type: 'text', def: '10' }, { key: 'ipRouting', label: 'IP Routing', type: 'select', options: ['Enabled', 'Disabled'], def: 'Enabled' }] },
+    hub: { specs: 'Ethernet Hub · Layer 1 Half-Duplex Repeater', fields: [{ key: 'pin', label: 'Port', type: 'text' }] },
+    ap: { specs: '802.11ac Dual-Band Access Point · 2.4 / 5 GHz', fields: [{ key: 'pin', label: 'Radio', type: 'text' }, { key: 'ssid', label: 'SSID', type: 'text', def: 'Corp-WiFi' }, { key: 'security', label: 'Security', type: 'select', options: ['WPA2-PSK', 'WPA3-SAE', 'Open'], def: 'WPA2-PSK' }, { key: 'channel', label: 'Channel', type: 'select', options: ['1', '6', '11', '36', '149'], def: '6' }] },
+    firewall: { specs: 'Cisco ASA / NGFW · Inside / Outside / DMZ · Stateful + NAT', fields: [{ key: 'pin', label: 'Interface', type: 'text' }, { key: 'ip', label: 'Outside IP', type: 'text', def: '203.0.113.2' }, { key: 'nat', label: 'NAT', type: 'select', options: ['PAT/Overload', 'Static', 'Disabled'], def: 'PAT/Overload' }, { key: 'policy', label: 'ACL Policy', type: 'select', options: ['Inspect + Permit', 'Deny All'], def: 'Inspect + Permit' }] },
+    server: { specs: 'Network Server · NIC0 · HTTP/HTTPS/DNS/DHCP/SSH', fields: [{ key: 'pin', label: 'NIC', type: 'text' }, { key: 'ip', label: 'IPv4 Address', type: 'text', def: '192.168.1.10' }, { key: 'mask', label: 'Subnet Mask', type: 'text', def: '255.255.255.0' }, { key: 'gateway', label: 'Gateway', type: 'text', def: '192.168.1.1' }, { key: 'service', label: 'Primary Service', type: 'select', options: ['HTTP :80', 'HTTPS :443', 'DHCP', 'DNS :53', 'SSH :22'], def: 'HTTPS :443' }] },
+    pc: { specs: 'Workstation Host · Eth0 · IPv4 / DHCP', fields: [{ key: 'pin', label: 'NIC', type: 'text' }, { key: 'ipMode', label: 'IP Config', type: 'select', options: ['DHCP', 'Static'], def: 'DHCP' }, { key: 'ip', label: 'IPv4 Address', type: 'text', def: '192.168.1.101' }, { key: 'mask', label: 'Subnet Mask', type: 'text', def: '255.255.255.0' }, { key: 'gateway', label: 'Gateway', type: 'text', def: '192.168.1.1' }] },
+    printer: { specs: 'Network Laser Printer · IPP / LPD / JetDirect :9100', fields: [{ key: 'pin', label: 'NIC', type: 'text' }, { key: 'ip', label: 'IPv4 Address', type: 'text', def: '192.168.1.50' }, { key: 'gateway', label: 'Gateway', type: 'text', def: '192.168.1.1' }] },
+    ipphone: { specs: 'Cisco IP Phone 7960 · PoE 802.3af · SCCP/SIP · Voice VLAN', fields: [{ key: 'pin', label: 'Port', type: 'text' }, { key: 'vlan', label: 'Voice VLAN', type: 'text', def: '20' }, { key: 'ext', label: 'Extension', type: 'text', def: '1001' }] },
+    cloud: { specs: 'ISP / WAN Cloud · Public ASN & Encapsulation', fields: [{ key: 'pin', label: 'Link', type: 'text' }, { key: 'encap', label: 'Encapsulation', type: 'select', options: ['Ethernet', 'PPP', 'Frame-Relay', 'MPLS'], def: 'Ethernet' }] },
+    modem: { specs: 'Fiber ONT / Cable Modem · PON0 · Bridge/Router', fields: [{ key: 'pin', label: 'Uplink', type: 'text' }, { key: 'mode', label: 'Mode', type: 'select', options: ['Bridge', 'Router + NAT'], def: 'Bridge' }] },
+  };
+
+  function renderLabInspector() {
+    const box = el('labInspector');
+    if (!box || !labCircuit) return;
+    if (!labSelected) {
+      box.hidden = true;
+      return;
+    }
+    let title = '';
+    let specObj = null;
+    let targetObj = null;
+    if (labSelected.kind === 'board' && labCircuit.board) {
+      title = labCircuit.board;
+      specObj = LAB_BOARD_SPECS[labCircuit.board] || { specs: 'Microcontroller Board', fields: [] };
+      targetObj = labCircuit.boardConfig || (labCircuit.boardConfig = {});
+    } else if (labSelected.kind === 'part') {
+      const part = (labCircuit.parts || []).find((p) => p.id === labSelected.id);
+      if (!part) {
+        labSelected = null;
+        box.hidden = true;
+        return;
+      }
+      title = `${part.label} (${part.pin})`;
+      const lbl = `${part.id || ''} ${part.label || ''}`.toLowerCase();
+      const specKey =
+        part.type !== 'sensor'
+          ? part.type
+          : /\bpir|motion\b/.test(lbl)
+            ? 'pir'
+            : /\bultra|hc-sr04\b/.test(lbl)
+              ? 'ultrasonic'
+              : /\bir\b/.test(lbl)
+                ? 'ir'
+                : /\bldr|light\b/.test(lbl)
+                  ? 'ldr'
+                  : /\bmq-?2|gas\b/.test(lbl)
+                    ? 'mq2'
+                    : 'sensor';
+      specObj = LAB_PART_SPECS[specKey] || LAB_PART_SPECS.sensor;
+      targetObj = part;
+    } else {
+      box.hidden = true;
+      return;
+    }
+
+    const fieldsHtml = (specObj.fields || [])
+      .map((f) => {
+        const val = targetObj[f.key] ?? f.def ?? '';
+        if (f.type === 'select') {
+          const opts = (f.options || [])
+            .map((o) => `<option value="${escapeHtml(o)}"${String(val) === String(o) ? ' selected' : ''}>${escapeHtml(o)}</option>`)
+            .join('');
+          return `<label class="lab-inspector-field"><span>${escapeHtml(f.label)}</span><select data-insp-key="${escapeHtml(f.key)}">${opts}</select></label>`;
+        }
+        return `<label class="lab-inspector-field"><span>${escapeHtml(f.label)}</span><input type="text" value="${escapeHtml(String(val))}" data-insp-key="${escapeHtml(f.key)}" /></label>`;
+      })
+      .join('');
+
+    const plainExplain = {
+      board: 'Main microcontroller board: runs your sketch.ino code and supplies 5V / 3.3V power and GND to sensors & outputs.',
+      led: 'Lights up when the connected pin goes HIGH. Always use a 220 Ω resistor so it does not burn out.',
+      bulb: 'High-power light/relay load. Needs a relay or MOSFET driver rather than direct MCU power.',
+      temp: 'Measures ambient temperature (°C) and sends digital readings to your board.',
+      button: 'Momentary switch: reads LOW when pressed (with INPUT_PULLUP) and HIGH when released.',
+      pot: 'Rotary knob that outputs a variable voltage (0–100%) to an analog pin.',
+      buzzer: 'Emits a tone/beep when powered or pulsed by a digital/PWM pin.',
+      servo: 'Rotates its arm to an exact angle (0–180°) from a PWM signal.',
+      motor: 'Spins when powered; always drive through a transistor/MOSFET or H-bridge.',
+      sensor: 'Detects motion, distance, light, or obstacles and triggers a digital signal.',
+      router: 'Routes packets between different networks/subnets using IP addresses.',
+      switch: 'Connects multiple local devices on the same LAN using MAC addresses.',
+    }[labSelected.kind === 'board' ? 'board' : (targetObj.type || 'sensor')] || 'Microcontroller / hardware component.';
+
+    box.hidden = false;
+    box.innerHTML = `
+      <div class="lab-inspector-head">
+        <div>
+          <strong>${escapeHtml(title)}</strong>
+          <div class="lab-inspector-specs">${labBeginnerMode ? escapeHtml(plainExplain) : escapeHtml(specObj.specs)}</div>
+        </div>
+        <div style="display:flex;gap:6px">
+          <button type="button" class="quiet-chip" id="labInspRemoveBtn">Remove</button>
+          <button type="button" class="quiet-chip" id="labInspCloseBtn">Close</button>
+        </div>
+      </div>
+      <details ${labBeginnerMode ? '' : 'open'}>
+        <summary style="cursor:pointer;font-size:11.5px;color:var(--text-muted)">Technical settings &amp; pinout</summary>
+        <div class="lab-inspector-grid" style="margin-top:8px">${fieldsHtml}</div>
+      </details>
+    `;
+
+    box.querySelectorAll('[data-insp-key]').forEach((ctrl) => {
+      ctrl.addEventListener('input', () => {
+        targetObj[ctrl.dataset.inspKey] = ctrl.value;
+        renderCircuitBoard();
+      });
+      ctrl.addEventListener('change', () => {
+        targetObj[ctrl.dataset.inspKey] = ctrl.value;
+        renderLabControls();
+        renderCircuitBoard();
+      });
+    });
+    el('labInspCloseBtn')?.addEventListener('click', () => {
+      labSelected = null;
+      box.hidden = true;
+      renderCircuitBoard();
+    });
+    el('labInspRemoveBtn')?.addEventListener('click', () => {
+      if (labSelected?.kind === 'board') {
+        labCircuit.board = '';
+      } else if (labSelected?.kind === 'part') {
+        labCircuit.parts = (labCircuit.parts || []).filter((p) => p.id !== labSelected.id);
+        labCircuit.rules = (labCircuit.rules || []).filter((r) => r.inputId !== labSelected.id && r.targetId !== labSelected.id);
+      }
+      labSelected = null;
+      box.hidden = true;
+      renderLabControls();
+      renderCircuitBoard();
+    });
+  }
+
   function renderLabControls() {
     const bar = el('labControlsBar');
     if (!bar || !labCircuit) return;
+    const netTypes = new Set(['router', 'switch', 'l3switch', 'hub', 'ap', 'firewall', 'server', 'pc', 'printer', 'ipphone', 'cloud', 'modem']);
     const controls = [];
     for (const p of labCircuit.parts || []) {
       if (p.type === 'temp') {
@@ -4675,6 +5314,14 @@ function wireAuthEvents() {
             <span class="mono" data-lab-temp-val="${escapeHtml(p.id)}">${Number(p.value ?? 24)}°C</span>
           </label>
         `);
+      } else if (p.type === 'pot') {
+        controls.push(`
+          <label style="display:flex;align-items:center;gap:8px">
+            <span>${escapeHtml(p.label)}:</span>
+            <input type="range" min="0" max="100" value="${Number(p.value ?? 50)}" data-lab-pot="${escapeHtml(p.id)}" />
+            <span class="mono" data-lab-pot-val="${escapeHtml(p.id)}">${Number(p.value ?? 50)}%</span>
+          </label>
+        `);
       } else if (p.type === 'button') {
         controls.push(`
           <button type="button" class="quiet-chip" data-lab-btn="${escapeHtml(p.id)}">${p.pressed ? 'Release Button' : 'Press Button'}</button>
@@ -4683,9 +5330,24 @@ function wireAuthEvents() {
         controls.push(`
           <button type="button" class="quiet-chip" data-lab-sensor="${escapeHtml(p.id)}">${escapeHtml(p.label)}: ${p.triggered ? 'Triggered' : 'Clear'}</button>
         `);
+      } else if (netTypes.has(p.type)) {
+        controls.push(`
+          <button type="button" class="quiet-chip" data-lab-net="${escapeHtml(p.id)}">${escapeHtml(p.label)}: ${p.active ? 'Link UP' : 'Down'}</button>
+        `);
       }
     }
-    bar.innerHTML = controls.length ? controls.join('') : '<span style="color:var(--text-muted)">Add sensors or buttons via the command bar.</span>';
+    bar.innerHTML = controls.length ? controls.join('') : '<span style="color:var(--text-muted)">Drag a board, sensors, or network devices from the tray below.</span>';
+    bar.querySelectorAll('[data-lab-net]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const part = labCircuit.parts.find((x) => x.id === btn.dataset.labNet);
+        if (part) {
+          part.active = !part.active;
+          btn.textContent = `${part.label}: ${part.active ? 'Link UP' : 'Down'}`;
+          appendLabSerial(`NET ${part.label} (${part.pin}) -> ${part.active ? 'LINK UP / TX' : 'LINK DOWN'}`);
+          renderCircuitBoard();
+        }
+      });
+    });
     bar.querySelectorAll('[data-lab-temp]').forEach((inp) => {
       inp.addEventListener('input', () => {
         const part = labCircuit.parts.find((x) => x.id === inp.dataset.labTemp);
@@ -4693,6 +5355,17 @@ function wireAuthEvents() {
           part.value = Number(inp.value);
           const lbl = bar.querySelector(`[data-lab-temp-val="${inp.dataset.labTemp}"]`);
           if (lbl) lbl.textContent = `${part.value}°C`;
+          evaluateCircuitTick();
+        }
+      });
+    });
+    bar.querySelectorAll('[data-lab-pot]').forEach((inp) => {
+      inp.addEventListener('input', () => {
+        const part = labCircuit.parts.find((x) => x.id === inp.dataset.labPot);
+        if (part) {
+          part.value = Number(inp.value);
+          const lbl = bar.querySelector(`[data-lab-pot-val="${inp.dataset.labPot}"]`);
+          if (lbl) lbl.textContent = `${part.value}%`;
           evaluateCircuitTick();
         }
       });
@@ -4719,47 +5392,101 @@ function wireAuthEvents() {
     });
   }
 
-  function evaluateCircuitTick() {
-    if (!labCircuit || !labRunning) return;
-    labBlinkPhase = !labBlinkPhase;
-    const partsById = new Map((labCircuit.parts || []).map((p) => [p.id, p]));
-    for (const p of labCircuit.parts || []) {
-      if (p.type === 'led' || p.type === 'buzzer') p.active = false;
-      if (p.type === 'servo') p.angle = 0;
-    }
-    for (const r of labCircuit.rules || []) {
-      const inp = partsById.get(r.inputId);
-      const tgt = partsById.get(r.targetId);
-      if (!inp || !tgt) continue;
-      const val =
-        inp.type === 'button'
-          ? inp.pressed
-            ? 1
-            : 0
-          : inp.type === 'sensor'
-            ? inp.triggered
-              ? 1
-              : 0
-            : Number(inp.value ?? 0);
-      const cond = r.op === '>' ? val > Number(r.threshold) : r.op === '<' ? val < Number(r.threshold) : val === Number(r.threshold);
-      if (cond) {
-        if (r.action === 'blink') tgt.active = labBlinkPhase;
-        else if (r.action === 'on') tgt.active = true;
-        else if (r.action === 'angle90') tgt.angle = 90;
+  function renderLabWiringAndGuide(wiring, guide, tickMode) {
+    const banner = el('labWiringBanner');
+    if (banner && wiring) {
+      const errs = wiring.errors || [];
+      const warns = wiring.warnings || [];
+      if (errs.length === 0 && warns.length === 0) {
+        banner.hidden = true;
+      } else {
+        banner.hidden = false;
+        banner.className = `lab-wiring-banner${errs.length ? ' has-errors' : ''}`;
+        const items = [...errs.map((e) => `Error: ${e.message}`), ...warns.map((w) => `Warning: ${w.message}`)];
+        const firstFix = errs.find((e) => e.fixCommand) || warns.find((w) => w.fixField);
+        banner.innerHTML = `
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+            <strong>Wiring Checker (${errs.length} error, ${warns.length} warning)</strong>
+            <button type="button" class="quiet-chip" id="labExplainFixWiringBtn">Explain &amp; Fix</button>
+          </div>
+          ${items.map((txt) => `<div>• ${escapeHtml(txt)}</div>`).join('')}
+        `;
+        el('labExplainFixWiringBtn')?.addEventListener('click', () => {
+          const msg = items.join(' | ');
+          if (firstFix?.fixCommand) {
+            if (window.confirm(`Wiring issue: ${msg}\n\nProposed fix: "${firstFix.fixCommand}". Apply now?`)) {
+              runLabCommand(firstFix.fixCommand);
+            }
+          } else {
+            appendLabLog('Agent', `Wiring explanation: ${msg} — open the component inspector or tell me which pin/resistor to update.`);
+          }
+        });
       }
     }
-    const summaryKey = (labCircuit.parts || [])
-      .map((p) => `${p.id}:${p.type === 'temp' ? p.value : p.type === 'servo' ? p.angle : p.active || p.pressed || p.triggered ? 1 : 0}`)
-      .join('|');
-    if (summaryKey !== labLastSerialKey) {
-      labLastSerialKey = summaryKey;
-      const tempP = (labCircuit.parts || []).find((p) => p.type === 'temp');
-      const ledP = (labCircuit.parts || []).find((p) => p.type === 'led');
-      appendLabSerial(
-        `${tempP ? `TEMP=${tempP.value}°C ` : ''}${ledP ? `LED(${ledP.pin})=${ledP.active ? 'HIGH' : 'LOW'}` : ''}`.trim()
-      );
+
+    const guidePanel = el('labGuidePanel');
+    if (guidePanel && guide) {
+      const bomHtml = (guide.bom || []).map((b) => `<li>${escapeHtml(b)}</li>`).join('') || '<li>No parts placed yet.</li>';
+      const stepsHtml = (guide.steps || []).map((s) => `<li>${escapeHtml(s)}</li>`).join('') || '<li>Add parts to see wiring steps.</li>';
+      guidePanel.innerHTML = `
+        <div><strong>Parts List (BOM)</strong><ul style="margin:4px 0 0 16px;padding:0">${bomHtml}</ul></div>
+        <div><strong>Wiring Steps</strong><ol style="margin:4px 0 0 16px;padding:0">${stepsHtml}</ol></div>
+      `;
     }
-    renderCircuitBoard();
+
+    const st = el('labSimStatus');
+    if (st) {
+      if (labHwVerified) {
+        st.textContent = 'Verified on Hardware';
+        st.className = 'status-pill verified';
+      } else if (wiring && wiring.errors?.length) {
+        st.textContent = 'Wiring Warning';
+        st.className = 'status-pill failed';
+      } else if (!labRunning) {
+        st.textContent = 'Paused';
+        st.className = 'status-pill simulated';
+      } else if (tickMode === 'firmware' || tickMode === 'rules') {
+        st.textContent = 'Tested in Simulation';
+        st.className = 'status-pill verified';
+      } else {
+        st.textContent = 'Drafted';
+        st.className = 'status-pill simulated';
+      }
+    }
+  }
+
+  async function evaluateCircuitTick() {
+    if (!labCircuit || !labRunning || labTickBusy) return;
+    labTickBusy = true;
+    try {
+      labBlinkPhase = !labBlinkPhase;
+      const res = await api('/api/circuit/tick', {
+        method: 'POST',
+        body: JSON.stringify({ circuit: labCircuit, blinkPhase: labBlinkPhase }),
+      });
+      if (res.circuit?.parts) {
+        labCircuit.parts = res.circuit.parts;
+      }
+      renderLabWiringAndGuide(res.wiring, res.guide, res.tick?.mode);
+      for (const line of res.tick?.serialLines || []) {
+        appendLabSerial(line);
+      }
+      const summaryKey = (labCircuit.parts || [])
+        .map((p) => `${p.id}:${p.type === 'temp' || p.type === 'pot' ? p.value : p.type === 'servo' ? p.angle : p.active || p.pressed || p.triggered ? 1 : 0}`)
+        .join('|');
+      if (summaryKey !== labLastSerialKey) {
+        labLastSerialKey = summaryKey;
+        const tempP = (labCircuit.parts || []).find((p) => p.type === 'temp');
+        const ledP = (labCircuit.parts || []).find((p) => p.type === 'led' || p.type === 'bulb');
+        const msg = `${tempP ? `TEMP=${tempP.value}°C ` : ''}${ledP ? `${ledP.type.toUpperCase()}(${ledP.pin})=${ledP.active ? 'HIGH' : 'LOW'}` : ''}`.trim();
+        if (msg) appendLabSerial(msg);
+      }
+      if (!labDragging) renderCircuitBoard();
+    } catch {
+      // ignore transient tick errors
+    } finally {
+      labTickBusy = false;
+    }
   }
 
   async function openCircuitLab() {
@@ -4816,12 +5543,19 @@ function wireAuthEvents() {
   });
   el('labSaveWorkspaceBtn')?.addEventListener('click', async () => {
     if (!labCircuit) return;
-    const res = await api('/api/circuit/save', { method: 'POST', body: JSON.stringify({ circuit: labCircuit }) });
-    showCompletionToast('Circuit saved', (res.files || []).join(', '));
+    let res = await api('/api/circuit/save', { method: 'POST', body: JSON.stringify({ circuit: labCircuit }) });
+    if (res.needsConfirm) {
+      const ok = window.confirm(`Overwrite existing ${(res.existing || []).join(' and ')} in workspace?`);
+      if (!ok) return;
+      res = await api('/api/circuit/save', { method: 'POST', body: JSON.stringify({ circuit: labCircuit, overwrite: true }) });
+    }
+    if (res.ok) showCompletionToast('Circuit saved', (res.files || []).join(', '));
   });
   async function runLabCommand(cmdText) {
     const clean = String(cmdText || '').trim();
     if (!clean) return;
+    pushLabHistory(clean.slice(0, 28));
+    labHwVerified = false;
     appendLabLog('You', clean);
     const res = await api('/api/circuit/command', {
       method: 'POST',
@@ -4832,6 +5566,103 @@ function wireAuthEvents() {
     renderLabControls();
     evaluateCircuitTick();
   }
+  el('labFirmwarePreview')?.addEventListener('input', (e) => {
+    if (!labCircuit) return;
+    labCircuit.firmware = e.target.value;
+    labHwVerified = false;
+  });
+  el('labBeginnerBtn')?.addEventListener('click', () => {
+    labBeginnerMode = !labBeginnerMode;
+    el('labBeginnerBtn').textContent = `Beginner: ${labBeginnerMode ? 'ON' : 'OFF'}`;
+    el('labBeginnerBtn').setAttribute('aria-pressed', String(labBeginnerMode));
+    renderLabInspector();
+  });
+  el('labGuideBtn')?.addEventListener('click', () => {
+    const p = el('labGuidePanel');
+    if (p) p.hidden = !p.hidden;
+  });
+  el('labMarkVerifiedBtn')?.addEventListener('click', () => {
+    labHwVerified = !labHwVerified;
+    evaluateCircuitTick();
+  });
+  el('labHistorySelect')?.addEventListener('change', (e) => {
+    const idx = Number(e.target.value);
+    if (!Number.isInteger(idx) || !labHistory[idx]) return;
+    labCircuit = JSON.parse(JSON.stringify(labHistory[idx].snapshot));
+    labHwVerified = false;
+    renderLabControls();
+    renderLabInspector();
+    evaluateCircuitTick();
+  });
+  document.querySelectorAll('[data-lab-template]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      pushLabHistory(`Before ${btn.dataset.labTemplate}`);
+      const res = await api(`/api/circuit/template?name=${encodeURIComponent(btn.dataset.labTemplate)}`);
+      if (res.circuit) labCircuit = res.circuit;
+      labHwVerified = false;
+      appendLabLog('Template', `Loaded ${btn.textContent}`);
+      renderLabControls();
+      renderLabWiringAndGuide(res.wiring, res.guide, 'firmware');
+      evaluateCircuitTick();
+    });
+  });
+
+  // --- Coding Workstation: File Explorer, Editor & One-Click Run & Preview ---
+  let activeFePath = '';
+  async function openFileExplorer({ autoRun = false } = {}) {
+    const dlg = el('fileExplorerModal');
+    if (!dlg) return;
+    dlg.showModal();
+    const listEl = el('feFileList');
+    if (listEl) {
+      listEl.innerHTML = '<div class="mono" style="font-size:11.5px;color:var(--text-muted)">Loading files…</div>';
+      try {
+        const res = await api('/api/files/list');
+        listEl.innerHTML = '';
+        for (const rel of res.files || []) {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = `fe-file-item mono${activeFePath === rel ? ' active' : ''}`;
+          btn.textContent = rel;
+          btn.addEventListener('click', async () => {
+            const fRes = await api(`/api/files/read?path=${encodeURIComponent(rel)}`);
+            activeFePath = fRes.path;
+            if (el('feActivePath')) el('feActivePath').textContent = activeFePath;
+            if (el('feEditor')) el('feEditor').value = fRes.content || '';
+            if (el('feSaveFileBtn')) el('feSaveFileBtn').disabled = false;
+            listEl.querySelectorAll('.fe-file-item').forEach((x) => x.classList.toggle('active', x.textContent === rel));
+          });
+          listEl.appendChild(btn);
+        }
+      } catch (err) {
+        listEl.innerHTML = `<div class="inline-error">${escapeHtml(err.message)}</div>`;
+      }
+    }
+    if (autoRun) el('feRunTestsBtn')?.click();
+  }
+  el('openFilesBtn')?.addEventListener('click', () => openFileExplorer({ autoRun: false }));
+  el('runPreviewBtn')?.addEventListener('click', () => openFileExplorer({ autoRun: true }));
+  el('feSaveFileBtn')?.addEventListener('click', async () => {
+    if (!activeFePath || !el('feEditor')) return;
+    await api('/api/files/write', {
+      method: 'POST',
+      body: JSON.stringify({ path: activeFePath, content: el('feEditor').value }),
+    });
+    showCompletionToast('Saved file', activeFePath);
+  });
+  el('feRunTestsBtn')?.addEventListener('click', async () => {
+    const outEl = el('feRunOutput');
+    if (outEl) {
+      outEl.hidden = false;
+      outEl.textContent = 'Running workspace tests…';
+    }
+    try {
+      const res = await api('/api/workspace/run', { method: 'POST', body: '{}' });
+      if (outEl) outEl.textContent = `$ ${res.command} (exit ${res.exitCode})\n${res.output || ''}`;
+    } catch (err) {
+      if (outEl) outEl.textContent = `Run error: ${err.message}`;
+    }
+  });
   el('labCommandForm')?.addEventListener('submit', async (e) => {
     e.preventDefault();
     const inp = el('labCommandInput');
@@ -4843,6 +5674,210 @@ function wireAuthEvents() {
   document.querySelectorAll('[data-lab-cmd]').forEach((btn) => {
     btn.addEventListener('click', () => runLabCommand(btn.dataset.labCmd));
   });
+
+  function clientToLabSvg(clientX, clientY) {
+    const svg = el('labBoardStage')?.querySelector('svg');
+    if (!svg) return { x: 320, y: 165 };
+    const rect = svg.getBoundingClientRect();
+    if (!rect.width || !rect.height) return { x: 320, y: 165 };
+    return {
+      x: ((clientX - rect.left) / rect.width) * 640,
+      y: ((clientY - rect.top) / rect.height) * 330,
+    };
+  }
+
+  function addDeviceToCircuit(kind, id, label, svgX, svgY) {
+    if (!labCircuit) {
+      labCircuit = { board: '', boardPos: { x: 250, y: 95 }, parts: [], rules: [], firmware: '' };
+    }
+    if (kind === 'board') {
+      labCircuit.board = id;
+      if (svgX != null && svgY != null) {
+        labCircuit.boardPos = {
+          x: Math.max(8, Math.min(490, Math.round(svgX - 70))),
+          y: Math.max(12, Math.min(210, Math.round(svgY - 55))),
+        };
+      }
+      appendLabLog('You', `Placed board: ${id}`);
+    } else {
+      const parts = labCircuit.parts || (labCircuit.parts = []);
+      const usedPins = new Set(parts.map((p) => p.pin));
+      const netIfaces = { router: 'Gi0/0', switch: 'Fa0/1', l3switch: 'Gi0/1', hub: 'Eth0', ap: 'WLAN0', firewall: 'Eth0', server: 'NIC0', pc: 'Eth0', printer: 'Eth0', ipphone: 'SW/PC', cloud: 'WAN', modem: 'PON0' };
+      const isNetKind = Boolean(netIfaces[kind]);
+      const pinPool = ['D2', 'D3', 'D4', 'D5', 'D6', 'D7', 'D8', 'D9', 'A0', 'A1', 'GPIO12', 'GPIO13'];
+      const pin = isNetKind ? netIfaces[kind] : kind === 'lcd' ? 'I2C 0x27' : kind === 'oled' ? 'I2C 0x3C' : (pinPool.find((p) => !usedPins.has(p)) || `D${parts.length + 2}`);
+      const slots = [
+        { x: 60, y: 55 },
+        { x: 60, y: 205 },
+        { x: 485, y: 55 },
+        { x: 485, y: 205 },
+        { x: 272, y: 245 },
+      ];
+      const fallback = slots[parts.length % slots.length];
+      const px = svgX != null ? Math.max(8, Math.min(536, Math.round(svgX - 48))) : fallback.x;
+      const py = svgY != null ? Math.max(8, Math.min(260, Math.round(svgY - 31))) : fallback.y;
+      const uid = `${id}${parts.length + 1}`;
+      const part = { id: uid, type: kind, label: label || id, pin, x: px, y: py };
+      if (kind === 'led') {
+        part.color = '#ff5a4f';
+        part.active = false;
+      } else if (kind === 'temp') {
+        part.value = 24;
+      } else if (kind === 'pot') {
+        part.value = 50;
+      } else if (kind === 'button') {
+        part.pressed = false;
+      } else if (kind === 'sensor') {
+        part.triggered = false;
+      } else if (kind === 'servo') {
+        part.angle = 0;
+      } else if (isNetKind || kind === 'lcd' || kind === 'oled') {
+        part.active = true;
+      } else {
+        part.active = false;
+      }
+      parts.push(part);
+      labSelected = { kind: 'part', id: part.id };
+      appendLabLog('You', `Added ${part.label} on ${pin}`);
+    }
+    if (kind === 'board') labSelected = { kind: 'board' };
+    renderLabControls();
+    renderLabInspector();
+    renderCircuitBoard();
+  }
+
+  el('labViewModeBtn')?.addEventListener('click', () => {
+    labView3D = !labView3D;
+    el('labViewModeBtn').textContent = labView3D ? '3D View' : '2D View';
+    if (!labView3D && lab3d) {
+      lab3d.dispose();
+      lab3d = null;
+    }
+    renderCircuitBoard();
+  });
+
+  el('labExportSvgBtn')?.addEventListener('click', () => {
+    const svgEl = el('labBoardStage')?.querySelector('svg');
+    if (!svgEl) return;
+    const xml = new XMLSerializer().serializeToString(svgEl);
+    const blob = new Blob([xml], { type: 'image/svg+xml;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `kestryn-diagram-${Date.now()}.svg`;
+    a.click();
+    URL.revokeObjectURL(url);
+    showCompletionToast('Diagram exported', 'Saved SVG for research/documentation.');
+  });
+
+  el('labClearBtn')?.addEventListener('click', () => {
+    labCircuit = {
+      board: '',
+      boardPos: { x: 250, y: 95 },
+      boardConfig: {},
+      parts: [],
+      rules: [],
+      firmware: '// Clean slate — drag a board & parts onto the canvas, or tell the agent what to build.',
+    };
+    labSelected = null;
+    labLastSerialKey = '';
+    appendLabLog('System', 'Cleared canvas to clean slate.');
+    renderLabControls();
+    renderLabInspector();
+    renderCircuitBoard();
+  });
+
+  el('labDeviceTray')?.querySelectorAll('.lab-device-chip').forEach((chip) => {
+    chip.addEventListener('dragstart', (e) => {
+      if (!e.dataTransfer) return;
+      e.dataTransfer.effectAllowed = 'copy';
+      e.dataTransfer.setData(
+        'application/json',
+        JSON.stringify({
+          kind: chip.dataset.deviceKind,
+          id: chip.dataset.deviceId,
+          label: chip.dataset.deviceLabel || chip.dataset.deviceId,
+        })
+      );
+    });
+    chip.addEventListener('click', () => {
+      addDeviceToCircuit(
+        chip.dataset.deviceKind,
+        chip.dataset.deviceId,
+        chip.dataset.deviceLabel || chip.dataset.deviceId
+      );
+    });
+  });
+
+  const stageEl = el('labBoardStage');
+  if (stageEl) {
+    stageEl.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+      stageEl.classList.add('drag-over');
+    });
+    stageEl.addEventListener('dragleave', () => {
+      stageEl.classList.remove('drag-over');
+    });
+    stageEl.addEventListener('drop', (e) => {
+      e.preventDefault();
+      stageEl.classList.remove('drag-over');
+      const raw = e.dataTransfer?.getData('application/json');
+      if (!raw) return;
+      try {
+        const item = JSON.parse(raw);
+        const pt = clientToLabSvg(e.clientX, e.clientY);
+        addDeviceToCircuit(item.kind, item.id, item.label, pt.x, pt.y);
+      } catch {
+        // ignore invalid drop payload
+      }
+    });
+    stageEl.addEventListener('pointerdown', (e) => {
+      if (!labCircuit) return;
+      const boardNode = e.target.closest?.('[data-drag-board]');
+      const partNode = e.target.closest?.('[data-drag-part]');
+      if (!boardNode && !partNode) return;
+      const pt = clientToLabSvg(e.clientX, e.clientY);
+      if (boardNode) {
+        const bp = labCircuit.boardPos || (labCircuit.boardPos = { x: 250, y: 95 });
+        labDragging = { kind: 'board', offX: pt.x - bp.x, offY: pt.y - bp.y, startX: pt.x, startY: pt.y, moved: false };
+      } else if (partNode) {
+        const part = (labCircuit.parts || []).find((p) => p.id === partNode.dataset.dragPart);
+        if (!part) return;
+        const px = Number.isFinite(Number(part.x)) ? Number(part.x) : 60;
+        const py = Number.isFinite(Number(part.y)) ? Number(part.y) : 55;
+        labDragging = { kind: 'part', part, offX: pt.x - px, offY: pt.y - py, startX: pt.x, startY: pt.y, moved: false };
+      }
+    });
+    window.addEventListener('pointermove', (e) => {
+      if (!labDragging || !labCircuit) return;
+      const pt = clientToLabSvg(e.clientX, e.clientY);
+      if (Math.hypot(pt.x - labDragging.startX, pt.y - labDragging.startY) > 4) {
+        labDragging.moved = true;
+      }
+      if (!labDragging.moved) return;
+      if (labDragging.kind === 'board') {
+        labCircuit.boardPos = {
+          x: Math.max(8, Math.min(490, Math.round(pt.x - labDragging.offX))),
+          y: Math.max(12, Math.min(210, Math.round(pt.y - labDragging.offY))),
+        };
+      } else if (labDragging.kind === 'part' && labDragging.part) {
+        labDragging.part.x = Math.max(8, Math.min(536, Math.round(pt.x - labDragging.offX)));
+        labDragging.part.y = Math.max(8, Math.min(260, Math.round(pt.y - labDragging.offY)));
+      }
+      renderCircuitBoard();
+    });
+    window.addEventListener('pointerup', () => {
+      if (labDragging && !labDragging.moved) {
+        labSelected = labDragging.kind === 'board'
+          ? { kind: 'board' }
+          : { kind: 'part', id: labDragging.part.id };
+        renderLabInspector();
+        renderCircuitBoard();
+      }
+      labDragging = null;
+    });
+  }
 }
 
 async function init() {

@@ -16,7 +16,15 @@ import { extractGitHubUrls, installPluginFromSource } from '../src/core/plugins.
 import { HIGH_CALIBER_PREAMBLE, PRESET_AGENTS } from '../src/core/presets.js';
 import { buildContextMessages, deterministicSummary } from '../src/core/context.js';
 import { applySimulation, runSimulation } from '../src/core/simulate.js';
-import { applyCircuitCommandLocal, createDefaultCircuit, saveCircuitToWorkspace } from '../src/core/circuit.js';
+import {
+  applyCircuitCommandLocal,
+  buildPartsAndWiringGuide,
+  checkCircuitWiring,
+  createDefaultCircuit,
+  evaluateFirmwareTick,
+  getCircuitTemplate,
+  saveCircuitToWorkspace,
+} from '../src/core/circuit.js';
 
 function makeTempDirs() {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'mausbot-test-'));
@@ -2128,7 +2136,12 @@ test('multi-select domains persist and sandbox simulation isolates edits until 1
     // Real workspace is untouched before applySimulation
     assert.equal(fs.readFileSync(path.join(workspaceRoot, 'hello.txt'), 'utf8'), 'before');
 
-    const applied = applySimulation(sim.simId);
+    // Editing after simulation must block Apply to protect newer work
+    fs.writeFileSync(path.join(workspaceRoot, 'hello.txt'), 'newer-user-edit', 'utf8');
+    assert.throws(() => applySimulation(sim.simId), /Workspace changed after simulation/);
+    assert.equal(fs.readFileSync(path.join(workspaceRoot, 'hello.txt'), 'utf8'), 'newer-user-edit');
+
+    const applied = applySimulation(sim.simId, { force: true });
     assert.deepEqual(applied.appliedFiles, ['hello.txt']);
     assert.equal(fs.readFileSync(path.join(workspaceRoot, 'hello.txt'), 'utf8'), 'after-sim');
   } finally {
@@ -2146,13 +2159,51 @@ test('circuit lab applies real-time commands and saves circuit.json + sketch.ino
     const led = circuit.parts.find((p) => p.type === 'led');
     assert.equal(led.color, '#7fb069');
     assert.ok(circuit.rules.some((r) => r.threshold === 32));
+    assert.ok(circuit.firmware.includes('pinMode(') && circuit.firmware.includes('digitalWrite('));
     assert.ok(summary.length > 0);
+
+    const belowRes = applyCircuitCommandLocal(initial, 'Blink LED when temp is below 20C');
+    assert.ok(belowRes.circuit.rules.some((r) => r.op === '<' && r.threshold === 20));
+    const afterUnknownRemove = applyCircuitCommandLocal(belowRes.circuit, 'Remove the resistor');
+    assert.equal(afterUnknownRemove.circuit.parts.length, belowRes.circuit.parts.length);
 
     const saved = saveCircuitToWorkspace(workspaceRoot, circuit);
     assert.deepEqual(saved.files, ['circuit.json', 'sketch.ino']);
     assert.equal(fs.existsSync(path.join(workspaceRoot, 'circuit.json')), true);
     assert.equal(fs.existsSync(path.join(workspaceRoot, 'sketch.ino')), true);
+
+    const secondSave = saveCircuitToWorkspace(workspaceRoot, circuit);
+    assert.equal(secondSave.needsConfirm, true);
+    const forcedSave = saveCircuitToWorkspace(workspaceRoot, circuit, { overwrite: true });
+    assert.equal(forcedSave.ok, true);
   } finally {
     fs.rmSync(base, { recursive: true, force: true });
   }
+});
+
+test('firmware interpreter runs sketch.ino, wiring checker detects conflicts, and templates build BOM', () => {
+  const tpl = getCircuitTemplate('temperature-alarm');
+  assert.equal(tpl.board, 'Arduino Uno');
+  const temp = tpl.parts.find((p) => p.type === 'temp');
+  const led = tpl.parts.find((p) => p.type === 'led');
+  assert.ok(temp && led);
+
+  temp.value = 35;
+  const tickHigh = evaluateFirmwareTick(tpl, { blinkPhase: true });
+  assert.equal(tickHigh.mode, 'firmware');
+  assert.equal(led.active, true);
+
+  temp.value = 22;
+  evaluateFirmwareTick(tpl, { blinkPhase: true });
+  assert.equal(led.active, false);
+
+  const guide = buildPartsAndWiringGuide(tpl);
+  assert.ok(guide.bom.length >= 3 && guide.steps.length >= 2);
+
+  // Pin conflict + missing resistor detection
+  led.pin = temp.pin;
+  const check = checkCircuitWiring(tpl);
+  assert.equal(check.ok, false);
+  assert.ok(check.errors.some((e) => /Pin conflict/i.test(e.message)));
+  assert.ok(check.warnings.some((w) => /resistor/i.test(w.message)));
 });

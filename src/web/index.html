@@ -172,6 +172,8 @@
           </div>
 
           <button id="toggleCircuitLabBtn" type="button" class="subtle-btn" title="Open Circuit Lab (Live Electronics Simulator)" hidden>Circuit Lab</button>
+          <button id="openFilesBtn" type="button" class="subtle-btn" title="Workspace file explorer & editor">Files</button>
+          <button id="runPreviewBtn" type="button" class="subtle-btn" title="One-click run tests & preview logs">Run &amp; Preview</button>
           <button id="openGitDiffBtn" type="button" class="subtle-btn" title="Git status & diff (/review)">Git</button>
           <button id="toggleTerminalBtn" type="button" class="subtle-btn" title="Toggle terminal drawer (Ctrl+J)">Terminal</button>
 
@@ -264,12 +266,14 @@
               </div>
             </div>
             <div class="lab-presets">
-              <button type="button" class="quiet-chip" data-lab-cmd="Blink red LED when temperature exceeds 30C">Blink LED &gt; 30°C</button>
+              <button type="button" class="quiet-chip" data-lab-template="temperature-alarm">Template: Temp Alarm</button>
+              <button type="button" class="quiet-chip" data-lab-template="plant-watering">Template: Plant Watering</button>
+              <button type="button" class="quiet-chip" data-lab-template="motion-light">Template: Motion Light</button>
               <button type="button" class="quiet-chip" data-lab-cmd="Add push button on GPIO 4 to sound buzzer">Button → Buzzer</button>
               <button type="button" class="quiet-chip" data-lab-cmd="Add micro servo that rotates to 90 degrees when temp > 35C">Servo &gt; 35°C</button>
             </div>
             <div id="labLogList" class="lab-log-list" aria-live="polite"></div>
-            <pre id="labFirmwarePreview" class="lab-firmware mono"></pre>
+            <textarea id="labFirmwarePreview" class="lab-firmware mono" rows="7" spellcheck="false" aria-label="Firmware sketch.ino editor"></textarea>
             <form id="labCommandForm" class="lab-command-form">
               <label for="labCommandInput" class="sr-only">Circuit command</label>
               <input id="labCommandInput" class="input-control" type="text" placeholder="Tell the agent what to wire or change in real time…" autocomplete="off" />
@@ -278,15 +282,74 @@
           </div>
 
           <div class="lab-pane lab-sim-pane" id="labSimPane">
-            <div class="lab-head">
-              <strong>Live Circuit Simulation</strong>
-              <div style="display:flex;gap:6px;align-items:center">
-                <span id="labSimStatus" class="status-pill verified">Running</span>
+            <div class="lab-head" style="flex-wrap:wrap">
+              <strong>Firmware Simulator <span style="font-weight:400;font-size:11.5px;color:var(--text-muted)">(Arduino C++ + Wiring Checker)</span></strong>
+              <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+                <span id="labSimStatus" class="status-pill">Drafted</span>
+                <button type="button" id="labMarkVerifiedBtn" class="quiet-chip" title="Confirm you verified this circuit on physical hardware">Mark HW Verified</button>
+                <button type="button" id="labBeginnerBtn" class="quiet-chip" aria-pressed="true" title="Toggle plain-English explanations">Beginner: ON</button>
+                <button type="button" id="labGuideBtn" class="quiet-chip" title="Show parts list and wiring steps">Parts &amp; Wiring</button>
+                <select id="labHistorySelect" class="quiet-chip" aria-label="Restore earlier circuit version" title="Restore earlier version">
+                  <option value="">History (0)</option>
+                </select>
+                <button type="button" id="labViewModeBtn" class="quiet-chip" title="Toggle 3D isometric vs 2D schematic">3D View</button>
+                <button type="button" id="labExportSvgBtn" class="quiet-chip" title="Download SVG diagram for research">Export SVG</button>
                 <button type="button" id="labToggleRunBtn" class="quiet-chip">Pause</button>
+                <button type="button" id="labClearBtn" class="quiet-chip">Clear</button>
               </div>
             </div>
+            <div id="labWiringBanner" class="lab-wiring-banner" hidden></div>
+            <div id="labGuidePanel" class="lab-guide-panel" hidden></div>
             <div id="labBoardStage" class="lab-board-stage"></div>
+            <div id="labDeviceTray" class="lab-device-tray" aria-label="Device palette">
+              <div class="lab-tray-group">
+                <span class="lab-tray-label">Boards</span>
+                <button type="button" class="lab-device-chip" draggable="true" data-device-kind="board" data-device-id="Arduino Uno">Arduino Uno</button>
+                <button type="button" class="lab-device-chip" draggable="true" data-device-kind="board" data-device-id="Arduino Mega 2560">Arduino Mega</button>
+                <button type="button" class="lab-device-chip" draggable="true" data-device-id="ESP32-DevKit" data-device-kind="board">ESP32-DevKit</button>
+                <button type="button" class="lab-device-chip" draggable="true" data-device-kind="board" data-device-id="Arduino Nano">Arduino Nano</button>
+                <button type="button" class="lab-device-chip" draggable="true" data-device-kind="board" data-device-id="Raspberry Pi Pico">Pi Pico</button>
+                <button type="button" class="lab-device-chip" draggable="true" data-device-kind="board" data-device-id="STM32 BluePill">STM32 BluePill</button>
+              </div>
+              <div class="lab-tray-group">
+                <span class="lab-tray-label">Sensors</span>
+                <button type="button" class="lab-device-chip" draggable="true" data-device-kind="sensor" data-device-id="ir" data-device-label="IR Sensor">IR Sensor</button>
+                <button type="button" class="lab-device-chip" draggable="true" data-device-kind="temp" data-device-id="temp" data-device-label="DHT11/22 Temp">Temp Sensor</button>
+                <button type="button" class="lab-device-chip" draggable="true" data-device-kind="sensor" data-device-id="ultrasonic" data-device-label="HC-SR04 Ultrasonic">Ultrasonic</button>
+                <button type="button" class="lab-device-chip" draggable="true" data-device-kind="sensor" data-device-id="pir" data-device-label="PIR Motion">PIR Motion</button>
+                <button type="button" class="lab-device-chip" draggable="true" data-device-kind="sensor" data-device-id="ldr" data-device-label="LDR Light">LDR Light</button>
+                <button type="button" class="lab-device-chip" draggable="true" data-device-kind="sensor" data-device-id="mq2" data-device-label="MQ-2 Gas">MQ-2 Gas</button>
+                <button type="button" class="lab-device-chip" draggable="true" data-device-kind="button" data-device-id="button" data-device-label="Push Button">Push Button</button>
+                <button type="button" class="lab-device-chip" draggable="true" data-device-kind="pot" data-device-id="pot" data-device-label="Potentiometer">Potentiometer</button>
+              </div>
+              <div class="lab-tray-group">
+                <span class="lab-tray-label">Outputs</span>
+                <button type="button" class="lab-device-chip" draggable="true" data-device-kind="led" data-device-id="led" data-device-label="LED">LED</button>
+                <button type="button" class="lab-device-chip" draggable="true" data-device-kind="bulb" data-device-id="bulb" data-device-label="Bulb / Relay">Bulb / Relay</button>
+                <button type="button" class="lab-device-chip" draggable="true" data-device-kind="buzzer" data-device-id="buzzer" data-device-label="Piezo Buzzer">Piezo Buzzer</button>
+                <button type="button" class="lab-device-chip" draggable="true" data-device-kind="servo" data-device-id="servo" data-device-label="SG90 Servo">Micro Servo</button>
+                <button type="button" class="lab-device-chip" draggable="true" data-device-kind="motor" data-device-id="motor" data-device-label="DC Motor">DC Motor</button>
+                <button type="button" class="lab-device-chip" draggable="true" data-device-kind="lcd" data-device-id="lcd" data-device-label="16x2 LCD">16x2 LCD</button>
+                <button type="button" class="lab-device-chip" draggable="true" data-device-kind="oled" data-device-id="oled" data-device-label="0.96 OLED">0.96&quot; OLED</button>
+              </div>
+              <div class="lab-tray-group">
+                <span class="lab-tray-label">Network</span>
+                <button type="button" class="lab-device-chip" draggable="true" data-device-kind="router" data-device-id="router" data-device-label="Cisco Router">Router</button>
+                <button type="button" class="lab-device-chip" draggable="true" data-device-kind="switch" data-device-id="switch" data-device-label="L2 Switch">L2 Switch</button>
+                <button type="button" class="lab-device-chip" draggable="true" data-device-kind="l3switch" data-device-id="l3switch" data-device-label="L3 Switch">L3 Switch</button>
+                <button type="button" class="lab-device-chip" draggable="true" data-device-kind="hub" data-device-id="hub" data-device-label="Ethernet Hub">Hub</button>
+                <button type="button" class="lab-device-chip" draggable="true" data-device-kind="ap" data-device-id="ap" data-device-label="Access Point">Access Point</button>
+                <button type="button" class="lab-device-chip" draggable="true" data-device-kind="firewall" data-device-id="firewall" data-device-label="Firewall">Firewall</button>
+                <button type="button" class="lab-device-chip" draggable="true" data-device-kind="server" data-device-id="server" data-device-label="App Server">Server</button>
+                <button type="button" class="lab-device-chip" draggable="true" data-device-kind="pc" data-device-id="pc" data-device-label="PC Host">PC / Host</button>
+                <button type="button" class="lab-device-chip" draggable="true" data-device-kind="printer" data-device-id="printer" data-device-label="Net Printer">Printer</button>
+                <button type="button" class="lab-device-chip" draggable="true" data-device-kind="ipphone" data-device-id="ipphone" data-device-label="IP Phone">IP Phone</button>
+                <button type="button" class="lab-device-chip" draggable="true" data-device-kind="cloud" data-device-id="cloud" data-device-label="WAN Cloud">WAN Cloud</button>
+                <button type="button" class="lab-device-chip" draggable="true" data-device-kind="modem" data-device-id="modem" data-device-label="Fiber Modem">Modem</button>
+              </div>
+            </div>
             <div id="labControlsBar" class="lab-controls-bar"></div>
+            <div id="labInspector" class="lab-inspector" hidden></div>
             <div id="labSerialMonitor" class="lab-serial mono" aria-live="off"></div>
           </div>
         </section>
@@ -696,64 +759,90 @@
   </dialog>
 
   <dialog id="commandPaletteModal" class="modal" aria-labelledby="commandPaletteTitle">
-    <div class="modal-head">
-      <h2 id="commandPaletteTitle">Search &amp; Command Palette</h2>
-      <button type="button" class="icon-btn" data-close-modal="commandPaletteModal" aria-label="Close">
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6L6 18M6 6l12 12"/></svg>
-      </button>
-    </div>
-    <div class="modal-body" style="display:flex;flex-direction:column;gap:10px">
-      <label for="paletteSearchInput" class="sr-only">Search conversations, messages, agents, and commands</label>
-      <input
-        id="paletteSearchInput"
-        class="input-control"
-        type="search"
-        placeholder="Search conversations, messages, agents, or /commands…"
-        autocomplete="off"
-      />
-      <div id="paletteResults" role="listbox" style="max-height:360px;overflow-y:auto;display:flex;flex-direction:column;gap:4px"></div>
+    <div class="modal-card">
+      <div class="modal-head">
+        <h2 id="commandPaletteTitle">Search &amp; Command Palette</h2>
+        <button type="button" class="icon-btn" data-close-modal="commandPaletteModal" aria-label="Close">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6L6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+      <div class="form-stack">
+        <label for="paletteSearchInput" class="sr-only">Search conversations, messages, agents, and commands</label>
+        <input
+          id="paletteSearchInput"
+          class="input-control"
+          type="search"
+          placeholder="Search conversations, messages, agents, or /commands…"
+          autocomplete="off"
+        />
+        <div id="paletteResults" role="listbox" style="max-height:360px;overflow-y:auto;display:flex;flex-direction:column;gap:4px"></div>
+      </div>
     </div>
   </dialog>
 
-  <dialog id="domainModal" class="modal" aria-labelledby="domainModalTitle">
-    <div class="modal-head">
-      <h2 id="domainModalTitle">Choose Your Domains</h2>
-      <button type="button" class="icon-btn" data-close-modal="domainModal" aria-label="Close">
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6L6 18M6 6l12 12"/></svg>
-      </button>
-    </div>
-    <div class="modal-body" style="display:flex;flex-direction:column;gap:12px">
-      <p style="margin:0;color:var(--text-secondary);font-size:13px">Select your domains and drag (or use ↑/↓) to set priority. <strong>#1 opens automatically</strong> when Kestryn starts.</p>
-      <div id="domainPriorityList" style="display:flex;flex-direction:column;gap:8px">
+  <dialog id="domainModal" class="modal domain-modal" aria-labelledby="domainModalTitle">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h2 id="domainModalTitle">Choose Your Domains</h2>
+        <button type="button" class="icon-btn domain-close-btn" data-close-modal="domainModal" aria-label="Close">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6L6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+      <p class="domain-modal-sub">Select your active divisions and drag (or use ↑ / ↓) to set startup priority. <strong>#1 opens automatically</strong> when Kestryn launches.</p>
+      <div id="domainPriorityList" class="domain-priority-list">
         <div class="domain-drag-row" draggable="true" data-domain="coding">
-          <span class="mono domain-rank" style="color:var(--accent);font-weight:700">#1</span>
-          <span aria-hidden="true" style="color:var(--text-muted);user-select:none">⋮⋮</span>
+          <span class="mono domain-rank">#1</span>
+          <span class="domain-grip" aria-hidden="true">⋮⋮</span>
           <input type="checkbox" name="domainChoice" value="coding" checked aria-label="Enable Software and Coding" />
-          <div style="min-width:0">
+          <div class="domain-info">
             <strong>Software &amp; Coding</strong>
-            <div style="font-size:12px;color:var(--text-secondary)">Repo editing, multi-agent debates, Git diffs, Undo checkpoints, and sandboxed test simulation.</div>
+            <div class="domain-desc">Repo editing, multi-agent debates, Git diffs, Undo checkpoints, and sandboxed test simulation.</div>
           </div>
-          <div style="display:flex;gap:4px">
-            <button type="button" class="quiet-chip domain-move-up" aria-label="Move up">↑</button>
-            <button type="button" class="quiet-chip domain-move-down" aria-label="Move down">↓</button>
+          <div class="domain-move-group">
+            <button type="button" class="domain-move-btn domain-move-up" aria-label="Move up" title="Move up">↑</button>
+            <button type="button" class="domain-move-btn domain-move-down" aria-label="Move down" title="Move down">↓</button>
           </div>
         </div>
         <div class="domain-drag-row" draggable="true" data-domain="electronics">
-          <span class="mono domain-rank" style="color:var(--accent);font-weight:700">#2</span>
-          <span aria-hidden="true" style="color:var(--text-muted);user-select:none">⋮⋮</span>
+          <span class="mono domain-rank">#2</span>
+          <span class="domain-grip" aria-hidden="true">⋮⋮</span>
           <input type="checkbox" name="domainChoice" value="electronics" aria-label="Enable Electronics and Embedded" />
-          <div style="min-width:0">
-            <strong>Electronics &amp; Embedded</strong>
-            <div style="font-size:12px;color:var(--text-secondary)">Opens directly in Circuit Lab: real-time ESP32/Arduino simulation, firmware &amp; live controls.</div>
+          <div class="domain-info">
+            <strong>Electronics &amp; Networking</strong>
+            <div class="domain-desc">Circuit Lab: real-time 3D Arduino/ESP32/STM32 simulation, Packet Tracer networking &amp; firmware.</div>
           </div>
-          <div style="display:flex;gap:4px">
-            <button type="button" class="quiet-chip domain-move-up" aria-label="Move up">↑</button>
-            <button type="button" class="quiet-chip domain-move-down" aria-label="Move down">↓</button>
+          <div class="domain-move-group">
+            <button type="button" class="domain-move-btn domain-move-up" aria-label="Move up" title="Move up">↑</button>
+            <button type="button" class="domain-move-btn domain-move-down" aria-label="Move down" title="Move down">↓</button>
           </div>
         </div>
       </div>
-      <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:4px">
-        <button type="button" id="saveDomainsBtn" class="primary-btn">Save &amp; Continue</button>
+      <div class="domain-modal-foot">
+        <span class="domain-foot-hint">Switch divisions anytime from the sidebar.</span>
+        <button type="button" id="saveDomainsBtn" class="primary-btn" autofocus>Save &amp; Continue</button>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog id="fileExplorerModal" class="modal" aria-labelledby="fileExplorerTitle" style="max-width:860px;width:92vw">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h2 id="fileExplorerTitle">Workspace Files &amp; Run Preview</h2>
+        <div style="display:flex;gap:8px;align-items:center">
+          <button type="button" id="feRunTestsBtn" class="primary-btn">Run &amp; Preview</button>
+          <button type="button" id="feSaveFileBtn" class="subtle-btn" disabled>Save File</button>
+          <button type="button" class="icon-btn" data-close-modal="fileExplorerModal" aria-label="Close">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6L6 18M6 6l12 12"/></svg>
+          </button>
+        </div>
+      </div>
+      <div class="fe-grid">
+        <div id="feFileList" class="fe-file-list" role="listbox" aria-label="Workspace files"></div>
+        <div class="fe-editor-col">
+          <div id="feActivePath" class="mono" style="font-size:11.5px;color:var(--text-muted)">Select a file to view or edit…</div>
+          <textarea id="feEditor" class="textarea-control mono" rows="14" spellcheck="false" style="font-size:12px;line-height:1.45"></textarea>
+          <pre id="feRunOutput" class="lab-serial mono" style="height:120px" hidden></pre>
+        </div>
       </div>
     </div>
   </dialog>

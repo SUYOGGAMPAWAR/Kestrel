@@ -15,11 +15,19 @@ import { PRESET_AGENTS } from './core/presets.js';
 import { installPluginFromSource, installPluginsFromSource } from './core/plugins.js';
 import { detectAndSaveApiKey, detectLocalModels, verifyProvider } from './core/providers.js';
 import { buildRagIndex, queryRagIndex } from './core/rag.js';
-import { createDefaultCircuit, runCircuitCommandWithAgent, saveCircuitToWorkspace } from './core/circuit.js';
+import {
+  buildPartsAndWiringGuide,
+  checkCircuitWiring,
+  createDefaultCircuit,
+  evaluateFirmwareTick,
+  getCircuitTemplate,
+  runCircuitCommandWithAgent,
+  saveCircuitToWorkspace,
+} from './core/circuit.js';
 import { applySimulation, runSimulation } from './core/simulate.js';
 import { Store } from './core/store.js';
 import { buildOtpAuthUri, generateTotpSecret, parseCookies, verifyTotpCode } from './core/auth.js';
-import { executeShellCommand, getEditHistoryStatus, redoLastFileEdit, undoLastFileEdit } from './core/tools.js';
+import { executeShellCommand, getEditHistoryStatus, redoLastFileEdit, resolveSafePath, undoLastFileEdit, walkWorkspaceFiles } from './core/tools.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const WEB_DIR = path.join(__dirname, 'web');
@@ -952,42 +960,48 @@ export function createAppServer({ store, engine, webEdition = false } = {}) {
       }
 
       if (req.method === 'POST' && pathname === '/api/edits/undo') {
+        if (!requireDeveloper(req, res)) return;
         const out = undoLastFileEdit(appStore.state.workspaceRoot);
-        return sendJson(res, out.ok ? 200 : 400, { ...out, state: getClientState() });
+        return sendJson(res, out.ok ? 200 : 400, { ...out, state: getClientState(getRequestUser(req), req) });
       }
 
       if (req.method === 'POST' && pathname === '/api/edits/redo') {
+        if (!requireDeveloper(req, res)) return;
         const out = redoLastFileEdit(appStore.state.workspaceRoot);
-        return sendJson(res, out.ok ? 200 : 400, { ...out, state: getClientState() });
+        return sendJson(res, out.ok ? 200 : 400, { ...out, state: getClientState(getRequestUser(req), req) });
       }
 
       if (req.method === 'POST' && pathname === '/api/domains') {
+        if (!requireDeveloper(req, res)) return;
         const body = await readJsonBody(req);
         const domains = appStore.setDomains(body.domains);
-        return sendJson(res, 200, { ok: true, domains, state: getClientState() });
+        return sendJson(res, 200, { ok: true, domains, state: getClientState(getRequestUser(req), req) });
       }
 
       if (req.method === 'POST' && pathname === '/api/division') {
+        if (!requireDeveloper(req, res)) return;
         const body = await readJsonBody(req);
         try {
           const activeDivision = appStore.setActiveDivision(body.division);
-          return sendJson(res, 200, { ok: true, activeDivision, state: getClientState() });
+          return sendJson(res, 200, { ok: true, activeDivision, state: getClientState(getRequestUser(req), req) });
         } catch (err) {
           return sendJson(res, 400, { error: err.message });
         }
       }
 
       if (req.method === 'POST' && pathname === '/api/release-channel') {
+        if (!requireDeveloper(req, res)) return;
         const body = await readJsonBody(req);
         try {
           const releaseChannel = appStore.setReleaseChannel(body.channel);
-          return sendJson(res, 200, { ok: true, releaseChannel, state: getClientState() });
+          return sendJson(res, 200, { ok: true, releaseChannel, state: getClientState(getRequestUser(req), req) });
         } catch (err) {
           return sendJson(res, 400, { error: err.message });
         }
       }
 
       if (req.method === 'POST' && pathname === '/api/simulate') {
+        if (!requireDeveloper(req, res)) return;
         const body = await readJsonBody(req);
         const prompt = String(body.prompt || '').trim();
         if (!prompt) return sendJson(res, 400, { error: 'Simulation prompt is required.' });
@@ -1006,12 +1020,16 @@ export function createAppServer({ store, engine, webEdition = false } = {}) {
       }
 
       if (req.method === 'POST' && pathname === '/api/simulate/apply') {
+        if (!requireDeveloper(req, res)) return;
         const body = await readJsonBody(req);
         try {
-          const out = applySimulation(String(body.simId || '').trim());
-          return sendJson(res, 200, { ...out, state: getClientState() });
+          const out = applySimulation(String(body.simId || '').trim(), { force: Boolean(body.force) });
+          return sendJson(res, 200, { ...out, state: getClientState(getRequestUser(req), req) });
         } catch (err) {
-          return sendJson(res, 400, { error: err.message });
+          return sendJson(res, err.conflicts ? 409 : 400, {
+            error: err.message,
+            ...(err.conflicts ? { conflict: true, conflicts: err.conflicts } : {}),
+          });
         }
       }
 
@@ -1020,6 +1038,7 @@ export function createAppServer({ store, engine, webEdition = false } = {}) {
       }
 
       if (req.method === 'POST' && pathname === '/api/circuit/command') {
+        if (!requireDeveloper(req, res)) return;
         const body = await readJsonBody(req);
         const command = String(body.command || '').trim();
         if (!command) return sendJson(res, 400, { error: 'Command is required.' });
@@ -1032,15 +1051,115 @@ export function createAppServer({ store, engine, webEdition = false } = {}) {
       }
 
       if (req.method === 'POST' && pathname === '/api/circuit/save') {
+        if (!requireDeveloper(req, res)) return;
         const body = await readJsonBody(req);
         try {
           const activeCh = appStore.getActiveChannel();
+          const reqUser = getRequestUser(req);
+          if (reqUser && activeCh && !appStore.canUserAccessChannel(reqUser.id, activeCh.id)) {
+            return sendJson(res, 403, { error: 'Forbidden' });
+          }
           const ws = appStore.getChannelWorkspaceRoot(activeCh);
-          const out = saveCircuitToWorkspace(ws, body.circuit || createDefaultCircuit());
+          const out = saveCircuitToWorkspace(ws, body.circuit || createDefaultCircuit(), {
+            overwrite: Boolean(body.overwrite),
+          });
           return sendJson(res, 200, out);
         } catch (err) {
           return sendJson(res, 400, { error: err.message });
         }
+      }
+
+      if (req.method === 'POST' && pathname === '/api/circuit/tick') {
+        const body = await readJsonBody(req);
+        const circuit = body.circuit || createDefaultCircuit();
+        const tick = evaluateFirmwareTick(circuit, { blinkPhase: Boolean(body.blinkPhase) });
+        const wiring = checkCircuitWiring(circuit);
+        const guide = buildPartsAndWiringGuide(circuit);
+        return sendJson(res, 200, { circuit, tick, wiring, guide });
+      }
+
+      if (req.method === 'GET' && pathname === '/api/circuit/template') {
+        const name = url.searchParams.get('name') || '';
+        const circuit = getCircuitTemplate(name);
+        return sendJson(res, 200, {
+          circuit,
+          wiring: checkCircuitWiring(circuit),
+          guide: buildPartsAndWiringGuide(circuit),
+        });
+      }
+
+      if (req.method === 'GET' && pathname === '/api/files/list') {
+        const activeCh = appStore.getActiveChannel();
+        const ws = appStore.getChannelWorkspaceRoot(activeCh);
+        const files = walkWorkspaceFiles(ws, ws, [], 250);
+        return sendJson(res, 200, { workspaceRoot: ws, files });
+      }
+
+      if (req.method === 'GET' && pathname === '/api/files/read') {
+        const rel = url.searchParams.get('path') || '';
+        if (!rel) return sendJson(res, 400, { error: 'path is required' });
+        try {
+          const activeCh = appStore.getActiveChannel();
+          const ws = appStore.getChannelWorkspaceRoot(activeCh);
+          const { resolved, rel: safeRel } = resolveSafePath(ws, rel);
+          if (!fs.existsSync(resolved) || fs.statSync(resolved).isDirectory()) {
+            return sendJson(res, 404, { error: 'File not found' });
+          }
+          const content = fs.readFileSync(resolved, 'utf8');
+          return sendJson(res, 200, { path: safeRel, content });
+        } catch (err) {
+          return sendJson(res, 400, { error: err.message });
+        }
+      }
+
+      if (req.method === 'POST' && pathname === '/api/files/write') {
+        if (!requireDeveloper(req, res)) return;
+        const body = await readJsonBody(req);
+        try {
+          const activeCh = appStore.getActiveChannel();
+          const reqUser = getRequestUser(req);
+          if (reqUser && activeCh && !appStore.canUserAccessChannel(reqUser.id, activeCh.id)) {
+            return sendJson(res, 403, { error: 'Forbidden' });
+          }
+          const ws = appStore.getChannelWorkspaceRoot(activeCh);
+          const { resolved, rel: safeRel } = resolveSafePath(ws, String(body.path || ''));
+          fs.mkdirSync(path.dirname(resolved), { recursive: true });
+          fs.writeFileSync(resolved, String(body.content ?? ''), 'utf8');
+          return sendJson(res, 200, { ok: true, path: safeRel });
+        } catch (err) {
+          return sendJson(res, 400, { error: err.message });
+        }
+      }
+
+      if (req.method === 'POST' && pathname === '/api/workspace/run') {
+        if (!requireDeveloper(req, res)) return;
+        const activeCh = appStore.getActiveChannel();
+        const ws = appStore.getChannelWorkspaceRoot(activeCh);
+        const gov = appStore.getGovernance();
+        let cmd = '';
+        const pkgPath = path.join(ws, 'package.json');
+        if (fs.existsSync(pkgPath)) {
+          try {
+            const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
+            if (pkg.scripts?.test && !/no test specified/i.test(pkg.scripts.test)) cmd = 'npm test';
+          } catch {
+            // ignore
+          }
+        }
+        if (!cmd && fs.existsSync(path.join(ws, 'pyproject.toml'))) cmd = 'pytest';
+        if (!cmd) return sendJson(res, 400, { error: 'No test script detected in package.json or pyproject.toml.' });
+        const result = await executeShellCommand(cmd, {
+          cwd: ws,
+          timeoutMs: 45_000,
+          sandboxMode: gov.sandboxMode || 'off',
+          requireSandbox: Boolean(gov.requireSandbox),
+        });
+        return sendJson(res, 200, {
+          ok: result.exitCode === 0,
+          command: cmd,
+          exitCode: result.exitCode,
+          output: `${result.stdout || ''}\n${result.stderr || ''}`.trim().slice(-4000),
+        });
       }
 
       if (req.method === 'GET' && pathname === '/api/mindmap') {
@@ -1647,7 +1766,7 @@ export function createAppServer({ store, engine, webEdition = false } = {}) {
       if (req.method === 'GET' && pathname.startsWith('/assets/')) {
         const assetRel = pathname.replace(/^\/assets\/+/, '');
         const assetPath = path.resolve(ASSETS_DIR, assetRel);
-        if (!assetPath.startsWith(ASSETS_DIR) || !fs.existsSync(assetPath) || fs.statSync(assetPath).isDirectory()) {
+        if (!(assetPath === ASSETS_DIR || assetPath.startsWith(ASSETS_DIR + path.sep)) || !fs.existsSync(assetPath) || fs.statSync(assetPath).isDirectory()) {
           res.writeHead(404);
           res.end('Not found');
           return;
@@ -1661,7 +1780,7 @@ export function createAppServer({ store, engine, webEdition = false } = {}) {
       if (req.method === 'GET') {
         const safeRel = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '');
         const filePath = path.resolve(WEB_DIR, safeRel);
-        if (!filePath.startsWith(WEB_DIR) || !fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
+        if (!(filePath === WEB_DIR || filePath.startsWith(WEB_DIR + path.sep)) || !fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
           res.writeHead(404);
           res.end('Not found');
           return;
