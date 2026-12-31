@@ -1054,7 +1054,7 @@ export function createAppServer({ store, engine, webEdition = false } = {}) {
         if (!requireDeveloper(req, res)) return;
         const body = await readJsonBody(req);
         try {
-          const activeCh = appStore.getActiveChannel();
+          const activeCh = appStore.getChannel(appStore.state.activeChannelId);
           const reqUser = getRequestUser(req);
           if (reqUser && activeCh && !appStore.canUserAccessChannel(reqUser.id, activeCh.id)) {
             return sendJson(res, 403, { error: 'Forbidden' });
@@ -1089,7 +1089,7 @@ export function createAppServer({ store, engine, webEdition = false } = {}) {
       }
 
       if (req.method === 'GET' && pathname === '/api/files/list') {
-        const activeCh = appStore.getActiveChannel();
+        const activeCh = appStore.getChannel(appStore.state.activeChannelId);
         const ws = appStore.getChannelWorkspaceRoot(activeCh);
         const files = walkWorkspaceFiles(ws, ws, [], 250);
         return sendJson(res, 200, { workspaceRoot: ws, files });
@@ -1099,7 +1099,7 @@ export function createAppServer({ store, engine, webEdition = false } = {}) {
         const rel = url.searchParams.get('path') || '';
         if (!rel) return sendJson(res, 400, { error: 'path is required' });
         try {
-          const activeCh = appStore.getActiveChannel();
+          const activeCh = appStore.getChannel(appStore.state.activeChannelId);
           const ws = appStore.getChannelWorkspaceRoot(activeCh);
           const { resolved, rel: safeRel } = resolveSafePath(ws, rel);
           if (!fs.existsSync(resolved) || fs.statSync(resolved).isDirectory()) {
@@ -1116,7 +1116,7 @@ export function createAppServer({ store, engine, webEdition = false } = {}) {
         if (!requireDeveloper(req, res)) return;
         const body = await readJsonBody(req);
         try {
-          const activeCh = appStore.getActiveChannel();
+          const activeCh = appStore.getChannel(appStore.state.activeChannelId);
           const reqUser = getRequestUser(req);
           if (reqUser && activeCh && !appStore.canUserAccessChannel(reqUser.id, activeCh.id)) {
             return sendJson(res, 403, { error: 'Forbidden' });
@@ -1133,7 +1133,7 @@ export function createAppServer({ store, engine, webEdition = false } = {}) {
 
       if (req.method === 'POST' && pathname === '/api/workspace/run') {
         if (!requireDeveloper(req, res)) return;
-        const activeCh = appStore.getActiveChannel();
+        const activeCh = appStore.getChannel(appStore.state.activeChannelId);
         const ws = appStore.getChannelWorkspaceRoot(activeCh);
         const gov = appStore.getGovernance();
         let cmd = '';
@@ -1163,14 +1163,14 @@ export function createAppServer({ store, engine, webEdition = false } = {}) {
       }
 
       if (req.method === 'GET' && pathname === '/api/mindmap') {
-        const activeCh = appStore.getActiveChannel();
+        const activeCh = appStore.getChannel(appStore.state.activeChannelId);
         const ws = url.searchParams.get('path') || appStore.getChannelWorkspaceRoot(activeCh);
         return sendJson(res, 200, { mindmap: appStore.getProjectMindMap(ws) });
       }
 
       if (req.method === 'POST' && pathname === '/api/mindmap/rebuild') {
         const body = await readJsonBody(req);
-        const activeCh = appStore.getActiveChannel();
+        const activeCh = appStore.getChannel(appStore.state.activeChannelId);
         const ws = body.path || appStore.getChannelWorkspaceRoot(activeCh);
         return sendJson(res, 200, { mindmap: appStore.refreshProjectMindMap(ws) });
       }
