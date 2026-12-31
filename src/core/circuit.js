@@ -93,8 +93,11 @@ export function applyCircuitCommandLocal(circuit, command) {
     };
   }
 
-  const isQuestion = (/\b(how|explain|why|what|guide|steps|describe|walkthrough)\b|\?/.test(lower)) &&
-    !/\b(add|put|place|use|blink|flash|rotate|sound|turn|connect|wire\s+up)\b/.test(lower);
+  const startsAsQuestion = /^\s*(how\s+(to|do|can|should|does)|explain|why|what|guide|steps|describe|walkthrough)\b|\?\s*$/i.test(lower);
+  const isQuestion = startsAsQuestion || (
+    /\b(how|explain|why|what|guide|steps|describe|walkthrough)\b|\?/.test(lower) &&
+    !/\b(add|put|place|use|blink|flash|rotate|sound|turn|wire\s+up)\b/.test(lower)
+  );
   if (isQuestion) {
     const guide = buildPartsAndWiringGuide(next);
     const wiring = checkCircuitWiring(next);
@@ -144,6 +147,10 @@ export function applyCircuitCommandLocal(circuit, command) {
       netParts.forEach((p) => {
         lines.push(`• ${p.label} (${p.pin}): ${p.type === 'router' ? 'Routes IP packets between subnets on ' + p.pin : p.type === 'switch' ? 'Forwards Ethernet frames across LAN ports' : 'Network node on ' + p.pin}.`);
       });
+      const hasHub = netParts.some((p) => p.type === 'switch' || p.type === 'l3switch' || p.type === 'router' || p.type === 'hub');
+      if (netParts.length >= 2 && !hasHub) {
+        lines.push(`• Direct link: ${netParts[0].label} ↔ ${netParts[1].label} via Cat5e/Cat6 cable (or add an L2 Switch / Cisco Router to connect multiple devices).`);
+      }
       if (next.board && !/esp32/i.test(next.board)) {
         lines.push(`• Note: ${next.board} has no built-in Wi-Fi/Ethernet; use an ESP32-DevKit or an Ethernet shield to connect it to ${netParts[0].label}.`);
       }

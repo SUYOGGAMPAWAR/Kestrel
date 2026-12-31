@@ -616,7 +616,12 @@ function renderSidebar() {
   el('workspacePathLabel').textContent = d.workspaceRoot;
 
   const enabledDomains = Array.isArray(d.domains) && d.domains.length ? d.domains : ['coding'];
-  const activeDiv = enabledDomains.includes(d.activeDivision) ? d.activeDivision : enabledDomains[0];
+  const labOpen = Boolean(el('circuitLabPane') && !el('circuitLabPane').hidden);
+  const activeDiv = labOpen
+    ? 'electronics'
+    : enabledDomains.includes('coding')
+      ? 'coding'
+      : enabledDomains[0];
   const divSwitcher = el('divisionSwitcher');
   if (divSwitcher) {
     divSwitcher.hidden = enabledDomains.length < 2;
@@ -4116,7 +4121,7 @@ async function finishSignIn(prefetchedStatus = null) {
   }
   if (!state.data?.domainsSelected && !state.data?.webEdition && el('domainModal') && !el('domainModal').open) {
     el('domainModal').showModal();
-  } else if (state.data?.domains?.[0] === 'electronics' && !state.data?.webEdition) {
+  } else if ((state.data?.activeDivision === 'electronics' || state.data?.domains?.[0] === 'electronics') && !state.data?.webEdition) {
     el('openCircuitLabMenuBtn')?.click();
   }
   if (el('releaseChannelSelect')) {
@@ -4553,9 +4558,9 @@ function wireAuthEvents() {
         body: JSON.stringify({ division: div }),
       });
       if (res.state) state.data = res.state;
-      renderAll();
-      if (div === 'electronics') openCircuitLab();
+      if (div === 'electronics') await openCircuitLab();
       else closeCircuitLab();
+      renderAll();
     });
   });
 
@@ -4607,6 +4612,18 @@ function wireAuthEvents() {
         onSelect: (sel) => {
           labSelected = sel;
           renderLabInspector();
+        },
+        onMove: (target, svgX, svgY) => {
+          if (!labCircuit) return;
+          if (target.kind === 'board') {
+            labCircuit.boardPos = { x: svgX - 70, y: svgY - 55 };
+          } else if (target.kind === 'part') {
+            const p = (labCircuit.parts || []).find((x) => x.id === target.id);
+            if (p) {
+              p.x = svgX - 48;
+              p.y = svgY - 28;
+            }
+          }
         },
       });
       await lab3d.initPromise;
@@ -5251,9 +5268,21 @@ function wireAuthEvents() {
       servo: 'Rotates its arm to an exact angle (0–180°) from a PWM signal.',
       motor: 'Spins when powered; always drive through a transistor/MOSFET or H-bridge.',
       sensor: 'Detects motion, distance, light, or obstacles and triggers a digital signal.',
-      router: 'Routes packets between different networks/subnets using IP addresses.',
+      lcd: '16×2 character display wired over I2C (0x27) to show sensor values and status text.',
+      oled: '128×64 pixel OLED screen wired over I2C (0x3C) for crisp text and graphs.',
+      router: 'Routes IP packets between different networks/subnets using IP addresses.',
       switch: 'Connects multiple local devices on the same LAN using MAC addresses.',
-    }[labSelected.kind === 'board' ? 'board' : (targetObj.type || 'sensor')] || 'Microcontroller / hardware component.';
+      l3switch: 'Multilayer switch: performs both Layer 2 switching and Layer 3 inter-VLAN IP routing.',
+      hub: 'Layer 1 repeater that broadcasts incoming Ethernet frames to all ports.',
+      ap: 'Wireless Access Point bridging Wi-Fi devices onto the wired Ethernet LAN.',
+      firewall: 'Inspects and filters network traffic between Inside, Outside, and DMZ zones using ACLs & NAT.',
+      server: 'Network host serving HTTP/HTTPS, DNS, DHCP, or SSH services on NIC0.',
+      pc: 'Client workstation connected via Ethernet (Eth0) using DHCP or static IPv4.',
+      printer: 'Networked laser printer reachable over IPP/JetDirect (:9100).',
+      ipphone: 'VoIP desk phone (PoE 802.3af) with built-in 2-port switch (SW/PC) and Voice VLAN.',
+      cloud: 'External ISP / WAN network cloud representing upstream internet routing.',
+      modem: 'Fiber ONT / Broadband modem bridging your router to the ISP WAN link.',
+    }[labSelected.kind === 'board' ? 'board' : (targetObj.type || 'sensor')] || 'Hardware / network component.';
 
     box.hidden = false;
     box.innerHTML = `
@@ -5339,7 +5368,8 @@ function wireAuthEvents() {
         `);
       }
     }
-    bar.innerHTML = controls.length ? controls.join('') : '<span style="color:var(--text-muted)">Drag a board, sensors, or network devices from the tray below.</span>';
+    bar.hidden = controls.length === 0;
+    bar.innerHTML = controls.join('');
     bar.querySelectorAll('[data-lab-net]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const part = labCircuit.parts.find((x) => x.id === btn.dataset.labNet);
@@ -5496,6 +5526,8 @@ function wireAuthEvents() {
     applyLabLayout();
     document.querySelector('.chat-pane').hidden = true;
     el('circuitLabPane').hidden = false;
+    if (state.data) state.data.activeDivision = 'electronics';
+    renderSidebar();
     if (!labCircuit) {
       const res = await api('/api/circuit');
       labCircuit = res.circuit;
@@ -5510,6 +5542,8 @@ function wireAuthEvents() {
   function closeCircuitLab() {
     el('circuitLabPane').hidden = true;
     document.querySelector('.chat-pane').hidden = false;
+    if (state.data) state.data.activeDivision = 'coding';
+    renderSidebar();
     if (labTickTimer) {
       clearInterval(labTickTimer);
       labTickTimer = null;
@@ -5554,11 +5588,101 @@ function wireAuthEvents() {
     }
     if (res.ok) showCompletionToast('Circuit saved', (res.files || []).join(', '));
   });
+  function setLabTab(tabName) {
+    const body = el('labDrawerBody');
+    if (body) body.hidden = false;
+    if (el('labDrawerToggleBtn')) el('labDrawerToggleBtn').textContent = '▾ Hide';
+    document.querySelectorAll('[data-lab-tab]').forEach((b) => {
+      const active = b.dataset.labTab === tabName;
+      b.classList.toggle('active', active);
+      b.setAttribute('aria-selected', String(active));
+    });
+    document.querySelectorAll('[data-lab-panel]').forEach((p) => {
+      p.hidden = p.dataset.labPanel !== tabName;
+    });
+  }
+
+  document.querySelectorAll('[data-lab-tab]').forEach((btn) => {
+    btn.addEventListener('click', () => setLabTab(btn.dataset.labTab));
+  });
+
+  el('labDrawerToggleBtn')?.addEventListener('click', () => {
+    const body = el('labDrawerBody');
+    if (!body) return;
+    body.hidden = !body.hidden;
+    el('labDrawerToggleBtn').textContent = body.hidden ? '▴ Show' : '▾ Hide';
+  });
+
+  el('collapseSidebarBtn')?.addEventListener('click', () => {
+    document.querySelector('.app-shell')?.classList.toggle('sidebar-collapsed');
+  });
+
+  el('labFitBtn')?.addEventListener('click', () => {
+    lab3d?.fitAll();
+  });
+
+  let labPanMode = false;
+  el('labPanModeBtn')?.addEventListener('click', () => {
+    labPanMode = !labPanMode;
+    lab3d?.setPanMode(labPanMode);
+    const btn = el('labPanModeBtn');
+    if (btn) {
+      btn.setAttribute('aria-pressed', String(labPanMode));
+      btn.style.borderColor = labPanMode ? 'var(--accent)' : '';
+      btn.style.color = labPanMode ? 'var(--accent)' : '';
+    }
+  });
+
+  const toggleLabMenu = (btnId, menuId) => {
+    const btn = el(btnId);
+    const menu = el(menuId);
+    if (!btn || !menu) return;
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const willOpen = menu.hidden;
+      if (el('labTemplatesMenu')) el('labTemplatesMenu').hidden = true;
+      if (el('labMoreMenu')) el('labMoreMenu').hidden = true;
+      menu.hidden = !willOpen;
+      btn.setAttribute('aria-expanded', String(willOpen));
+    });
+  };
+  toggleLabMenu('labTemplatesBtn', 'labTemplatesMenu');
+  toggleLabMenu('labMoreBtn', 'labMoreMenu');
+  document.addEventListener('click', () => {
+    if (el('labTemplatesMenu')) el('labTemplatesMenu').hidden = true;
+    if (el('labMoreMenu')) el('labMoreMenu').hidden = true;
+  });
+
+  let labCatFilter = 'all';
+  function filterLabParts() {
+    const q = String(el('labPartSearch')?.value || '').trim().toLowerCase();
+    el('labDeviceTray')?.querySelectorAll('[data-tray-cat]').forEach((grp) => {
+      const catMatch = labCatFilter === 'all' || grp.dataset.trayCat === labCatFilter;
+      let visibleCount = 0;
+      grp.querySelectorAll('.lab-device-chip').forEach((chip) => {
+        const text = `${chip.textContent} ${chip.dataset.deviceId || ''} ${chip.dataset.deviceKind || ''}`.toLowerCase();
+        const show = catMatch && (!q || text.includes(q));
+        chip.hidden = !show;
+        if (show) visibleCount += 1;
+      });
+      grp.hidden = visibleCount === 0;
+    });
+  }
+  el('labPartSearch')?.addEventListener('input', filterLabParts);
+  document.querySelectorAll('[data-lab-cat]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      labCatFilter = btn.dataset.labCat || 'all';
+      document.querySelectorAll('[data-lab-cat]').forEach((b) => b.classList.toggle('active', b === btn));
+      filterLabParts();
+    });
+  });
+
   async function runLabCommand(cmdText) {
     const clean = String(cmdText || '').trim();
     if (!clean) return;
     pushLabHistory(clean.slice(0, 28));
     labHwVerified = false;
+    setLabTab('agent');
     appendLabLog('You', clean);
     const res = await api('/api/circuit/command', {
       method: 'POST',
@@ -5576,16 +5700,13 @@ function wireAuthEvents() {
   });
   el('labBeginnerBtn')?.addEventListener('click', () => {
     labBeginnerMode = !labBeginnerMode;
-    el('labBeginnerBtn').textContent = `Beginner: ${labBeginnerMode ? 'ON' : 'OFF'}`;
+    if (el('labBeginnerState')) el('labBeginnerState').textContent = labBeginnerMode ? 'ON' : 'OFF';
     el('labBeginnerBtn').setAttribute('aria-pressed', String(labBeginnerMode));
     renderLabInspector();
   });
-  el('labGuideBtn')?.addEventListener('click', () => {
-    const p = el('labGuidePanel');
-    if (p) p.hidden = !p.hidden;
-  });
   el('labMarkVerifiedBtn')?.addEventListener('click', () => {
     labHwVerified = !labHwVerified;
+    if (el('labMoreMenu')) el('labMoreMenu').hidden = true;
     evaluateCircuitTick();
   });
   el('labHistorySelect')?.addEventListener('change', (e) => {
@@ -5599,6 +5720,7 @@ function wireAuthEvents() {
   });
   document.querySelectorAll('[data-lab-template]').forEach((btn) => {
     btn.addEventListener('click', async () => {
+      if (el('labTemplatesMenu')) el('labTemplatesMenu').hidden = true;
       pushLabHistory(`Before ${btn.dataset.labTemplate}`);
       const res = await api(`/api/circuit/template?name=${encodeURIComponent(btn.dataset.labTemplate)}`);
       if (res.circuit) labCircuit = res.circuit;
@@ -5744,6 +5866,20 @@ function wireAuthEvents() {
       appendLabLog('You', `Added ${part.label} on ${pin}`);
     }
     if (kind === 'board') labSelected = { kind: 'board' };
+    if (!labCircuit.firmware || /Clean slate/i.test(labCircuit.firmware)) {
+      const setupPins = (labCircuit.parts || []).map((p) => `  // ${p.label} -> ${p.pin}`);
+      labCircuit.firmware = [
+        `// ${labCircuit.board || 'Circuit Lab'} · sketch.ino`,
+        'void setup() {',
+        '  Serial.begin(115200);',
+        ...setupPins,
+        '}',
+        '',
+        'void loop() {',
+        '  delay(100);',
+        '}',
+      ].join('\n');
+    }
     renderLabControls();
     renderLabInspector();
     renderCircuitBoard();

@@ -10,13 +10,15 @@ async function loadThree() {
   return threePromise;
 }
 
-function makeLabelTexture(text, bg = '#0f6b78', fg = '#f8f6f0', w = 256, h = 48, font = 'bold 20px monospace') {
+function makeLabelTexture(text, bg = null, fg = '#f8f6f0', w = 256, h = 48, font = 'bold 20px monospace') {
   const c = document.createElement('canvas');
   c.width = w;
   c.height = h;
   const ctx = c.getContext('2d');
-  ctx.fillStyle = bg;
-  ctx.fillRect(0, 0, w, h);
+  if (bg) {
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, w, h);
+  }
   ctx.fillStyle = fg;
   ctx.font = font;
   ctx.textAlign = 'center';
@@ -26,9 +28,10 @@ function makeLabelTexture(text, bg = '#0f6b78', fg = '#f8f6f0', w = 256, h = 48,
 }
 
 export class CircuitLab3D {
-  constructor(container, { onSelect } = {}) {
+  constructor(container, { onSelect, onMove } = {}) {
     this.container = container;
     this.onSelect = onSelect;
+    this.onMove = onMove;
     this.ready = false;
     this.disposed = false;
     this.circuit = null;
@@ -48,7 +51,7 @@ export class CircuitLab3D {
       const h = Math.max(260, this.container.clientHeight || 340);
 
       this.scene = new THREE.Scene();
-      this.scene.background = new THREE.Color(0x100f0d);
+      this.scene.background = new THREE.Color(0x161411);
 
       this.camera = new THREE.PerspectiveCamera(42, w / h, 0.1, 200);
       this.camera.position.set(0, 8.5, 11.5);
@@ -68,6 +71,13 @@ export class CircuitLab3D {
       this.controls = new OrbitControls(this.camera, this.renderer.domElement);
       this.controls.enableDamping = true;
       this.controls.dampingFactor = 0.06;
+      this.controls.enablePan = true;
+      this.controls.screenSpacePanning = false;
+      this.controls.mouseButtons = {
+        LEFT: THREE.MOUSE.ROTATE,
+        MIDDLE: THREE.MOUSE.PAN,
+        RIGHT: THREE.MOUSE.PAN,
+      };
       this.controls.minDistance = 2.4;
       this.controls.maxDistance = 26;
       this.controls.maxPolarAngle = Math.PI / 2 - 0.05;
@@ -84,32 +94,78 @@ export class CircuitLab3D {
       this.scene.add(rimLight);
 
       // Subtle workbench grid
-      const grid = new THREE.GridHelper(28, 28, 0x332e26, 0x1e1b17);
+      const grid = new THREE.GridHelper(60, 60, 0x332e26, 0x1e1b17);
       grid.position.y = -0.02;
       this.scene.add(grid);
 
       this.rootGroup = new THREE.Group();
       this.scene.add(this.rootGroup);
 
-      // Click-to-select (distinguish click vs orbit drag)
+      // Click-to-select & Double-click-to-drag-anywhere on workbench
       const raycaster = new THREE.Raycaster();
       const pointer = new THREE.Vector2();
+      const floorPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+      const hitPoint = new THREE.Vector3();
       let downPos = null;
-      this.renderer.domElement.addEventListener('pointerdown', (e) => {
-        downPos = { x: e.clientX, y: e.clientY };
-      });
-      this.renderer.domElement.addEventListener('pointerup', (e) => {
-        if (!downPos || Math.hypot(e.clientX - downPos.x, e.clientY - downPos.y) > 5) return;
+      let dragTarget = null;
+
+      const setPointer = (e) => {
         const rect = this.renderer.domElement.getBoundingClientRect();
         pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
         pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
         raycaster.setFromCamera(pointer, this.camera);
+      };
+
+      const pickTarget = (e) => {
+        setPointer(e);
         const hits = raycaster.intersectObjects(this.pickables, true);
-        if (hits.length > 0 && this.onSelect) {
-          let cur = hits[0].object;
-          while (cur && !cur.userData?.selectTarget) cur = cur.parent;
-          if (cur?.userData?.selectTarget) this.onSelect(cur.userData.selectTarget);
+        if (!hits.length) return null;
+        let cur = hits[0].object;
+        while (cur && !cur.userData?.selectTarget) cur = cur.parent;
+        return cur ? { target: cur.userData.selectTarget, group: cur } : null;
+      };
+
+      this.renderer.domElement.addEventListener('dblclick', (e) => {
+        const picked = pickTarget(e);
+        if (!picked) return;
+        dragTarget = picked;
+        this.isDragging = true;
+        this.controls.enabled = false;
+        this.renderer.domElement.style.cursor = 'grabbing';
+        if (this.onSelect) this.onSelect(picked.target);
+      });
+
+      this.renderer.domElement.addEventListener('pointermove', (e) => {
+        if (!dragTarget) return;
+        setPointer(e);
+        if (raycaster.ray.intersectPlane(floorPlane, hitPoint)) {
+          const clampedX = Math.max(-18, Math.min(18, hitPoint.x));
+          const clampedZ = Math.max(-12, Math.min(12, hitPoint.z));
+          dragTarget.group.position.set(clampedX, 0, clampedZ);
+          if (this.onMove) {
+            const svgX = Math.round((clampedX / 14) * 640 + 320);
+            const svgY = Math.round((clampedZ / 8) * 330 + 165);
+            this.onMove(dragTarget.target, svgX, svgY);
+          }
         }
+      });
+
+      this.renderer.domElement.addEventListener('pointerdown', (e) => {
+        downPos = { x: e.clientX, y: e.clientY };
+        if (dragTarget) {
+          dragTarget = null;
+          this.isDragging = false;
+          this.controls.enabled = true;
+          this.renderer.domElement.style.cursor = 'default';
+          if (this.circuit) this.updateCircuit(this.circuit, this.running);
+        }
+      });
+
+      this.renderer.domElement.addEventListener('pointerup', (e) => {
+        if (dragTarget) return;
+        if (!downPos || Math.hypot(e.clientX - downPos.x, e.clientY - downPos.y) > 5) return;
+        const picked = pickTarget(e);
+        if (picked && this.onSelect) this.onSelect(picked.target);
       });
 
       this._ro = new ResizeObserver(() => this.resize());
@@ -129,6 +185,21 @@ export class CircuitLab3D {
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
+  }
+
+  fitAll() {
+    if (!this.ready || !this.camera || !this.controls) return;
+    this.camera.position.set(0, 8.5, 11.5);
+    this.controls.target.set(0, 0, 0);
+    this.controls.update();
+  }
+
+  setPanMode(enabled) {
+    if (!this.ready || !this.controls || !this.THREE) return;
+    const { THREE } = this;
+    this.controls.mouseButtons = enabled
+      ? { LEFT: THREE.MOUSE.PAN, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.ROTATE }
+      : { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.PAN, RIGHT: THREE.MOUSE.PAN };
   }
 
   _animate() {
@@ -151,7 +222,7 @@ export class CircuitLab3D {
     this.renderer.render(this.scene, this.camera);
   }
 
-  _buildHeaderRail(pinNames, length, pcbColor = '#0f6b78') {
+  _buildHeaderRail(pinNames, length, labelSide = 1, isMale = false) {
     const { THREE } = this;
     const g = new THREE.Group();
     const count = pinNames.length;
@@ -159,26 +230,49 @@ export class CircuitLab3D {
     const housingMat = new THREE.MeshStandardMaterial({ color: 0x161618, roughness: 0.55 });
     const goldMat = new THREE.MeshStandardMaterial({ color: 0xd4a359, metalness: 0.85, roughness: 0.25 });
 
-    const bar = new THREE.Mesh(new THREE.BoxGeometry(length, 0.28, 0.22), housingMat);
-    bar.position.y = 0.14;
-    bar.castShadow = true;
-    g.add(bar);
-
-    for (let i = 0; i < count; i += 1) {
-      const px = -length / 2 + step * (i + 0.5);
-      const hole = new THREE.Mesh(new THREE.BoxGeometry(step * 0.52, 0.04, 0.12), goldMat);
-      hole.position.set(px, 0.285, 0);
-      g.add(hole);
+    if (isMale) {
+      const strip = new THREE.Mesh(new THREE.BoxGeometry(length, 0.08, 0.14), housingMat);
+      strip.position.y = 0.04;
+      g.add(strip);
+      for (let i = 0; i < count; i += 1) {
+        const px = -length / 2 + step * (i + 0.5);
+        const pin = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.24, 0.035), goldMat);
+        pin.position.set(px, 0.12, 0);
+        g.add(pin);
+      }
+    } else {
+      const bar = new THREE.Mesh(new THREE.BoxGeometry(length, 0.28, 0.22), housingMat);
+      bar.position.y = 0.14;
+      bar.castShadow = true;
+      g.add(bar);
+      for (let i = 0; i < count; i += 1) {
+        const px = -length / 2 + step * (i + 0.5);
+        const hole = new THREE.Mesh(new THREE.BoxGeometry(step * 0.52, 0.04, 0.12), goldMat);
+        hole.position.set(px, 0.285, 0);
+        g.add(hole);
+      }
     }
 
-    const canvas = makeLabelTexture(pinNames.join(' '), pcbColor, '#f2eee4', 512, 48, 'bold 17px monospace');
-    const tex = new THREE.CanvasTexture(canvas);
+    // Crisp right-side-up silkscreen pin labels drawn per pin slot
+    const c = document.createElement('canvas');
+    c.width = 1024;
+    c.height = 64;
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = '#f2eee4';
+    ctx.font = count > 16 ? 'bold 20px monospace' : 'bold 24px monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const slotW = c.width / count;
+    for (let i = 0; i < count; i += 1) {
+      ctx.fillText(pinNames[i], slotW * (i + 0.5), c.height / 2);
+    }
+    const tex = new THREE.CanvasTexture(c);
     const labelPlane = new THREE.Mesh(
-      new THREE.PlaneGeometry(length, 0.24),
-      new THREE.MeshBasicMaterial({ map: tex })
+      new THREE.PlaneGeometry(length, 0.22),
+      new THREE.MeshBasicMaterial({ map: tex, transparent: true })
     );
     labelPlane.rotation.x = -Math.PI / 2;
-    labelPlane.position.set(0, 0.075, 0.24);
+    labelPlane.position.set(0, 0.076, labelSide * 0.23);
     g.add(labelPlane);
     return g;
   }
@@ -193,9 +287,8 @@ export class CircuitLab3D {
     const isNano = /nano/i.test(boardName);
 
     const pcbHex = isEsp ? 0x1d2026 : isPico ? 0x1b6e44 : isStm ? 0x19488f : 0x0f6b78;
-    const pcbStr = isEsp ? '#1d2026' : isPico ? '#1b6e44' : isStm ? '#19488f' : '#0f6b78';
-    const w = isMega ? 4.4 : isNano ? 2.2 : isEsp ? 2.8 : isPico ? 2.5 : 3.4;
-    const d = isNano ? 1.1 : isEsp || isPico ? 1.45 : 2.5;
+    const w = isMega ? 4.4 : isNano ? 2.3 : isEsp ? 2.9 : isPico ? 2.8 : 3.4;
+    const d = isNano ? 1.15 : isEsp ? 1.55 : isPico ? 1.35 : isStm ? 1.35 : 2.5;
 
     // PCB substrate
     const pcb = new THREE.Mesh(
@@ -207,12 +300,12 @@ export class CircuitLab3D {
     pcb.receiveShadow = true;
     g.add(pcb);
 
-    // Silver USB port (USB-B on Uno/Mega, Micro/USB-C on others)
+    // Silver USB port
     const metalMat = new THREE.MeshStandardMaterial({ color: 0xd0d7de, metalness: 0.85, roughness: 0.25 });
     const darkMat = new THREE.MeshStandardMaterial({ color: 0x111214, roughness: 0.7 });
     const usbW = isUnoOrMega(boardName) ? 0.65 : 0.42;
-    const usbH = isUnoOrMega(boardName) ? 0.52 : 0.2;
-    const usbD = isUnoOrMega(boardName) ? 0.55 : 0.36;
+    const usbH = isUnoOrMega(boardName) ? 0.52 : 0.18;
+    const usbD = isUnoOrMega(boardName) ? 0.55 : 0.34;
     const usb = new THREE.Mesh(new THREE.BoxGeometry(usbD, usbH, usbW), metalMat);
     usb.position.set(-w / 2 + usbD / 2 - 0.1, 0.14 + usbH / 2, isUnoOrMega(boardName) ? -0.48 : 0);
     usb.castShadow = true;
@@ -221,7 +314,8 @@ export class CircuitLab3D {
     usbHole.position.set(-w / 2 - 0.09, 0.14 + usbH / 2, usb.position.z);
     g.add(usbHole);
 
-    // Barrel Jack on Uno / Mega
+    let titlePos = new THREE.Vector3(0.25, 0.146, -0.45);
+
     if (isUnoOrMega(boardName)) {
       const jack = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.52, 0.46), darkMat);
       jack.position.set(-w / 2 + 0.34, 0.4, 0.72);
@@ -232,8 +326,10 @@ export class CircuitLab3D {
       barrel.position.set(-w / 2 - 0.02, 0.4, 0.72);
       g.add(barrel);
 
-      // ATmega328P / 2560 IC + silver crystal + Reset button + ICSP 2x3
-      const ic = new THREE.Mesh(new THREE.BoxGeometry(1.45, 0.18, 0.45), darkMat);
+      const ic = new THREE.Mesh(
+        isMega ? new THREE.BoxGeometry(0.75, 0.16, 0.75) : new THREE.BoxGeometry(1.45, 0.18, 0.45),
+        darkMat
+      );
       ic.position.set(0.35, 0.23, 0.25);
       ic.castShadow = true;
       g.add(ic);
@@ -252,38 +348,79 @@ export class CircuitLab3D {
       rstCap.position.set(-w / 2 + 0.32, 0.26, -0.95);
       g.add(rstCap);
 
-      // Digital rail (top) & Power/Analog rail (bottom) with readable pin labels
-      const digRail = this._buildHeaderRail(['SCL', 'SDA', 'AREF', 'GND', '13', '12', '11', '10', '9', '8', '7', '6', '5', '4', '3', '2', '1', '0'], w - 0.65, pcbStr);
-      digRail.position.set(0.18, 0.07, -d / 2 + 0.18);
+      const digRail = this._buildHeaderRail(['SCL', 'SDA', 'AREF', 'GND', '13', '12', '11', '10', '9', '8', '7', '6', '5', '4', '3', '2', '1', '0'], w - 0.75, 1, false);
+      digRail.position.set(0.2, 0.07, -d / 2 + 0.16);
       g.add(digRail);
 
-      const pwrRail = this._buildHeaderRail(['IOREF', 'RST', '3.3V', '5V', 'GND', 'VIN', 'A0', 'A1', 'A2', 'A3', 'A4', 'A5'], w - 0.8, pcbStr);
-      pwrRail.rotation.y = Math.PI;
-      pwrRail.position.set(0.22, 0.07, d / 2 - 0.18);
+      const pwrPins = isMega
+        ? ['IOREF', 'RST', '3.3V', '5V', 'GND', 'VIN', 'A0', 'A1', 'A2', 'A3', 'A4', 'A5', 'A6', 'A7', 'A8', 'A9', 'A10', 'A11', 'A12', 'A13', 'A14', 'A15']
+        : ['IOREF', 'RST', '3.3V', '5V', 'GND', 'VIN', 'A0', 'A1', 'A2', 'A3', 'A4', 'A5'];
+      const pwrRail = this._buildHeaderRail(pwrPins, w - 0.85, -1, false);
+      pwrRail.position.set(0.24, 0.07, d / 2 - 0.16);
       g.add(pwrRail);
-    } else {
-      // ESP32 RF shield or RP2040 / STM32 IC + dual pin rows
-      const chip = new THREE.Mesh(
-        new THREE.BoxGeometry(0.85, 0.18, 0.72),
-        isEsp ? metalMat : darkMat
+    } else if (isPico) {
+      const rp2040 = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.12, 0.46), darkMat);
+      rp2040.position.set(0.15, 0.2, 0);
+      g.add(rp2040);
+      const bootsel = new THREE.Mesh(
+        new THREE.BoxGeometry(0.22, 0.1, 0.16),
+        new THREE.MeshStandardMaterial({ color: 0xf4f1ea })
       );
-      chip.position.set(0.45, 0.22, 0);
-      g.add(chip);
-
-      const topPins = this._buildHeaderRail(['3V3', 'EN', 'VP', 'VN', '34', '35', '32', '33', '25', '26', '27', '14', '12', 'GND'], w - 0.35, pcbStr);
-      topPins.position.set(0, 0.07, -d / 2 + 0.15);
+      bootsel.position.set(-0.62, 0.19, 0.12);
+      g.add(bootsel);
+      const topPins = this._buildHeaderRail(['VBUS', 'VSYS', 'GND', '3V3E', '3V3', 'VREF', 'GP28', 'GND', 'GP27', 'GP26', 'RUN', 'GP22', 'GND', 'GP21', 'GP20', 'GP19', 'GP18', 'GP17', 'GP16'], w - 0.28, 1, true);
+      topPins.position.set(0, 0.07, -d / 2 + 0.12);
       g.add(topPins);
-      const botPins = this._buildHeaderRail(['VIN', 'GND', '13', '15', '2', '4', '16', '17', '5', '18', '19', '21', '22', '23'], w - 0.35, pcbStr);
-      botPins.rotation.y = Math.PI;
-      botPins.position.set(0, 0.07, d / 2 - 0.15);
+      const botPins = this._buildHeaderRail(['GP0', 'GP1', 'GND', 'GP2', 'GP3', 'GP4', 'GP5', 'GND', 'GP6', 'GP7', 'GP8', 'GP9', 'GND', 'GP10', 'GP11', 'GP12', 'GP13', 'GND', 'GP14', 'GP15'], w - 0.28, -1, true);
+      botPins.position.set(0, 0.07, d / 2 - 0.12);
       g.add(botPins);
+      titlePos = new THREE.Vector3(0.85, 0.146, 0);
+    } else if (isNano) {
+      const atmega = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.12, 0.42), darkMat);
+      atmega.rotation.y = Math.PI / 4;
+      atmega.position.set(0.1, 0.2, 0);
+      g.add(atmega);
+      const topPins = this._buildHeaderRail(['D12', 'D11', 'D10', 'D9', 'D8', 'D7', 'D6', 'D5', 'D4', 'D3', 'D2', 'GND', 'RST', 'RX0', 'TX1'], w - 0.3, 1, true);
+      topPins.position.set(0.06, 0.07, -d / 2 + 0.12);
+      g.add(topPins);
+      const botPins = this._buildHeaderRail(['D13', '3V3', 'REF', 'A0', 'A1', 'A2', 'A3', 'A4', 'A5', 'A6', 'A7', '5V', 'RST', 'GND', 'VIN'], w - 0.3, -1, true);
+      botPins.position.set(0.06, 0.07, d / 2 - 0.12);
+      g.add(botPins);
+      titlePos = new THREE.Vector3(0.68, 0.146, 0);
+    } else if (isStm) {
+      const stm = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.12, 0.44), darkMat);
+      stm.rotation.y = Math.PI / 4;
+      stm.position.set(0.05, 0.2, 0);
+      g.add(stm);
+      const bootJmp = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.12, 0.22), new THREE.MeshStandardMaterial({ color: 0xe6b800 }));
+      bootJmp.position.set(-0.55, 0.2, -0.15);
+      g.add(bootJmp);
+      const topPins = this._buildHeaderRail(['B12', 'B13', 'B14', 'B15', 'A8', 'A9', 'A10', 'A11', 'A12', 'A15', 'B3', 'B4', 'B5', 'B6', 'B7', 'B8', 'B9', '5V', 'GND', '3V3'], w - 0.28, 1, true);
+      topPins.position.set(0, 0.07, -d / 2 + 0.12);
+      g.add(topPins);
+      const botPins = this._buildHeaderRail(['VBAT', 'C13', 'C14', 'C15', 'A0', 'A1', 'A2', 'A3', 'A4', 'A5', 'A6', 'A7', 'B0', 'B1', 'B10', 'B11', 'RST', '3V3', 'GND', 'GND'], w - 0.28, -1, true);
+      botPins.position.set(0, 0.07, d / 2 - 0.12);
+      g.add(botPins);
+      titlePos = new THREE.Vector3(0.75, 0.146, 0);
+    } else {
+      // ESP32-DevKitV1
+      const rfShield = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.18, 0.72), metalMat);
+      rfShield.position.set(0.65, 0.22, 0);
+      g.add(rfShield);
+      const topPins = this._buildHeaderRail(['3V3', 'GND', 'D15', 'D2', 'D4', 'RX2', 'TX2', 'D5', 'D18', 'D19', 'D21', 'RX0', 'TX0', 'D22', 'D23'], w - 0.3, 1, true);
+      topPins.position.set(0, 0.07, -d / 2 + 0.14);
+      g.add(topPins);
+      const botPins = this._buildHeaderRail(['EN', 'VP', 'VN', 'D34', 'D35', 'D32', 'D33', 'D25', 'D26', 'D27', 'D14', 'D12', 'D13', 'GND', 'VIN'], w - 0.3, -1, true);
+      botPins.position.set(0, 0.07, d / 2 - 0.14);
+      g.add(botPins);
+      titlePos = new THREE.Vector3(-0.35, 0.146, 0);
     }
 
     // Silkscreen board title + Power LED
-    const titleTex = new THREE.CanvasTexture(makeLabelTexture(boardName, pcbStr, '#ffffff', 384, 56, 'bold 26px sans-serif'));
-    const titleMesh = new THREE.Mesh(new THREE.PlaneGeometry(1.7, 0.28), new THREE.MeshBasicMaterial({ map: titleTex }));
+    const titleTex = new THREE.CanvasTexture(makeLabelTexture(boardName, null, '#ffffff', 384, 56, 'bold 26px sans-serif'));
+    const titleMesh = new THREE.Mesh(new THREE.PlaneGeometry(1.35, 0.22), new THREE.MeshBasicMaterial({ map: titleTex, transparent: true }));
     titleMesh.rotation.x = -Math.PI / 2;
-    titleMesh.position.set(-0.2, 0.145, -0.42);
+    titleMesh.position.copy(titlePos);
     g.add(titleMesh);
 
     const onLed = new THREE.Mesh(
@@ -434,7 +571,7 @@ export class CircuitLab3D {
   updateCircuit(circuit, running = true) {
     this.circuit = circuit;
     this.running = running;
-    if (!this.ready) return;
+    if (!this.ready || this.isDragging) return;
     const { THREE } = this;
     while (this.rootGroup.children.length > 0) {
       this.rootGroup.remove(this.rootGroup.children[0]);
@@ -464,6 +601,7 @@ export class CircuitLab3D {
       { x: 272, y: 245 },
     ];
 
+    const netPosList = [];
     parts.forEach((p, idx) => {
       const fb = slots[idx % slots.length];
       const px = Number.isFinite(Number(p.x)) ? Number(p.x) : fb.x;
@@ -474,6 +612,7 @@ export class CircuitLab3D {
       this.rootGroup.add(mesh);
 
       const isNet = netTypes.has(p.type);
+      if (isNet) netPosList.push({ p, pos, idx });
       const isActive = Boolean(p.active || p.pressed || p.triggered || (p.type === 'servo' && Number(p.angle || 0) > 0) || (p.type === 'temp' && Number(p.value || 0) > 30));
       if (!isNet && circuit?.board) {
         const mid = boardCenter.clone().lerp(pos, 0.5);
@@ -494,6 +633,33 @@ export class CircuitLab3D {
           this.rootGroup.add(pkt);
           this.animItems.push({ kind: 'packet', mesh: pkt, curve, speed: 0.65, offset: idx * 0.2 });
         }
+      }
+    });
+
+    // 3D Ethernet/Patch cables between networking nodes
+    const netHub = netPosList.find((n) => n.p.type === 'switch' || n.p.type === 'l3switch' || n.p.type === 'hub')
+      || netPosList.find((n) => n.p.type === 'router');
+    netPosList.forEach((n, i) => {
+      const target = netHub && netHub.p.id !== n.p.id ? netHub : (!netHub && i > 0 ? netPosList[i - 1] : null);
+      if (!target) return;
+      const mid = target.pos.clone().lerp(n.pos, 0.5);
+      mid.y += 0.65;
+      const curve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(target.pos.x, 0.22, target.pos.z),
+        mid,
+        new THREE.Vector3(n.pos.x, 0.22, n.pos.z),
+      ]);
+      const linkUp = Boolean(n.p.active && target.p.active);
+      const cableMat = new THREE.MeshStandardMaterial({
+        color: linkUp ? 0x58a6ff : 0x3d4f63,
+        emissive: linkUp ? 0x2b6cb0 : 0x000000,
+        emissiveIntensity: linkUp ? 0.35 : 0,
+      });
+      this.rootGroup.add(new THREE.Mesh(new THREE.TubeGeometry(curve, 20, 0.03, 8, false), cableMat));
+      if (linkUp && running) {
+        const pkt = new THREE.Mesh(new THREE.SphereGeometry(0.075, 10, 10), new THREE.MeshBasicMaterial({ color: 0x7cc6fe }));
+        this.rootGroup.add(pkt);
+        this.animItems.push({ kind: 'packet', mesh: pkt, curve, speed: 0.55, offset: i * 0.25 });
       }
     });
   }

@@ -2607,73 +2607,191 @@ body.desktop-mode #toggleTerminalBtn {
 .circuit-lab {
   flex: 1;
   min-height: 0;
-  display: grid;
-  grid-template-columns: minmax(300px, 1fr) minmax(360px, 1.35fr);
-  gap: 12px;
-  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
   background: var(--bg);
 }
 .circuit-lab[hidden] {
   display: none;
 }
-.circuit-lab.swap-sides {
-  grid-template-columns: minmax(360px, 1.35fr) minmax(300px, 1fr);
+.app-shell.sidebar-collapsed {
+  grid-template-columns: 56px minmax(0, 1fr);
 }
-.circuit-lab.swap-sides .lab-cmd-pane {
-  order: 2;
+.app-shell.sidebar-collapsed .sidebar {
+  overflow: hidden;
+  align-items: center;
 }
-.circuit-lab.swap-sides .lab-sim-pane {
-  order: 1;
+.app-shell.sidebar-collapsed .sidebar .brand,
+.app-shell.sidebar-collapsed .sidebar .workspace-path,
+.app-shell.sidebar-collapsed .sidebar .division-switcher,
+.app-shell.sidebar-collapsed .sidebar .sidebar-scroll,
+.app-shell.sidebar-collapsed .sidebar .keys-btn-text,
+.app-shell.sidebar-collapsed .sidebar .sidebar-footer > div,
+.app-shell.sidebar-collapsed .sidebar .keys-btn svg {
+  display: none;
 }
-.lab-sim-pane {
-  overflow-y: auto;
+.app-shell.sidebar-collapsed .sidebar .sidebar-top {
+  width: 100%;
+  justify-content: center;
+  padding: 10px 6px;
 }
-.lab-pane {
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 12px;
-  border-radius: 12px;
+.app-shell.sidebar-collapsed .sidebar #collapseSidebarBtn svg {
+  transform: rotate(180deg);
+}
+.app-shell.sidebar-collapsed .sidebar .sidebar-footer {
+  width: 100%;
+  margin-top: auto;
+  padding: 10px 8px;
+  align-items: center;
+}
+.app-shell.sidebar-collapsed .sidebar .keys-btn {
+  width: 38px;
+  height: 38px;
+  min-height: 38px;
+  justify-content: center;
+  padding: 0;
+}
+.lab-toolbar {
+  min-height: 46px;
+  padding: 6px 10px;
+  border-radius: 10px;
   border: 1px solid var(--border);
   background: var(--surface-1);
-}
-.lab-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-}
-.lab-presets {
-  display: flex;
   flex-wrap: wrap;
+}
+.lab-toolbar-left,
+.lab-toolbar-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.lab-menu-wrap {
+  position: relative;
+}
+.lab-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 40;
+  min-width: 200px;
+}
+.lab-main-row {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  gap: 8px;
+}
+.lab-canvas-col {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.lab-props-drawer {
+  width: 265px;
+  flex-shrink: 0;
+  overflow-y: auto;
+  border-radius: 10px;
+  padding: 12px;
+  background: var(--surface-1);
+  border: 1px solid var(--border-strong);
+}
+.lab-props-drawer[hidden] {
+  display: none;
+}
+.lab-bottom-drawer {
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface-1);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 10px;
+}
+.lab-bottom-tabs {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 6px;
+}
+.lab-tab-btn {
+  padding: 5px 11px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.lab-tab-btn:hover {
+  color: var(--text-primary);
+  background: rgba(255, 255, 255, 0.04);
+}
+.lab-tab-btn.active {
+  color: var(--accent);
+  border-color: rgba(212, 163, 89, 0.45);
+  background: rgba(212, 163, 89, 0.1);
+}
+.lab-drawer-body {
+  max-height: 185px;
+  overflow-y: auto;
+}
+.lab-drawer-body[hidden] {
+  display: none;
+}
+.lab-parts-filter-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+.lab-cat-pills {
+  display: flex;
   gap: 6px;
+  flex-wrap: wrap;
+}
+.lab-cat-pills .quiet-chip.active {
+  border-color: var(--accent);
+  color: var(--accent);
 }
 .lab-log-list {
-  flex: 1;
-  min-height: 90px;
+  max-height: 150px;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: 6px;
-  font-size: 12.5px;
+  font-size: 13px;
 }
 .lab-log-item {
   padding: 8px 10px;
   border-radius: 8px;
-  border: 1px solid var(--border);
   background: var(--bg);
 }
 .lab-firmware {
   margin: 0;
-  max-height: 140px;
+  width: 100%;
+  min-height: 130px;
   overflow: auto;
   padding: 10px;
   border-radius: 8px;
   border: 1px solid var(--border);
   background: var(--bg);
-  font-size: 11.5px;
-  color: var(--text-secondary);
+  font-size: 12.5px;
+  color: var(--text-primary);
 }
 .lab-command-form {
   display: flex;
@@ -2681,13 +2799,15 @@ body.desktop-mode #toggleTerminalBtn {
 }
 .lab-command-form .input-control {
   flex: 1;
+  min-height: 36px;
+  font-size: 13px;
 }
 .lab-board-stage {
   flex: 1;
   min-height: 330px;
   border-radius: 10px;
   border: 1px solid var(--border);
-  background: radial-gradient(circle at 50% 45%, #1c1a15 0%, #100f0d 80%);
+  background: radial-gradient(circle at 50% 45%, #23201a 0%, #14120f 85%);
   display: flex;
   align-items: center;
   justify-content: center;

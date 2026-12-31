@@ -30,9 +30,14 @@
           </span>
           <span class="brand-name">Kestryn</span>
         </div>
-        <button id="closeSidebarBtn" class="icon-btn mobile-only" aria-label="Close navigation">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg>
-        </button>
+        <div style="display:flex;align-items:center;gap:4px">
+          <button id="collapseSidebarBtn" type="button" class="icon-btn" title="Collapse / expand sidebar" aria-label="Collapse sidebar">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
+          </button>
+          <button id="closeSidebarBtn" class="icon-btn mobile-only" aria-label="Close navigation">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg>
+          </button>
+        </div>
       </div>
 
       <button id="switchWorkspaceBtn" type="button" class="workspace-path" title="Switch workspace directory">
@@ -136,8 +141,8 @@
           </svg>
         </button>
         <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:4px 4px 0;font-size:11px;color:var(--text-muted)">
-          <span title="API keys and chats stay local on your machine; cloud calls redact detected secrets.">Local-first · Secrets redacted</span>
-          <a href="https://github.com/SUYOGGAMPAWAR/Kestrel/issues/new" target="_blank" rel="noreferrer" style="color:var(--text-secondary);text-decoration:none">Report bug ↗</a>
+          <span class="truncate" title="API keys and chats stay local on your machine; cloud calls redact detected secrets.">Local-first · Redacted</span>
+          <a href="https://github.com/SUYOGGAMPAWAR/Kestryn/issues/new" target="_blank" rel="noreferrer" style="color:var(--text-secondary);text-decoration:none;white-space:nowrap;flex-shrink:0">Report bug ↗</a>
         </div>
       </div>
     </aside>
@@ -256,101 +261,156 @@
         </section>
 
         <section id="circuitLabPane" class="circuit-lab" aria-label="Circuit Lab" hidden>
-          <div class="lab-pane lab-cmd-pane" id="labCmdPane">
-            <div class="lab-head">
-              <strong>Agent Command Bar</strong>
-              <div style="display:flex;gap:6px;align-items:center">
-                <button type="button" id="labSwapSidesBtn" class="quiet-chip" title="Swap left/right panes">Swap</button>
-                <button type="button" id="labSaveWorkspaceBtn" class="quiet-chip">Save .ino</button>
-                <button type="button" id="closeCircuitLabBtn" class="quiet-chip">Back to Chat</button>
+          <!-- Compact IDE Toolbar -->
+          <div class="lab-toolbar">
+            <div class="lab-toolbar-left">
+              <strong>Circuit Lab</strong>
+              <span id="labSimStatus" class="status-pill">Drafted</span>
+              <div class="lab-menu-wrap">
+                <button type="button" id="labTemplatesBtn" class="quiet-chip" aria-haspopup="menu" aria-expanded="false">Templates ▾</button>
+                <div id="labTemplatesMenu" class="popover-menu lab-popover" role="menu" hidden>
+                  <button type="button" class="popover-option" data-lab-template="temperature-alarm"><span>Temperature Alarm</span><span class="popover-option-meta mono">Uno + DHT</span></button>
+                  <button type="button" class="popover-option" data-lab-template="plant-watering"><span>Plant Watering</span><span class="popover-option-meta mono">Soil + Pump</span></button>
+                  <button type="button" class="popover-option" data-lab-template="motion-light"><span>Motion Light</span><span class="popover-option-meta mono">ESP32 + PIR</span></button>
+                </div>
               </div>
             </div>
-            <div class="lab-presets">
-              <button type="button" class="quiet-chip" data-lab-template="temperature-alarm">Template: Temp Alarm</button>
-              <button type="button" class="quiet-chip" data-lab-template="plant-watering">Template: Plant Watering</button>
-              <button type="button" class="quiet-chip" data-lab-template="motion-light">Template: Motion Light</button>
-              <button type="button" class="quiet-chip" data-lab-cmd="Add push button on GPIO 4 to sound buzzer">Button → Buzzer</button>
-              <button type="button" class="quiet-chip" data-lab-cmd="Add micro servo that rotates to 90 degrees when temp > 35C">Servo &gt; 35°C</button>
+            <div class="lab-toolbar-right">
+              <button type="button" id="labToggleRunBtn" class="primary-btn" style="min-height:30px;padding:0 12px;font-size:12px">Pause</button>
+              <button type="button" id="labViewModeBtn" class="quiet-chip" title="Toggle 3D vs 2D schematic">3D View</button>
+              <button type="button" id="labPanModeBtn" class="quiet-chip" aria-pressed="false" title="Toggle Left-drag between Rotate and Pan screen">Pan</button>
+              <button type="button" id="labFitBtn" class="quiet-chip" title="Reset 3D camera to fit all parts">Fit All</button>
+              <button type="button" id="labSaveWorkspaceBtn" class="quiet-chip">Save .ino</button>
+              <button type="button" id="closeCircuitLabBtn" class="quiet-chip">Back to Chat</button>
+              <div class="lab-menu-wrap">
+                <button type="button" id="labMoreBtn" class="quiet-chip" aria-haspopup="menu" aria-expanded="false" title="More Circuit Lab tools">⋯</button>
+                <div id="labMoreMenu" class="popover-menu lab-popover" role="menu" hidden style="right:0;left:auto;min-width:210px">
+                  <button type="button" id="labBeginnerBtn" class="popover-option" aria-pressed="true"><span>Beginner Mode</span><span class="popover-option-meta mono" id="labBeginnerState">ON</span></button>
+                  <button type="button" id="labMarkVerifiedBtn" class="popover-option"><span>Mark HW Verified</span><span class="popover-option-meta mono">Hardware</span></button>
+                  <button type="button" id="labExportSvgBtn" class="popover-option"><span>Export SVG</span><span class="popover-option-meta mono">.svg</span></button>
+                  <button type="button" id="labClearBtn" class="popover-option"><span>Clear Canvas</span><span class="popover-option-meta mono">Reset</span></button>
+                  <div style="padding:6px 8px;border-top:1px solid var(--border);margin-top:4px">
+                    <select id="labHistorySelect" class="quiet-chip" style="width:100%" aria-label="Restore earlier circuit version">
+                      <option value="">History (0)</option>
+                    </select>
+                  </div>
+                </div>
+              </div>
             </div>
-            <div id="labLogList" class="lab-log-list" aria-live="polite"></div>
-            <textarea id="labFirmwarePreview" class="lab-firmware mono" rows="7" spellcheck="false" aria-label="Firmware sketch.ino editor"></textarea>
-            <form id="labCommandForm" class="lab-command-form">
-              <label for="labCommandInput" class="sr-only">Circuit command</label>
-              <input id="labCommandInput" class="input-control" type="text" placeholder="Tell the agent what to wire or change in real time…" autocomplete="off" />
-              <button type="submit" class="primary-btn">Run</button>
-            </form>
           </div>
 
-          <div class="lab-pane lab-sim-pane" id="labSimPane">
-            <div class="lab-head" style="flex-wrap:wrap">
-              <strong>Firmware Simulator <span style="font-weight:400;font-size:11.5px;color:var(--text-muted)">(Arduino C++ + Wiring Checker)</span></strong>
-              <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
-                <span id="labSimStatus" class="status-pill">Drafted</span>
-                <button type="button" id="labMarkVerifiedBtn" class="quiet-chip" title="Confirm you verified this circuit on physical hardware">Mark HW Verified</button>
-                <button type="button" id="labBeginnerBtn" class="quiet-chip" aria-pressed="true" title="Toggle plain-English explanations">Beginner: ON</button>
-                <button type="button" id="labGuideBtn" class="quiet-chip" title="Show parts list and wiring steps">Parts &amp; Wiring</button>
-                <select id="labHistorySelect" class="quiet-chip" aria-label="Restore earlier circuit version" title="Restore earlier version">
-                  <option value="">History (0)</option>
-                </select>
-                <button type="button" id="labViewModeBtn" class="quiet-chip" title="Toggle 3D isometric vs 2D schematic">3D View</button>
-                <button type="button" id="labExportSvgBtn" class="quiet-chip" title="Download SVG diagram for research">Export SVG</button>
-                <button type="button" id="labToggleRunBtn" class="quiet-chip">Pause</button>
-                <button type="button" id="labClearBtn" class="quiet-chip">Clear</button>
+          <!-- Center Stage: Canvas + Contextual Right Properties Drawer -->
+          <div class="lab-main-row">
+            <div class="lab-canvas-col">
+              <div id="labWiringBanner" class="lab-wiring-banner" hidden></div>
+              <div id="labBoardStage" class="lab-board-stage"></div>
+              <div id="labControlsBar" class="lab-controls-bar" hidden></div>
+            </div>
+            <div id="labInspector" class="lab-inspector lab-props-drawer" hidden></div>
+          </div>
+
+          <!-- Collapsible Bottom Drawer -->
+          <div id="labBottomDrawer" class="lab-bottom-drawer">
+            <div class="lab-bottom-tabs" role="tablist" aria-label="Circuit Lab panels">
+              <div style="display:flex;gap:4px;align-items:center;flex-wrap:wrap">
+                <button type="button" class="lab-tab-btn active" data-lab-tab="parts" role="tab" aria-selected="true">Parts Library</button>
+                <button type="button" class="lab-tab-btn" data-lab-tab="agent" role="tab" aria-selected="false">Agent</button>
+                <button type="button" class="lab-tab-btn" data-lab-tab="code" role="tab" aria-selected="false">Code (.ino)</button>
+                <button type="button" class="lab-tab-btn" data-lab-tab="serial" role="tab" aria-selected="false">Serial</button>
+                <button type="button" class="lab-tab-btn" data-lab-tab="guide" role="tab" aria-selected="false">Wiring &amp; BOM</button>
+              </div>
+              <button type="button" id="labDrawerToggleBtn" class="quiet-chip" title="Collapse / expand bottom drawer">▾ Hide</button>
+            </div>
+
+            <div id="labDrawerBody" class="lab-drawer-body">
+              <!-- Parts Library Tab -->
+              <div class="lab-tab-panel" data-lab-panel="parts">
+                <div class="lab-parts-filter-bar">
+                  <input id="labPartSearch" class="input-control" type="search" placeholder="Search boards, sensors, outputs, network…" autocomplete="off" style="min-height:30px;font-size:12.5px;max-width:260px" />
+                  <div class="lab-cat-pills" role="group" aria-label="Component categories">
+                    <button type="button" class="quiet-chip active" data-lab-cat="all">All</button>
+                    <button type="button" class="quiet-chip" data-lab-cat="boards">Boards</button>
+                    <button type="button" class="quiet-chip" data-lab-cat="sensors">Sensors</button>
+                    <button type="button" class="quiet-chip" data-lab-cat="outputs">Outputs</button>
+                    <button type="button" class="quiet-chip" data-lab-cat="network">Network</button>
+                  </div>
+                </div>
+                <div id="labDeviceTray" class="lab-device-tray" aria-label="Device palette">
+                  <div class="lab-tray-group" data-tray-cat="boards">
+                    <span class="lab-tray-label">Boards</span>
+                    <button type="button" class="lab-device-chip" draggable="true" data-device-kind="board" data-device-id="Arduino Uno">Arduino Uno</button>
+                    <button type="button" class="lab-device-chip" draggable="true" data-device-kind="board" data-device-id="Arduino Mega 2560">Arduino Mega</button>
+                    <button type="button" class="lab-device-chip" draggable="true" data-device-id="ESP32-DevKit" data-device-kind="board">ESP32-DevKit</button>
+                    <button type="button" class="lab-device-chip" draggable="true" data-device-kind="board" data-device-id="Arduino Nano">Arduino Nano</button>
+                    <button type="button" class="lab-device-chip" draggable="true" data-device-kind="board" data-device-id="Raspberry Pi Pico">Pi Pico</button>
+                    <button type="button" class="lab-device-chip" draggable="true" data-device-kind="board" data-device-id="STM32 BluePill">STM32 BluePill</button>
+                  </div>
+                  <div class="lab-tray-group" data-tray-cat="sensors">
+                    <span class="lab-tray-label">Sensors</span>
+                    <button type="button" class="lab-device-chip" draggable="true" data-device-kind="sensor" data-device-id="ir" data-device-label="IR Sensor">IR Sensor</button>
+                    <button type="button" class="lab-device-chip" draggable="true" data-device-kind="temp" data-device-id="temp" data-device-label="DHT11/22 Temp">Temp Sensor</button>
+                    <button type="button" class="lab-device-chip" draggable="true" data-device-kind="sensor" data-device-id="ultrasonic" data-device-label="HC-SR04 Ultrasonic">Ultrasonic</button>
+                    <button type="button" class="lab-device-chip" draggable="true" data-device-kind="sensor" data-device-id="pir" data-device-label="PIR Motion">PIR Motion</button>
+                    <button type="button" class="lab-device-chip" draggable="true" data-device-kind="sensor" data-device-id="ldr" data-device-label="LDR Light">LDR Light</button>
+                    <button type="button" class="lab-device-chip" draggable="true" data-device-kind="sensor" data-device-id="mq2" data-device-label="MQ-2 Gas">MQ-2 Gas</button>
+                    <button type="button" class="lab-device-chip" draggable="true" data-device-kind="button" data-device-id="button" data-device-label="Push Button">Push Button</button>
+                    <button type="button" class="lab-device-chip" draggable="true" data-device-kind="pot" data-device-id="pot" data-device-label="Potentiometer">Potentiometer</button>
+                  </div>
+                  <div class="lab-tray-group" data-tray-cat="outputs">
+                    <span class="lab-tray-label">Outputs</span>
+                    <button type="button" class="lab-device-chip" draggable="true" data-device-kind="led" data-device-id="led" data-device-label="LED">LED</button>
+                    <button type="button" class="lab-device-chip" draggable="true" data-device-kind="bulb" data-device-id="bulb" data-device-label="Bulb / Relay">Bulb / Relay</button>
+                    <button type="button" class="lab-device-chip" draggable="true" data-device-kind="buzzer" data-device-id="buzzer" data-device-label="Piezo Buzzer">Piezo Buzzer</button>
+                    <button type="button" class="lab-device-chip" draggable="true" data-device-kind="servo" data-device-id="servo" data-device-label="SG90 Servo">Micro Servo</button>
+                    <button type="button" class="lab-device-chip" draggable="true" data-device-kind="motor" data-device-id="motor" data-device-label="DC Motor">DC Motor</button>
+                    <button type="button" class="lab-device-chip" draggable="true" data-device-kind="lcd" data-device-id="lcd" data-device-label="16x2 LCD">16x2 LCD</button>
+                    <button type="button" class="lab-device-chip" draggable="true" data-device-kind="oled" data-device-id="oled" data-device-label="0.96 OLED">0.96&quot; OLED</button>
+                  </div>
+                  <div class="lab-tray-group" data-tray-cat="network">
+                    <span class="lab-tray-label">Network</span>
+                    <button type="button" class="lab-device-chip" draggable="true" data-device-kind="router" data-device-id="router" data-device-label="Cisco Router">Router</button>
+                    <button type="button" class="lab-device-chip" draggable="true" data-device-kind="switch" data-device-id="switch" data-device-label="L2 Switch">L2 Switch</button>
+                    <button type="button" class="lab-device-chip" draggable="true" data-device-kind="l3switch" data-device-id="l3switch" data-device-label="L3 Switch">L3 Switch</button>
+                    <button type="button" class="lab-device-chip" draggable="true" data-device-kind="hub" data-device-id="hub" data-device-label="Ethernet Hub">Hub</button>
+                    <button type="button" class="lab-device-chip" draggable="true" data-device-kind="ap" data-device-id="ap" data-device-label="Access Point">Access Point</button>
+                    <button type="button" class="lab-device-chip" draggable="true" data-device-kind="firewall" data-device-id="firewall" data-device-label="Firewall">Firewall</button>
+                    <button type="button" class="lab-device-chip" draggable="true" data-device-kind="server" data-device-id="server" data-device-label="App Server">Server</button>
+                    <button type="button" class="lab-device-chip" draggable="true" data-device-kind="pc" data-device-id="pc" data-device-label="PC Host">PC / Host</button>
+                    <button type="button" class="lab-device-chip" draggable="true" data-device-kind="printer" data-device-id="printer" data-device-label="Net Printer">Printer</button>
+                    <button type="button" class="lab-device-chip" draggable="true" data-device-kind="ipphone" data-device-id="ipphone" data-device-label="IP Phone">IP Phone</button>
+                    <button type="button" class="lab-device-chip" draggable="true" data-device-kind="cloud" data-device-id="cloud" data-device-label="WAN Cloud">WAN Cloud</button>
+                    <button type="button" class="lab-device-chip" draggable="true" data-device-kind="modem" data-device-id="modem" data-device-label="Fiber Modem">Modem</button>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Agent Chat Log Tab -->
+              <div class="lab-tab-panel" data-lab-panel="agent" hidden>
+                <div id="labLogList" class="lab-log-list" aria-live="polite"></div>
+              </div>
+
+              <!-- Code (.ino) Tab -->
+              <div class="lab-tab-panel" data-lab-panel="code" hidden>
+                <textarea id="labFirmwarePreview" class="lab-firmware mono" rows="6" spellcheck="false" aria-label="Firmware sketch.ino editor"></textarea>
+              </div>
+
+              <!-- Serial Monitor Tab -->
+              <div class="lab-tab-panel" data-lab-panel="serial" hidden>
+                <div id="labSerialMonitor" class="lab-serial mono" aria-live="off"></div>
+              </div>
+
+              <!-- Wiring & BOM Tab -->
+              <div class="lab-tab-panel" data-lab-panel="guide" hidden>
+                <div id="labGuidePanel" class="lab-guide-panel"></div>
               </div>
             </div>
-            <div id="labWiringBanner" class="lab-wiring-banner" hidden></div>
-            <div id="labGuidePanel" class="lab-guide-panel" hidden></div>
-            <div id="labBoardStage" class="lab-board-stage"></div>
-            <div id="labDeviceTray" class="lab-device-tray" aria-label="Device palette">
-              <div class="lab-tray-group">
-                <span class="lab-tray-label">Boards</span>
-                <button type="button" class="lab-device-chip" draggable="true" data-device-kind="board" data-device-id="Arduino Uno">Arduino Uno</button>
-                <button type="button" class="lab-device-chip" draggable="true" data-device-kind="board" data-device-id="Arduino Mega 2560">Arduino Mega</button>
-                <button type="button" class="lab-device-chip" draggable="true" data-device-id="ESP32-DevKit" data-device-kind="board">ESP32-DevKit</button>
-                <button type="button" class="lab-device-chip" draggable="true" data-device-kind="board" data-device-id="Arduino Nano">Arduino Nano</button>
-                <button type="button" class="lab-device-chip" draggable="true" data-device-kind="board" data-device-id="Raspberry Pi Pico">Pi Pico</button>
-                <button type="button" class="lab-device-chip" draggable="true" data-device-kind="board" data-device-id="STM32 BluePill">STM32 BluePill</button>
-              </div>
-              <div class="lab-tray-group">
-                <span class="lab-tray-label">Sensors</span>
-                <button type="button" class="lab-device-chip" draggable="true" data-device-kind="sensor" data-device-id="ir" data-device-label="IR Sensor">IR Sensor</button>
-                <button type="button" class="lab-device-chip" draggable="true" data-device-kind="temp" data-device-id="temp" data-device-label="DHT11/22 Temp">Temp Sensor</button>
-                <button type="button" class="lab-device-chip" draggable="true" data-device-kind="sensor" data-device-id="ultrasonic" data-device-label="HC-SR04 Ultrasonic">Ultrasonic</button>
-                <button type="button" class="lab-device-chip" draggable="true" data-device-kind="sensor" data-device-id="pir" data-device-label="PIR Motion">PIR Motion</button>
-                <button type="button" class="lab-device-chip" draggable="true" data-device-kind="sensor" data-device-id="ldr" data-device-label="LDR Light">LDR Light</button>
-                <button type="button" class="lab-device-chip" draggable="true" data-device-kind="sensor" data-device-id="mq2" data-device-label="MQ-2 Gas">MQ-2 Gas</button>
-                <button type="button" class="lab-device-chip" draggable="true" data-device-kind="button" data-device-id="button" data-device-label="Push Button">Push Button</button>
-                <button type="button" class="lab-device-chip" draggable="true" data-device-kind="pot" data-device-id="pot" data-device-label="Potentiometer">Potentiometer</button>
-              </div>
-              <div class="lab-tray-group">
-                <span class="lab-tray-label">Outputs</span>
-                <button type="button" class="lab-device-chip" draggable="true" data-device-kind="led" data-device-id="led" data-device-label="LED">LED</button>
-                <button type="button" class="lab-device-chip" draggable="true" data-device-kind="bulb" data-device-id="bulb" data-device-label="Bulb / Relay">Bulb / Relay</button>
-                <button type="button" class="lab-device-chip" draggable="true" data-device-kind="buzzer" data-device-id="buzzer" data-device-label="Piezo Buzzer">Piezo Buzzer</button>
-                <button type="button" class="lab-device-chip" draggable="true" data-device-kind="servo" data-device-id="servo" data-device-label="SG90 Servo">Micro Servo</button>
-                <button type="button" class="lab-device-chip" draggable="true" data-device-kind="motor" data-device-id="motor" data-device-label="DC Motor">DC Motor</button>
-                <button type="button" class="lab-device-chip" draggable="true" data-device-kind="lcd" data-device-id="lcd" data-device-label="16x2 LCD">16x2 LCD</button>
-                <button type="button" class="lab-device-chip" draggable="true" data-device-kind="oled" data-device-id="oled" data-device-label="0.96 OLED">0.96&quot; OLED</button>
-              </div>
-              <div class="lab-tray-group">
-                <span class="lab-tray-label">Network</span>
-                <button type="button" class="lab-device-chip" draggable="true" data-device-kind="router" data-device-id="router" data-device-label="Cisco Router">Router</button>
-                <button type="button" class="lab-device-chip" draggable="true" data-device-kind="switch" data-device-id="switch" data-device-label="L2 Switch">L2 Switch</button>
-                <button type="button" class="lab-device-chip" draggable="true" data-device-kind="l3switch" data-device-id="l3switch" data-device-label="L3 Switch">L3 Switch</button>
-                <button type="button" class="lab-device-chip" draggable="true" data-device-kind="hub" data-device-id="hub" data-device-label="Ethernet Hub">Hub</button>
-                <button type="button" class="lab-device-chip" draggable="true" data-device-kind="ap" data-device-id="ap" data-device-label="Access Point">Access Point</button>
-                <button type="button" class="lab-device-chip" draggable="true" data-device-kind="firewall" data-device-id="firewall" data-device-label="Firewall">Firewall</button>
-                <button type="button" class="lab-device-chip" draggable="true" data-device-kind="server" data-device-id="server" data-device-label="App Server">Server</button>
-                <button type="button" class="lab-device-chip" draggable="true" data-device-kind="pc" data-device-id="pc" data-device-label="PC Host">PC / Host</button>
-                <button type="button" class="lab-device-chip" draggable="true" data-device-kind="printer" data-device-id="printer" data-device-label="Net Printer">Printer</button>
-                <button type="button" class="lab-device-chip" draggable="true" data-device-kind="ipphone" data-device-id="ipphone" data-device-label="IP Phone">IP Phone</button>
-                <button type="button" class="lab-device-chip" draggable="true" data-device-kind="cloud" data-device-id="cloud" data-device-label="WAN Cloud">WAN Cloud</button>
-                <button type="button" class="lab-device-chip" draggable="true" data-device-kind="modem" data-device-id="modem" data-device-label="Fiber Modem">Modem</button>
-              </div>
-            </div>
-            <div id="labControlsBar" class="lab-controls-bar"></div>
-            <div id="labInspector" class="lab-inspector" hidden></div>
-            <div id="labSerialMonitor" class="lab-serial mono" aria-live="off"></div>
+
+            <!-- Always-accessible Agent Command Input -->
+            <form id="labCommandForm" class="lab-command-form">
+              <label for="labCommandInput" class="sr-only">Circuit command</label>
+              <input id="labCommandInput" class="input-control" type="text" placeholder="Tell the agent what to wire or ask how it works…" autocomplete="off" />
+              <button type="submit" class="primary-btn">Send</button>
+            </form>
           </div>
         </section>
 
