@@ -15,7 +15,7 @@ import { PRESET_AGENTS } from './core/presets.js';
 import { installPluginFromSource, installPluginsFromSource } from './core/plugins.js';
 import { detectAndSaveApiKey, detectLocalModels, verifyProvider } from './core/providers.js';
 import { buildRagIndex, queryRagIndex } from './core/rag.js';
-import { applyCircuitCommandLocal, createDefaultCircuit, saveCircuitToWorkspace } from './core/circuit.js';
+import { createDefaultCircuit, runCircuitCommandWithAgent, saveCircuitToWorkspace } from './core/circuit.js';
 import { applySimulation, runSimulation } from './core/simulate.js';
 import { Store } from './core/store.js';
 import { buildOtpAuthUri, generateTotpSecret, parseCookies, verifyTotpCode } from './core/auth.js';
@@ -362,6 +362,10 @@ export function createAppServer({ store, engine, webEdition = false } = {}) {
     return {
       appVersion: APP_VERSION,
       webEdition: isWebEdition,
+      domains: appStore.state.domains || [],
+      domainsSelected: Boolean(appStore.state.domainsSelected),
+      activeDivision: appStore.state.activeDivision || 'coding',
+      releaseChannel: appStore.state.releaseChannel || 'stable',
       ...(quota ? { webDailyLimit: quota.limit, webQuotaUsed: quota.used } : {}),
       workspaceRoot: appStore.state.workspaceRoot,
       recentWorkspaces: appStore.state.recentWorkspaces || [appStore.state.workspaceRoot],
@@ -1019,7 +1023,11 @@ export function createAppServer({ store, engine, webEdition = false } = {}) {
         const body = await readJsonBody(req);
         const command = String(body.command || '').trim();
         if (!command) return sendJson(res, 400, { error: 'Command is required.' });
-        const result = applyCircuitCommandLocal(body.circuit || createDefaultCircuit(), command);
+        const result = await runCircuitCommandWithAgent({
+          store: appStore,
+          circuit: body.circuit || createDefaultCircuit(),
+          command,
+        });
         return sendJson(res, 200, { ok: true, ...result });
       }
 
