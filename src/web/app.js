@@ -4611,7 +4611,7 @@ function wireAuthEvents() {
       const cy = pos.y + 28;
       const mx = cx < mcuX + mcuW / 2 ? mcuX : mcuX + mcuW;
       const my = mcuY + 26 + ((idx * 22) % (mcuH - 36));
-      const isActive = Boolean(p.active || p.pressed || (p.type === 'servo' && Number(p.angle || 0) > 0) || (p.type === 'temp' && Number(p.value || 0) > 30));
+      const isActive = Boolean(p.active || p.pressed || p.triggered || (p.type === 'servo' && Number(p.angle || 0) > 0) || (p.type === 'temp' && Number(p.value || 0) > 30));
       const wireColor = isActive ? '#d4a359' : '#4a463f';
       wiresSvg.push(
         `<path d="M ${mx} ${my} C ${(mx + cx) / 2} ${my}, ${(mx + cx) / 2} ${cy}, ${cx} ${cy}" fill="none" stroke="${wireColor}" stroke-width="2.5" class="${isActive ? 'lab-wire-active' : ''}"/>`
@@ -4634,6 +4634,9 @@ function wireAuthEvents() {
       } else if (p.type === 'servo') {
         const ang = Number(p.angle || 0);
         glyph = `<rect x="32" y="14" width="32" height="20" rx="4" fill="#232933" stroke="#7fb069" stroke-width="1.6"/><line x1="48" y1="24" x2="64" y2="24" stroke="#ece8df" stroke-width="3" stroke-linecap="round" class="lab-servo-arm" style="transform:rotate(${-ang}deg)"/>`;
+      } else {
+        const on = Boolean(p.triggered || p.active);
+        glyph = `<rect x="30" y="13" width="36" height="22" rx="4" fill="#232933" stroke="${on ? '#d4a359' : '#7ba6c9'}" stroke-width="1.8"/><circle cx="48" cy="24" r="5" fill="${on ? '#d4a359' : '#4a463f'}"/>`;
       }
 
       partsSvg.push(`
@@ -4676,6 +4679,10 @@ function wireAuthEvents() {
         controls.push(`
           <button type="button" class="quiet-chip" data-lab-btn="${escapeHtml(p.id)}">${p.pressed ? 'Release Button' : 'Press Button'}</button>
         `);
+      } else if (p.type === 'sensor') {
+        controls.push(`
+          <button type="button" class="quiet-chip" data-lab-sensor="${escapeHtml(p.id)}">${escapeHtml(p.label)}: ${p.triggered ? 'Triggered' : 'Clear'}</button>
+        `);
       }
     }
     bar.innerHTML = controls.length ? controls.join('') : '<span style="color:var(--text-muted)">Add sensors or buttons via the command bar.</span>';
@@ -4700,6 +4707,16 @@ function wireAuthEvents() {
         }
       });
     });
+    bar.querySelectorAll('[data-lab-sensor]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const part = labCircuit.parts.find((x) => x.id === btn.dataset.labSensor);
+        if (part) {
+          part.triggered = !part.triggered;
+          btn.textContent = `${part.label}: ${part.triggered ? 'Triggered' : 'Clear'}`;
+          evaluateCircuitTick();
+        }
+      });
+    });
   }
 
   function evaluateCircuitTick() {
@@ -4714,7 +4731,16 @@ function wireAuthEvents() {
       const inp = partsById.get(r.inputId);
       const tgt = partsById.get(r.targetId);
       if (!inp || !tgt) continue;
-      const val = inp.type === 'button' ? (inp.pressed ? 1 : 0) : Number(inp.value ?? 0);
+      const val =
+        inp.type === 'button'
+          ? inp.pressed
+            ? 1
+            : 0
+          : inp.type === 'sensor'
+            ? inp.triggered
+              ? 1
+              : 0
+            : Number(inp.value ?? 0);
       const cond = r.op === '>' ? val > Number(r.threshold) : r.op === '<' ? val < Number(r.threshold) : val === Number(r.threshold);
       if (cond) {
         if (r.action === 'blink') tgt.active = labBlinkPhase;
@@ -4723,7 +4749,7 @@ function wireAuthEvents() {
       }
     }
     const summaryKey = (labCircuit.parts || [])
-      .map((p) => `${p.id}:${p.type === 'temp' ? p.value : p.type === 'servo' ? p.angle : p.active || p.pressed ? 1 : 0}`)
+      .map((p) => `${p.id}:${p.type === 'temp' ? p.value : p.type === 'servo' ? p.angle : p.active || p.pressed || p.triggered ? 1 : 0}`)
       .join('|');
     if (summaryKey !== labLastSerialKey) {
       labLastSerialKey = summaryKey;

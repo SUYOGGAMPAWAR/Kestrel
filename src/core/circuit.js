@@ -1,5 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { invokeModel } from './providers.js';
+import { resolveRoute } from './router.js';
 import { resolveSafePath } from './tools.js';
 
 export function createDefaultCircuit() {
@@ -42,6 +44,20 @@ export function applyCircuitCommandLocal(circuit, command) {
   const lower = text.toLowerCase();
   const changes = [];
 
+  if (/\barduino\s*uno\b|\barduino\b/.test(lower)) {
+    next.board = 'Arduino Uno';
+    changes.push('Switched board to Arduino Uno');
+  } else if (/\barduino\s*nano\b/.test(lower)) {
+    next.board = 'Arduino Nano';
+    changes.push('Switched board to Arduino Nano');
+  } else if (/\besp32\b/.test(lower)) {
+    next.board = 'ESP32-DevKit';
+    changes.push('Switched board to ESP32-DevKit');
+  } else if (/\bpico\b/.test(lower)) {
+    next.board = 'Raspberry Pi Pico';
+    changes.push('Switched board to Raspberry Pi Pico');
+  }
+
   const tempMatch = lower.match(/(\d+(?:\.\d+)?)\s*°?\s*c\b/);
   const threshold = tempMatch ? Number(tempMatch[1]) : 30;
   const wantBlink = /\b(blink|flash|pulse)\b/.test(lower);
@@ -49,21 +65,52 @@ export function applyCircuitCommandLocal(circuit, command) {
   const wantBlue = /\bblue\b/.test(lower);
   const wantYellow = /\b(yellow|amber|gold)\b/.test(lower);
   const ledColor = wantGreen ? '#7fb069' : wantBlue ? '#58a6ff' : wantYellow ? '#d4a359' : '#ff5a4f';
+  const isArduino = /arduino/i.test(next.board);
+
+  if (/\b(ir|infrared)\b/.test(lower) && !next.parts.some((p) => p.id === 'ir1' || /\bir\b/i.test(p.label))) {
+    const pin = isArduino ? 'D2' : 'GPIO 13';
+    next.parts.push({ id: 'ir1', type: 'sensor', label: 'IR Sensor', pin, triggered: false });
+    changes.push(`Added IR Sensor on ${pin}`);
+    const targetLed = next.parts.find((p) => p.type === 'led');
+    if (targetLed) {
+      next.rules.push({
+        id: `r_ir_${Date.now()}`,
+        inputId: 'ir1',
+        op: '==',
+        threshold: 1,
+        targetId: targetLed.id,
+        action: 'on',
+        label: `Turn ON ${targetLed.label} when IR Sensor detects object`,
+      });
+      changes.push(`Wired IR Sensor (${pin}) -> ${targetLed.label}`);
+    }
+  }
+
+  if (/\b(ultrasonic|hc-sr04|distance|ldr|light|pir|motion|soil|gas|mq)\b/.test(lower)) {
+    const m = lower.match(/\b(ultrasonic|hc-sr04|distance|ldr|light|pir|motion|soil|gas|mq)\b/)[1];
+    const label = `${m.toUpperCase()} Sensor`;
+    if (!next.parts.some((p) => p.label.toLowerCase() === label.toLowerCase())) {
+      const pin = isArduino ? `D${next.parts.length + 2}` : `GPIO ${14 + next.parts.length}`;
+      next.parts.push({ id: `sens_${Date.now()}`, type: 'sensor', label, pin, triggered: false });
+      changes.push(`Added ${label} on ${pin}`);
+    }
+  }
 
   if (/\bled\b/.test(lower)) {
     let led = next.parts.find((p) => p.type === 'led');
     if (!led) {
-      led = { id: 'led1', type: 'led', label: 'LED', pin: 'GPIO 2', color: ledColor, active: false, blinkMs: 0 };
+      const pin = isArduino ? 'D13' : 'GPIO 2';
+      led = { id: 'led1', type: 'led', label: 'LED', pin, color: ledColor, active: false, blinkMs: 0 };
       next.parts.push(led);
-      changes.push('Added LED on GPIO 2');
+      changes.push(`Added LED on ${pin}`);
     } else if (wantGreen || wantBlue || wantYellow || /\bred\b/.test(lower)) {
       led.color = ledColor;
       changes.push(`Updated LED color to ${ledColor}`);
     }
     if (/\btemp|temperature\b/.test(lower)) {
       if (!next.parts.some((p) => p.type === 'temp')) {
-        next.parts.push({ id: 'temp1', type: 'temp', label: 'Temp Sensor', pin: 'GPIO 34', value: 24 });
-        changes.push('Added Temp Sensor on GPIO 34');
+        next.parts.push({ id: 'temp1', type: 'temp', label: 'Temp Sensor', pin: isArduino ? 'A0' : 'GPIO 34', value: 24 });
+        changes.push('Added Temp Sensor');
       }
       next.rules = next.rules.filter((r) => !(r.targetId === led.id && r.inputId === 'temp1'));
       next.rules.push({
@@ -81,16 +128,18 @@ export function applyCircuitCommandLocal(circuit, command) {
   }
 
   if (/\bbutton\b/.test(lower) && !next.parts.some((p) => p.type === 'button')) {
-    next.parts.push({ id: 'btn1', type: 'button', label: 'Push Button', pin: 'GPIO 4', pressed: false });
-    changes.push('Added Push Button on GPIO 4');
+    const pin = isArduino ? 'D4' : 'GPIO 4';
+    next.parts.push({ id: 'btn1', type: 'button', label: 'Push Button', pin, pressed: false });
+    changes.push(`Added Push Button on ${pin}`);
   }
 
   if (/\bbuzzer\b/.test(lower)) {
     let buz = next.parts.find((p) => p.type === 'buzzer');
     if (!buz) {
-      buz = { id: 'buz1', type: 'buzzer', label: 'Piezo Buzzer', pin: 'GPIO 5', active: false };
+      const pin = isArduino ? 'D5' : 'GPIO 5';
+      buz = { id: 'buz1', type: 'buzzer', label: 'Piezo Buzzer', pin, active: false };
       next.parts.push(buz);
-      changes.push('Added Piezo Buzzer on GPIO 5');
+      changes.push(`Added Piezo Buzzer on ${pin}`);
     }
     if (/\bbutton\b/.test(lower) || next.parts.some((p) => p.type === 'button')) {
       next.rules = next.rules.filter((r) => r.targetId !== buz.id);
@@ -120,7 +169,8 @@ export function applyCircuitCommandLocal(circuit, command) {
   }
 
   if (/\bservo\b/.test(lower) && !next.parts.some((p) => p.type === 'servo')) {
-    const servo = { id: 'srv1', type: 'servo', label: 'Micro Servo', pin: 'GPIO 18', angle: 0 };
+    const pin = isArduino ? 'D9' : 'GPIO 18';
+    const servo = { id: 'srv1', type: 'servo', label: 'Micro Servo', pin, angle: 0 };
     next.parts.push(servo);
     next.rules.push({
       id: `r_srv_${Date.now()}`,
@@ -131,10 +181,9 @@ export function applyCircuitCommandLocal(circuit, command) {
       action: 'angle90',
       label: `Rotate Servo to 90° when temp > ${threshold}°C`,
     });
-    changes.push(`Added Micro Servo on GPIO 18 (90° when temp > ${threshold}°C)`);
+    changes.push(`Added Micro Servo on ${pin} (90° when temp > ${threshold}°C)`);
   }
 
-  // Regenerate clean firmware preview reflecting active rules
   const ruleComments = next.rules.map((r) => `// Rule: ${r.label}`).join('\n');
   next.firmware = [
     `// ${next.board} · Updated from Circuit Lab`,
@@ -154,6 +203,50 @@ export function applyCircuitCommandLocal(circuit, command) {
     circuit: next,
     summary: changes.length ? changes.join(' · ') : `Applied circuit update for "${text}"`,
   };
+}
+
+export async function runCircuitCommandWithAgent({ store, circuit, command }) {
+  const baseCircuit = circuit || createDefaultCircuit();
+  const route = store ? resolveRoute({ prompt: command, bot: { routingMode: 'auto', preferredTier: 'fast' }, store }) : { simulated: true };
+  if (!route.simulated && store) {
+    try {
+      const systemPrompt = [
+        'You update an interactive electronics circuit JSON and Arduino/ESP32 firmware.',
+        'Return ONLY valid JSON with keys: board, parts, rules, firmware, summary.',
+        'Supported part types: led, temp, button, buzzer, servo, sensor.',
+        'For sensor/button parts use triggered/pressed boolean; for temp use value number; for led/buzzer use active boolean; for servo use angle number.',
+        'Each rule: { id, inputId, op (">" | "<" | "=="), threshold (number, 1 for triggered/pressed), targetId, action ("on" | "blink" | "angle90"), label }.',
+      ].join(' ');
+      const res = await invokeModel({
+        store,
+        bot: { id: 'circuit-lab', name: 'Circuit Lab' },
+        route,
+        systemPrompt,
+        summary: '',
+        messages: [{ role: 'user', content: `Current circuit:\n${JSON.stringify(baseCircuit)}\n\nUser command: ${command}` }],
+        tools: [],
+      });
+      const raw = String(res.content || '');
+      const match = raw.match(/\{[\s\S]*\}/);
+      if (match) {
+        const parsed = JSON.parse(match[0]);
+        if (parsed && Array.isArray(parsed.parts) && Array.isArray(parsed.rules)) {
+          return {
+            circuit: {
+              board: String(parsed.board || baseCircuit.board || 'ESP32-DevKit'),
+              parts: parsed.parts,
+              rules: parsed.rules,
+              firmware: String(parsed.firmware || baseCircuit.firmware || ''),
+            },
+            summary: String(parsed.summary || 'Updated circuit via AI agent.'),
+          };
+        }
+      }
+    } catch {
+      // fall back to local deterministic parser below
+    }
+  }
+  return applyCircuitCommandLocal(baseCircuit, command);
 }
 
 export function saveCircuitToWorkspace(workspaceRoot, circuit) {
