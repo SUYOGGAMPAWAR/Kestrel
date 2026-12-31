@@ -98,29 +98,58 @@ export function applyCircuitCommandLocal(circuit, command) {
   if (isQuestion) {
     const guide = buildPartsAndWiringGuide(next);
     const wiring = checkCircuitWiring(next);
+    const hwParts = next.parts.filter((p) => !NET_TYPES.has(p.type));
+    const netParts = next.parts.filter((p) => NET_TYPES.has(p.type));
     const lines = [];
     if (!next.board && next.parts.length === 0) {
       return {
         circuit: next,
-        summary: 'Your canvas is currently a clean slate. Drag a board (like Arduino Uno) and sensors/outputs from the tray below, or tell me what to build (e.g. "Blink red LED when temp > 30C"), then ask me how to wire or how it works!',
+        summary: 'Your canvas is currently a clean slate.\nDrag a board (like Arduino Uno) and sensors/outputs from the tray below, or tell me what to build (e.g. "Blink red LED when temp > 30C"), then ask me how to wire or how it works!',
       };
     }
     if (next.board) {
       const logicV = BOARD_3V3.test(next.board) ? '3.3V' : '5V';
-      lines.push(`**Board:** ${next.board} (${logicV} logic). Connect USB to power and upload sketch.ino.`);
+      lines.push(`**Board:** ${next.board} (${logicV} logic) — power via USB and upload sketch.ino.`);
     }
     if (guide.steps.length) {
-      lines.push('**How to wire it step-by-step:**');
-      guide.steps.forEach((s, i) => lines.push(`${i + 1}. ${s}`));
+      lines.push('**Wiring Steps:**');
+      guide.steps.forEach((s, i) => {
+        const refined = /ultra|hc-sr04/i.test(s)
+          ? s.replace(/signal pin\s*→\s*([^\s,]+)/i, 'TRIG → $1, ECHO → D3')
+          : s;
+        lines.push(`${i + 1}. ${refined}`);
+      });
     }
-    if (next.rules.length) {
-      lines.push('**How the circuit works:**');
-      next.rules.forEach((r) => lines.push(`• ${r.label}`));
-    } else if (next.parts.length) {
-      lines.push(`**How it works:** ${next.board || 'The board'} reads your input pins (${next.parts.map((p) => `${p.label} on ${p.pin}`).join(', ')}) inside loop() every 100 ms. Add an output (LED, Buzzer, Servo, or Relay) or a rule so it reacts automatically.`);
+    if (hwParts.length || next.rules.length) {
+      lines.push('**How the Electronics Work:**');
+      if (next.rules.length) {
+        next.rules.forEach((r) => lines.push(`• ${r.label}`));
+      } else {
+        for (const p of hwParts) {
+          if (/ultra|hc-sr04/i.test(p.label || '')) {
+            lines.push(`• ${p.label} (${p.pin}): Sends a 10 µs ultrasonic burst on TRIG and measures ECHO pulse width to calculate distance (cm = µs / 58).`);
+          } else if (/pir/i.test(p.label || '')) {
+            lines.push(`• ${p.label} (${p.pin}): Outputs HIGH when warm body motion is detected within ~7 m.`);
+          } else if (p.type === 'temp') {
+            lines.push(`• ${p.label} (${p.pin}): Streams digital temperature (°C) readings to ${next.board || 'the board'}.`);
+          } else {
+            lines.push(`• ${p.label} (${p.pin}): Connected to ${next.board || 'board'} for real-time I/O in loop().`);
+          }
+        }
+        lines.push('• Add an output (LED, Buzzer, Servo, or Relay) or a rule so the board reacts automatically.');
+      }
+    }
+    if (netParts.length) {
+      lines.push('**How the Network Works:**');
+      netParts.forEach((p) => {
+        lines.push(`• ${p.label} (${p.pin}): ${p.type === 'router' ? 'Routes IP packets between subnets on ' + p.pin : p.type === 'switch' ? 'Forwards Ethernet frames across LAN ports' : 'Network node on ' + p.pin}.`);
+      });
+      if (next.board && !/esp32/i.test(next.board)) {
+        lines.push(`• Note: ${next.board} has no built-in Wi-Fi/Ethernet; use an ESP32-DevKit or an Ethernet shield to connect it to ${netParts[0].label}.`);
+      }
     }
     if (wiring.errors.length || wiring.warnings.length) {
-      lines.push('**Wiring notes:**');
+      lines.push('**Wiring Checks:**');
       wiring.errors.forEach((e) => lines.push(`• Error: ${e.message}`));
       wiring.warnings.forEach((w) => lines.push(`• Warning: ${w.message}`));
     }
