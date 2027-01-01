@@ -573,3 +573,72 @@ code.inline-code {
   background: rgba(212, 163, 89, 0.12);
   border-color: rgba(212, 163, 89, 0.35);
 }
+
+@keyframes starTwinkle {
+  0%, 100% { transform: scale(1) rotate(0deg); opacity: 0.9; }
+  50% { transform: scale(1.22) rotate(12deg); opacity: 1; }
+}
+
+@keyframes starShimmer {
+  0% { transform: translateX(-140%) skewX(-20deg); }
+  100% { transform: translateX(220%) skewX(-20deg); }
+}
+
+.corner-star-btn {
+  position: fixed;
+  right: 20px;
+  bottom: 20px;
+  z-index: 40;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 15px;
+  min-height: 40px;
+  border-radius: 999px;
+  border: 1px solid rgba(212, 163, 89, 0.38);
+  background: rgba(23, 22, 19, 0.92);
+  color: var(--text-primary);
+  font-size: 13px;
+  font-weight: 600;
+  text-decoration: none;
+  overflow: hidden;
+  backdrop-filter: blur(10px);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(212, 163, 89, 0.08);
+  transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1), border-color 200ms ease, box-shadow 200ms ease;
+}
+
+.corner-star-btn::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 45%;
+  background: linear-gradient(90deg, transparent, rgba(212, 163, 89, 0.22), transparent);
+  transform: translateX(-140%) skewX(-20deg);
+  pointer-events: none;
+}
+
+.corner-star-btn:hover {
+  transform: translateY(-2px);
+  border-color: var(--accent);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.55), 0 0 18px rgba(212, 163, 89, 0.22);
+}
+
+.corner-star-btn:hover::after {
+  animation: starShimmer 750ms ease;
+}
+
+.corner-star-btn .star-glyph {
+  color: var(--accent);
+  font-size: 15px;
+  display: inline-block;
+  animation: starTwinkle 2.8s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .corner-star-btn,
+  .corner-star-btn .star-glyph,
+  .corner-star-btn:hover::after {
+    animation: none;
+    transition: none;
+  }
+}
