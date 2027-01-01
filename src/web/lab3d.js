@@ -772,11 +772,9 @@ export class CircuitLab3D {
     const parts = circuit?.parts || [];
     const netTypes = new Set(['router', 'switch', 'l3switch', 'hub', 'ap', 'firewall', 'server', 'pc', 'printer', 'ipphone', 'cloud', 'modem']);
     const slots = [
-      { x: 60, y: 55 },
-      { x: 60, y: 205 },
-      { x: 485, y: 55 },
-      { x: 485, y: 205 },
-      { x: 272, y: 245 },
+      { x: 55, y: 45 }, { x: 205, y: 45 }, { x: 355, y: 45 }, { x: 505, y: 45 },
+      { x: 55, y: 140 }, { x: 205, y: 140 }, { x: 355, y: 140 }, { x: 505, y: 140 },
+      { x: 55, y: 235 }, { x: 205, y: 235 }, { x: 355, y: 235 }, { x: 505, y: 235 },
     ];
 
     const netPosList = [];
@@ -814,11 +812,18 @@ export class CircuitLab3D {
       }
     });
 
-    // 3D Ethernet/Patch cables between networking nodes
+    // 3D Ethernet/Patch cables between networking nodes (respects explicit p.connectTo)
     const netHub = netPosList.find((n) => n.p.type === 'switch' || n.p.type === 'l3switch' || n.p.type === 'hub')
       || netPosList.find((n) => n.p.type === 'router');
     netPosList.forEach((n, i) => {
-      const target = netHub && netHub.p.id !== n.p.id ? netHub : (!netHub && i > 0 ? netPosList[i - 1] : null);
+      let target = null;
+      if (n.p.connectTo === 'none') {
+        target = null;
+      } else if (n.p.connectTo) {
+        target = netPosList.find((x) => x.p.id === n.p.connectTo && x.p.id !== n.p.id) || null;
+      } else {
+        target = netHub && netHub.p.id !== n.p.id ? netHub : (!netHub && i > 0 ? netPosList[i - 1] : null);
+      }
       if (!target) return;
       const mid = target.pos.clone().lerp(n.pos, 0.5);
       mid.y += 0.65;

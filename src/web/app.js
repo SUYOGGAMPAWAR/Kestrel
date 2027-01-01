@@ -4833,19 +4833,24 @@ function wireAuthEvents() {
         wiresSvg.push(
           `<path d="M ${mx} ${my} C ${(mx + cx) / 2} ${my}, ${(mx + cx) / 2} ${cy}, ${cx} ${cy}" fill="none" stroke="${wireColor}" stroke-width="2.5" class="${isActive ? 'lab-wire-active' : ''}"/>`
         );
-      } else if (isNet && netHub && netHub.p.id !== p.id) {
-        const hx = netHub.px + 48;
-        const hy = netHub.py + 28;
-        const dash = p.type === 'ap' ? 'stroke-dasharray="4 4"' : '';
-        wiresSvg.push(
-          `<line x1="${hx}" y1="${hy}" x2="${cx}" y2="${cy}" stroke="${wireColor}" stroke-width="2.2" ${dash} class="${isActive ? 'lab-wire-active' : ''}"/>`
-        );
-      } else if (isNet && !netHub) {
-        const nIdx = netNodes.findIndex((n) => n.p.id === p.id);
-        if (nIdx > 0) {
-          const prev = netNodes[nIdx - 1];
+      } else if (isNet) {
+        let targetNode = null;
+        if (p.connectTo === 'none') {
+          targetNode = null;
+        } else if (p.connectTo) {
+          targetNode = netNodes.find((n) => n.p.id === p.connectTo && n.p.id !== p.id) || null;
+        } else if (netHub && netHub.p.id !== p.id) {
+          targetNode = netHub;
+        } else if (!netHub) {
+          const nIdx = netNodes.findIndex((n) => n.p.id === p.id);
+          if (nIdx > 0) targetNode = netNodes[nIdx - 1];
+        }
+        if (targetNode) {
+          const hx = targetNode.px + 48;
+          const hy = targetNode.py + 28;
+          const dash = p.type === 'ap' ? 'stroke-dasharray="4 4"' : '';
           wiresSvg.push(
-            `<line x1="${prev.px + 48}" y1="${prev.py + 28}" x2="${cx}" y2="${cy}" stroke="${wireColor}" stroke-width="2.2" class="${isActive ? 'lab-wire-active' : ''}"/>`
+            `<line x1="${hx}" y1="${hy}" x2="${cx}" y2="${cy}" stroke="${wireColor}" stroke-width="2.2" ${dash} class="${isActive ? 'lab-wire-active' : ''}"/>`
           );
         }
       }
@@ -5314,7 +5319,32 @@ function wireAuthEvents() {
       return;
     }
 
-    const fieldsHtml = (specObj.fields || [])
+    const netTypeSet = new Set(['router', 'switch', 'l3switch', 'hub', 'ap', 'firewall', 'server', 'pc', 'printer', 'ipphone', 'cloud', 'modem']);
+    const isNetCompatible = (srcType, dstType) => {
+      const infra = new Set(['switch', 'l3switch', 'hub', 'router', 'firewall']);
+      if (srcType === 'cloud') return ['router', 'firewall', 'modem'].includes(dstType);
+      if (dstType === 'cloud') return ['router', 'firewall', 'modem'].includes(srcType);
+      if (srcType === 'switch' || srcType === 'l3switch' || srcType === 'hub') return dstType !== 'cloud';
+      if (srcType === 'router' || srcType === 'firewall' || srcType === 'modem') return true;
+      if (srcType === 'ipphone') return infra.has(dstType) || dstType === 'pc';
+      if (srcType === 'pc') return infra.has(dstType) || dstType === 'ap' || dstType === 'ipphone';
+      return infra.has(dstType) || dstType === 'ap';
+    };
+    let connectHtml = '';
+    if (labSelected.kind === 'part' && netTypeSet.has(targetObj.type)) {
+      const others = (labCircuit.parts || []).filter(
+        (o) => netTypeSet.has(o.type) && o.id !== targetObj.id && isNetCompatible(targetObj.type, o.type)
+      );
+      const curConn = targetObj.connectTo ?? '';
+      const connOpts = [
+        `<option value=""${curConn === '' ? ' selected' : ''}>Auto (Switch / Router)</option>`,
+        `<option value="none"${curConn === 'none' ? ' selected' : ''}>None (Unconnected)</option>`,
+        ...others.map((o) => `<option value="${escapeHtml(o.id)}"${curConn === o.id ? ' selected' : ''}>${escapeHtml(o.label)} (${escapeHtml(o.pin)})</option>`),
+      ].join('');
+      connectHtml = `<label class="lab-inspector-field"><span>Connect To</span><select data-insp-key="connectTo">${connOpts}</select></label>`;
+    }
+
+    const fieldsHtml = connectHtml + (specObj.fields || [])
       .map((f) => {
         const val = targetObj[f.key] ?? f.def ?? '';
         if (f.type === 'select') {
@@ -5373,12 +5403,30 @@ function wireAuthEvents() {
     `;
 
     box.querySelectorAll('[data-insp-key]').forEach((ctrl) => {
+      const getLiveTarget = () =>
+        labSelected?.kind === 'board'
+          ? (labCircuit.boardConfig || (labCircuit.boardConfig = {}))
+          : (labCircuit.parts || []).find((p) => p.id === labSelected?.id) || targetObj;
       ctrl.addEventListener('input', () => {
-        targetObj[ctrl.dataset.inspKey] = ctrl.value;
+        labStateVersion += 1;
+        const live = getLiveTarget();
+        if (live) live[ctrl.dataset.inspKey] = ctrl.value;
         renderCircuitBoard();
       });
       ctrl.addEventListener('change', () => {
-        targetObj[ctrl.dataset.inspKey] = ctrl.value;
+        labStateVersion += 1;
+        const live = getLiveTarget();
+        if (live) {
+          live[ctrl.dataset.inspKey] = ctrl.value;
+          if (ctrl.dataset.inspKey === 'connectTo' && ctrl.value && ctrl.value !== 'none') {
+            const dst = (labCircuit.parts || []).find((o) => o.id === ctrl.value);
+            if (dst && Number.isFinite(Number(dst.x)) && Number.isFinite(Number(dst.y))) {
+              const nextY = Number(dst.y) < 160 ? Number(dst.y) + 95 : Number(dst.y) - 95;
+              live.x = Math.max(8, Math.min(536, Number(dst.x)));
+              live.y = Math.max(12, Math.min(255, nextY));
+            }
+          }
+        }
         renderLabControls();
         renderCircuitBoard();
       });
@@ -5647,8 +5695,15 @@ function wireAuthEvents() {
         body: JSON.stringify({ circuit: labCircuit, blinkPhase: labBlinkPhase }),
       });
       if (tickVer !== labStateVersion) return;
-      if (res.circuit?.parts) {
-        labCircuit.parts = res.circuit.parts;
+      if (Array.isArray(res.circuit?.parts)) {
+        const byId = new Map(res.circuit.parts.map((sp) => [sp.id, sp]));
+        for (const lp of labCircuit.parts || []) {
+          const sp = byId.get(lp.id);
+          if (sp) {
+            if ('active' in sp) lp.active = sp.active;
+            if ('angle' in sp) lp.angle = sp.angle;
+          }
+        }
       }
       renderLabWiringAndGuide(res.wiring, res.guide, res.tick?.mode);
       for (const line of res.tick?.serialLines || []) {
@@ -5990,13 +6045,15 @@ function wireAuthEvents() {
       const pinPool = ['D2', 'D3', 'D4', 'D5', 'D6', 'D7', 'D8', 'D9', 'A0', 'A1', 'GPIO12', 'GPIO13'];
       const pin = isNetKind ? netIfaces[kind] : kind === 'lcd' ? 'I2C 0x27' : kind === 'oled' ? 'I2C 0x3C' : (pinPool.find((p) => !usedPins.has(p)) || `D${parts.length + 2}`);
       const slots = [
-        { x: 60, y: 55 },
-        { x: 60, y: 205 },
-        { x: 485, y: 55 },
-        { x: 485, y: 205 },
-        { x: 272, y: 245 },
+        { x: 55, y: 45 }, { x: 205, y: 45 }, { x: 355, y: 45 }, { x: 505, y: 45 },
+        { x: 55, y: 140 }, { x: 205, y: 140 }, { x: 355, y: 140 }, { x: 505, y: 140 },
+        { x: 55, y: 235 }, { x: 205, y: 235 }, { x: 355, y: 235 }, { x: 505, y: 235 },
       ];
-      const fallback = slots[parts.length % slots.length];
+      const isOccupied = (sx, sy) => parts.some((ep) => Math.hypot((Number(ep.x) || 0) - sx, (Number(ep.y) || 0) - sy) < 60);
+      const fallback = slots.find((s) => !isOccupied(s.x, s.y)) || {
+        x: 65 + ((parts.length * 73) % 440),
+        y: 55 + ((parts.length * 59) % 190),
+      };
       const px = svgX != null ? Math.max(8, Math.min(536, Math.round(svgX - 48))) : fallback.x;
       const py = svgY != null ? Math.max(8, Math.min(260, Math.round(svgY - 31))) : fallback.y;
       const uid = `${id}${parts.length + 1}`;
