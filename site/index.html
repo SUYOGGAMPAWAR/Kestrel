@@ -327,7 +327,12 @@ ollama pull qwen2.5-coder:7b
           const rel = list.find((r) => !r.draft && Array.isArray(r.assets) && r.assets.length > 0 && isAtLeast(r.tag_name, '1.0.12'));
           if (!rel) return;
           if (releasePill && rel.tag_name) {
-            releasePill.textContent = rel.tag_name + ' (Beta) · MIT · Windows, macOS, Linux';
+            const channel = /-alpha/i.test(rel.tag_name)
+              ? 'Alpha'
+              : rel.prerelease || /-beta/i.test(rel.tag_name)
+                ? 'Beta'
+                : 'Stable';
+            releasePill.textContent = `${rel.tag_name} (${channel}) · MIT · Windows, macOS, Linux`;
           }
           const findAsset = (re) => rel.assets.find((a) => re.test(a.name))?.browser_download_url;
           const map = {
