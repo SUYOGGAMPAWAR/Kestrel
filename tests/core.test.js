@@ -2202,8 +2202,14 @@ test('firmware interpreter runs sketch.ino, wiring checker detects conflicts, an
   const guide = buildPartsAndWiringGuide(tpl);
   assert.ok(guide.bom.length >= 3 && guide.steps.length >= 2);
 
+  // Templates start clean with 0 errors and 0 warnings
+  const cleanCheck = checkCircuitWiring(tpl);
+  assert.equal(cleanCheck.ok, true);
+  assert.equal(cleanCheck.warnings.length, 0);
+
   // Pin conflict + missing resistor detection
   led.pin = temp.pin;
+  led.resistor = 'None';
   const check = checkCircuitWiring(tpl);
   assert.equal(check.ok, false);
   assert.ok(check.errors.some((e) => /Pin conflict/i.test(e.message)));

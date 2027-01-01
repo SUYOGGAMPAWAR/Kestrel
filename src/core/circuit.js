@@ -641,7 +641,7 @@ export function checkCircuitWiring(circuit) {
         partId: p.id,
       });
     }
-    if (p.type === 'led' && (!p.resistor || /^none|0/i.test(String(p.resistor)))) {
+    if (p.type === 'led' && (!p.resistor || /^(none|0(\s*Ω)?)$/i.test(String(p.resistor).trim()))) {
       warnings.push({
         id: `led-resistor-${p.id}`,
         message: `${p.label} (${p.pin}) has no series current-limiting resistor set (recommended: 220 Ω to protect GPIO).`,
@@ -649,18 +649,20 @@ export function checkCircuitWiring(circuit) {
         fixField: { key: 'resistor', value: '220 Ω' },
       });
     }
-    if (is3v3 && (/ultra|hc-sr04/i.test(p.label || '') || p.type === 'lcd')) {
+    if (is3v3 && (/ultra|hc-sr04/i.test(p.label || '') || p.type === 'lcd') && !p.levelShifter) {
       warnings.push({
         id: `voltage-${p.id}`,
         message: `${p.label} typically uses 5V logic while ${circuit.board} is 3.3V — add a logic-level shifter or voltage divider on Echo/SDA/SCL.`,
         partId: p.id,
+        fixField: { key: 'levelShifter', value: '3.3V-5V Bi-Dir' },
       });
     }
-    if (p.type === 'motor' || p.type === 'bulb') {
+    if ((p.type === 'motor' || p.type === 'bulb') && (!p.driver || /^none$/i.test(String(p.driver).trim()))) {
       warnings.push({
         id: `driver-${p.id}`,
         message: `${p.label} (${p.pin}) draws more current than an MCU pin (40 mA max) — drive it via an NPN transistor, MOSFET, or 5V relay module.`,
         partId: p.id,
+        fixField: { key: 'driver', value: 'MOSFET / 5V Relay' },
       });
     }
   }
@@ -923,23 +925,39 @@ export function evaluateFirmwareTick(circuit, { blinkPhase = false } = {}) {
 
 export function getCircuitTemplate(name) {
   const key = String(name || '').toLowerCase();
+  const hydrateSafeDefaults = (c) => {
+    const vccVal = BOARD_3V3.test(c?.board || '') ? '3.3V' : '5V';
+    for (const p of c?.parts || []) {
+      if (p.type === 'led' && !p.resistor) p.resistor = '220 Ω';
+      if ((p.type === 'motor' || p.type === 'bulb') && !p.driver) p.driver = 'MOSFET / 5V Relay';
+      if (!p.vcc) p.vcc = vccVal;
+      if (!p.gnd) p.gnd = 'GND';
+    }
+    return c;
+  };
   if (key === 'temperature-alarm') {
-    return applyCircuitCommandLocal(
-      createDefaultCircuit(),
-      'Use Arduino Uno with Temp Sensor and blink red LED and sound buzzer when temp > 30C'
-    ).circuit;
+    return hydrateSafeDefaults(
+      applyCircuitCommandLocal(
+        createDefaultCircuit(),
+        'Use Arduino Uno with Temp Sensor and blink red LED and sound buzzer when temp > 30C'
+      ).circuit
+    );
   }
   if (key === 'plant-watering') {
-    return applyCircuitCommandLocal(
-      createDefaultCircuit(),
-      'Use Arduino Uno with soil sensor and DC motor and green LED when soil triggers'
-    ).circuit;
+    return hydrateSafeDefaults(
+      applyCircuitCommandLocal(
+        createDefaultCircuit(),
+        'Use Arduino Uno with soil sensor and DC motor and green LED when soil triggers'
+      ).circuit
+    );
   }
   if (key === 'motion-light') {
-    return applyCircuitCommandLocal(
-      createDefaultCircuit(),
-      'Use ESP32-DevKit with PIR motion sensor and bulb when motion triggers'
-    ).circuit;
+    return hydrateSafeDefaults(
+      applyCircuitCommandLocal(
+        createDefaultCircuit(),
+        'Use ESP32-DevKit with PIR motion sensor and bulb when motion triggers'
+      ).circuit
+    );
   }
   if (key === 'office-lan') {
     return {

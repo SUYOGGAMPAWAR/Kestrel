@@ -5528,18 +5528,30 @@ function wireAuthEvents() {
             dlg = document.createElement('dialog');
             dlg.id = 'labExplainFixModal';
             dlg.className = 'modal';
-            dlg.style.maxWidth = '500px';
+            dlg.style.maxWidth = '540px';
             document.body.appendChild(dlg);
           }
+          const explainWhy = (item) => {
+            const id = String(item.id || '');
+            if (id.startsWith('led-resistor')) return 'Without a 220 Ω series resistor, an LED draws excessive current (~100+ mA) and can burn out both the LED and the microcontroller GPIO pin.';
+            if (id.startsWith('driver-')) return 'DC motors and high-load bulbs draw far more than the 40 mA GPIO limit and generate inductive voltage spikes; use an NPN/MOSFET driver or 5V relay + flyback diode.';
+            if (id.startsWith('pin-conflict')) return 'Two components on the same pin cause signal collisions and erratic readings. Move one component to a free pin.';
+            if (id.startsWith('vcc-open') || id.startsWith('gnd-open')) return 'Components need a complete power loop (VCC + common GND) to power up and reference logic levels.';
+            if (id.startsWith('voltage-')) return 'Connecting 5V logic directly to a 3.3V board (ESP32/Pico/STM32) can damage the GPIO pin without a level shifter.';
+            if (id === 'missing-board') return 'Add a microcontroller board (e.g. Arduino Uno or ESP32) to provide power, GPIO pins, and run your firmware.';
+            return 'Review the highlighted component settings in the right Inspector.';
+          };
           const issueRows = [
-            ...errs.map((e) => `<div style="display:flex;gap:8px;align-items:flex-start;padding:8px 10px;border-radius:8px;background:rgba(229,83,75,0.1);border:1px solid rgba(229,83,75,0.3)"><span class="mono" style="color:#ff7b72;font-weight:700;font-size:11px;margin-top:2px">ERROR</span><span style="font-size:12.5px;line-height:1.45">${escapeHtml(e.message)}</span></div>`),
-            ...warns.map((w) => `<div style="display:flex;gap:8px;align-items:flex-start;padding:8px 10px;border-radius:8px;background:rgba(212,163,89,0.1);border:1px solid rgba(212,163,89,0.3)"><span class="mono" style="color:var(--accent);font-weight:700;font-size:11px;margin-top:2px">WARN</span><span style="font-size:12.5px;line-height:1.45">${escapeHtml(w.message)}</span></div>`),
+            ...errs.map((e) => `<div style="display:flex;flex-direction:column;gap:4px;padding:10px 12px;border-radius:8px;background:rgba(229,83,75,0.1);border:1px solid rgba(229,83,75,0.3)"><div style="display:flex;gap:8px;align-items:flex-start"><span class="mono" style="color:#ff7b72;font-weight:700;font-size:11px;margin-top:2px">ERROR</span><span style="font-size:12.5px;line-height:1.45">${escapeHtml(e.message)}</span></div><div style="font-size:11.5px;color:var(--text-secondary);padding-left:46px">${escapeHtml(explainWhy(e))}</div></div>`),
+            ...warns.map((w) => `<div style="display:flex;flex-direction:column;gap:4px;padding:10px 12px;border-radius:8px;background:rgba(212,163,89,0.1);border:1px solid rgba(212,163,89,0.3)"><div style="display:flex;gap:8px;align-items:flex-start"><span class="mono" style="color:var(--accent);font-weight:700;font-size:11px;margin-top:2px">WARN</span><span style="font-size:12.5px;line-height:1.45">${escapeHtml(w.message)}</span></div><div style="font-size:11.5px;color:var(--text-secondary);padding-left:42px">${escapeHtml(explainWhy(w))}</div></div>`),
           ].join('');
-          const fixLabel = firstFix?.fixCommand
-            ? firstFix.fixCommand
-            : firstFix?.fixField
-              ? `Set ${firstFix.fixField.key} = ${firstFix.fixField.value}`
-              : '';
+          const fixableFields = [...errs, ...warns].filter((x) => x.fixField && x.partId);
+          const fixCmdItem = [...errs, ...warns].find((x) => x.fixCommand);
+          const fixLabels = [
+            ...(fixCmdItem ? [fixCmdItem.fixCommand] : []),
+            ...fixableFields.map((x) => `Set ${x.fixField.key} = ${x.fixField.value}`),
+          ];
+          const hasFix = fixLabels.length > 0;
           dlg.innerHTML = `
             <div class="modal-card" style="gap:14px">
               <div class="modal-head">
@@ -5547,38 +5559,42 @@ function wireAuthEvents() {
                 <button type="button" class="icon-btn" id="labFixCloseBtn" aria-label="Close">✕</button>
               </div>
               <div style="display:flex;flex-direction:column;gap:8px">${issueRows}</div>
-              ${fixLabel ? `
+              ${hasFix ? `
                 <div style="padding:10px 12px;border-radius:8px;background:var(--bg);border:1px solid var(--border);display:flex;flex-direction:column;gap:4px">
-                  <span style="font-size:11px;text-transform:uppercase;letter-spacing:0.04em;color:var(--text-muted)">Proposed Fix</span>
-                  <code class="mono" style="font-size:12.5px;color:var(--accent)">${escapeHtml(fixLabel)}</code>
+                  <span style="font-size:11px;text-transform:uppercase;letter-spacing:0.04em;color:var(--text-muted)">Proposed Auto-Fix</span>
+                  <code class="mono" style="font-size:12.5px;color:var(--accent)">${escapeHtml(fixLabels.join(' · '))}</code>
                 </div>
               ` : ''}
               <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:2px">
-                <button type="button" class="subtle-btn" id="labFixCancelBtn">Cancel</button>
-                ${fixLabel ? `<button type="button" class="primary-btn" id="labFixApplyBtn">Apply Fix</button>` : `<button type="button" class="primary-btn" id="labFixAskBtn">Ask Agent</button>`}
+                <button type="button" class="subtle-btn" id="labFixCancelBtn">Close</button>
+                ${hasFix ? `<button type="button" class="primary-btn" id="labFixApplyBtn">Apply Fix</button>` : `<button type="button" class="primary-btn" id="labFixAskBtn">Log to Agent</button>`}
               </div>
             </div>
           `;
           dlg.showModal();
           el('labFixCloseBtn')?.addEventListener('click', () => dlg.close());
           el('labFixCancelBtn')?.addEventListener('click', () => dlg.close());
-          el('labFixApplyBtn')?.addEventListener('click', () => {
+          el('labFixApplyBtn')?.addEventListener('click', async () => {
             dlg.close();
-            if (firstFix?.fixCommand) {
-              runLabCommand(firstFix.fixCommand);
-            } else if (firstFix?.fixField && firstFix.partId) {
-              const part = (labCircuit?.parts || []).find((p) => p.id === firstFix.partId);
-              if (part) {
-                part[firstFix.fixField.key] = firstFix.fixField.value;
-                evaluateCircuitTick();
-                renderLabInspector();
-              }
+            labStateVersion += 1;
+            banner.dataset.sig = '';
+            for (const f of fixableFields) {
+              const part = (labCircuit?.parts || []).find((p) => p.id === f.partId);
+              if (part) part[f.fixField.key] = f.fixField.value;
             }
+            if (fixCmdItem?.fixCommand) {
+              await runLabCommand(fixCmdItem.fixCommand);
+            } else {
+              renderLabInspector();
+              await evaluateCircuitTick({ force: true });
+            }
+            appendLabLog('Agent', `Applied fix: ${fixLabels.join(', ')}. ${[...errs, ...warns].map((x) => explainWhy(x)).join(' ')}`);
+            showCompletionToast('Wiring fixed', fixLabels.join(', '));
           });
           el('labFixAskBtn')?.addEventListener('click', () => {
             dlg.close();
             setLabTab('agent');
-            appendLabLog('Agent', `Wiring explanation: ${items.join(' | ')} — select the component on the right to update its pin or settings.`);
+            appendLabLog('Agent', [...errs, ...warns].map((x) => `${x.message} — ${explainWhy(x)}`).join('\n'));
           });
         });
         }
@@ -5618,15 +5634,19 @@ function wireAuthEvents() {
     }
   }
 
-  async function evaluateCircuitTick() {
-    if (!labCircuit || !labRunning || labTickBusy) return;
+  let labStateVersion = 0;
+
+  async function evaluateCircuitTick({ force = false } = {}) {
+    if (!labCircuit || (!force && (!labRunning || labTickBusy))) return;
     labTickBusy = true;
+    const tickVer = labStateVersion;
     try {
       labBlinkPhase = !labBlinkPhase;
       const res = await api('/api/circuit/tick', {
         method: 'POST',
         body: JSON.stringify({ circuit: labCircuit, blinkPhase: labBlinkPhase }),
       });
+      if (tickVer !== labStateVersion) return;
       if (res.circuit?.parts) {
         labCircuit.parts = res.circuit.parts;
       }
@@ -6060,6 +6080,24 @@ function wireAuthEvents() {
     if (el('topbarMoreMenu')) el('topbarMoreMenu').hidden = true;
   });
 
+  el('labExportPngBtn')?.addEventListener('click', () => {
+    if (el('labMoreMenu')) el('labMoreMenu').hidden = true;
+    if (lab3d?.ready && lab3d?.renderer) {
+      lab3d.renderer.render(lab3d.scene, lab3d.camera);
+      const dataUrl = lab3d.renderer.domElement.toDataURL('image/png');
+      const a = document.createElement('a');
+      a.href = dataUrl;
+      a.download = `kestryn-3d-circuit-${Date.now()}.png`;
+      a.style.display = 'none';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      showCompletionToast('3D Image exported', 'Saved realistic 3D PNG snapshot.');
+    } else {
+      showCompletionToast('3D View required', 'Switch to 3D View to export a 3D PNG snapshot.');
+    }
+  });
+
   el('labExportSvgBtn')?.addEventListener('click', () => {
     if (el('labMoreMenu')) el('labMoreMenu').hidden = true;
     let svgEl = el('labBoardStage')?.querySelector('svg');
@@ -6069,7 +6107,13 @@ function wireAuthEvents() {
       svgEl = tmp.querySelector('svg');
     }
     if (!svgEl) return;
-    const xml = new XMLSerializer().serializeToString(svgEl);
+    const clone = svgEl.cloneNode(true);
+    const bg = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+    bg.setAttribute('width', '640');
+    bg.setAttribute('height', '330');
+    bg.setAttribute('fill', '#121110');
+    clone.insertBefore(bg, clone.firstChild);
+    const xml = new XMLSerializer().serializeToString(clone);
     const filename = `kestryn-diagram-${Date.now()}.svg`;
     downloadTextFile(filename, xml, 'image/svg+xml');
     showCompletionToast('Diagram exported', `Saved ${filename}`);

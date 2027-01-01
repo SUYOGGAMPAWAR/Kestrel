@@ -13,3 +13,6 @@ coverage/
 Thumbs.db
 desktop.ini
 *.tgz
+
+film/frames/
+film/out/
