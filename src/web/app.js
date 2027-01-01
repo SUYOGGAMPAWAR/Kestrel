@@ -4748,10 +4748,7 @@ function wireAuthEvents() {
     if (!list) return;
     const item = document.createElement('div');
     item.className = 'lab-log-item';
-    const formatted = escapeHtml(text)
-      .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
-      .replace(/\n/g, '<br>');
-    item.innerHTML = `<strong style="color:var(--accent)">${escapeHtml(who)}:</strong> <span style="line-height:1.5">${formatted}</span>`;
+    item.innerHTML = `<strong style="color:var(--accent)">${escapeHtml(who)}:</strong> <div class="lab-log-md" style="display:inline-block;vertical-align:top;line-height:1.5">${renderMarkdown(text)}</div>`;
     list.appendChild(item);
     list.scrollTop = list.scrollHeight;
   }
