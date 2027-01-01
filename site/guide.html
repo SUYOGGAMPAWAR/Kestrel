@@ -161,8 +161,9 @@
           <ul>
             <li><a href="#quickstart">Quick Start</a></li>
             <li><a href="#install">1. Installation &amp; Launch</a></li>
-            <li><a href="#workspaces">2. Workspaces &amp; Memory</a></li>
-            <li><a href="#keys">3. API Keys &amp; Local Models</a></li>
+            <li><a href="#workspaces">2. Divisions, Workspaces &amp; Memory</a></li>
+            <li><a href="#circuit-net">3. 3D Circuit &amp; Net Lab</a></li>
+            <li><a href="#keys">4. API Keys &amp; Local Models</a></li>
             <li><a href="#agents">4. Chats, Agents &amp; Rooms</a></li>
             <li><a href="#tools">5. Edits, Git &amp; Terminal</a></li>
             <li><a href="#commands">6. Slash Commands &amp; Keys</a></li>
@@ -205,12 +206,31 @@ npm run cli   # Terminal CLI</code></pre>
           <article class="guide-section" id="workspaces">
             <h2>2. Divisions, Workspaces &amp; Project Memory</h2>
             <ul>
-              <li><strong>Divisions &amp; Priority Launch:</strong> On first launch (or via <code class="inline-code">⋯ → Domains</code>), choose <strong>Software &amp; Coding</strong>, <strong>Electronics &amp; Embedded</strong>, or both, and drag to set priority. Your <strong>#1</strong> priority opens automatically on startup, Projects &amp; Chats stay separated per division, and Electronics UI stays hidden if you only use Coding.</li>
-              <li><strong>Circuit Lab (Electronics Division):</strong> Split-pane real-time simulator with an Agent Command Bar on one side and a live animated SVG board (<code class="inline-code">ESP32-DevKit</code>, LEDs, temp sensor, button, buzzer, servo), live controls, serial monitor, customizable Left/Right swap, and <strong>Save .ino</strong>.</li>
+              <li><strong>Divisions &amp; Priority Launch:</strong> On first launch (or via <code class="inline-code">⋯ → Domains</code>), choose <strong>Code Studio</strong>, <strong>Circuit &amp; Net Lab</strong>, or both, and drag to set startup priority. Your <strong>#1</strong> priority opens automatically on startup, and each division stays isolated.</li>
               <li><strong>Default Workspace:</strong> Uses <code class="inline-code">~/KestrynWorkspace</code> on first launch (or your current directory when started from a terminal).</li>
               <li><strong>Switch Workspace:</strong> Click the folder bar at the top-left of the sidebar (<strong>Switch</strong>) to open any local project folder.</li>
               <li><strong>Projects (<code class="inline-code">+ Folder</code>):</strong> Pin multiple repositories in the sidebar (scoped to the active division) and switch between them without losing threads.</li>
               <li><strong>Project Memory (<code class="inline-code">KESTREL.md</code> / <code class="inline-code">CLAUDE.md</code>):</strong> Type <code class="inline-code">/init</code> in chat to generate <code class="inline-code">KESTREL.md</code> with build/test commands and project rules. Kestryn automatically loads <code class="inline-code">CLAUDE.md</code>, <code class="inline-code">KESTREL.md</code>, <code class="inline-code">.kestrel/CLAUDE.md</code>, and <code class="inline-code">.kestrel/memory.md</code>.</li>
+            </ul>
+          </article>
+
+          <article class="guide-section" id="circuit-net">
+            <h2>3. 3D Circuit &amp; Net Lab (Electronics &amp; Networking)</h2>
+            <p>Switch to <strong>Circuit &amp; Net</strong> in the left sidebar (or icon rail) to open the canvas-first 3D workbench.</p>
+            <h3>3D Electronics Workbench</h3>
+            <ul>
+              <li><strong>Boards &amp; Parts Library:</strong> Click or drag-and-drop 3D microcontrollers (<code class="inline-code">Arduino Uno</code>, <code class="inline-code">Mega 2560</code>, <code class="inline-code">Nano</code>, <code class="inline-code">ESP32-DevKit</code>, <code class="inline-code">Pi Pico</code>, <code class="inline-code">STM32 BluePill</code>), sensors (<code class="inline-code">DHT11/22</code>, <code class="inline-code">HC-SR04 Ultrasonic</code>, <code class="inline-code">PIR</code>, <code class="inline-code">IR</code>, <code class="inline-code">LDR</code>, <code class="inline-code">MQ-2 Gas</code>, <code class="inline-code">Potentiometer</code>, <code class="inline-code">Push Button</code>), and outputs (<code class="inline-code">LED</code>, <code class="inline-code">Bulb/Relay</code>, <code class="inline-code">Buzzer</code>, <code class="inline-code">SG90 Servo</code>, <code class="inline-code">DC Motor</code>, <code class="inline-code">16x2 LCD</code>, <code class="inline-code">0.96" OLED</code>).</li>
+              <li><strong>Camera &amp; Editing:</strong> Rotate in 3D, toggle <strong>Pan</strong> to move across the board, click <strong>Fit All</strong> to re-center, switch between <strong>3D View</strong> and <strong>2D View</strong>, and click any part to edit pins, VCC/GND, or resistor values in the right Inspector.</li>
+              <li><strong>Real Firmware &amp; Live Controls:</strong> Runs C++ <code class="inline-code">sketch.ino</code> logic (<code class="inline-code">pinMode</code>, <code class="inline-code">digitalWrite</code>, <code class="inline-code">analogRead</code>, <code class="inline-code">servo.write</code>, <code class="inline-code">Serial.println</code>) with live temperature/potentiometer sliders, button triggers, and a <strong>Serial</strong> monitor.</li>
+              <li><strong>Wiring Checker &amp; Explain &amp; Fix:</strong> Detects pin conflicts, unconnected VCC/GND, missing LED resistors, and 3.3V/5V mismatches. Click <strong>Explain &amp; Fix</strong> to inspect issues and apply fixes in one click.</li>
+              <li><strong>Templates, BOM &amp; Exports:</strong> Load <strong>Temperature Alarm</strong>, <strong>Plant Watering</strong>, or <strong>Motion Light</strong> from <strong>Templates ▾</strong>. View estimated mA load and step-by-step wiring in <strong>Wiring &amp; BOM</strong>, or use <code class="inline-code">⋯</code> to <strong>Export BOM (.csv)</strong>, <strong>Export SVG</strong> (works in 2D and 3D), <strong>Save .ino</strong>, and <strong>Open circuit.json</strong>.</li>
+            </ul>
+            <h3>Network Lab (Cisco Packet Tracer-Style)</h3>
+            <ul>
+              <li><strong>Network Devices:</strong> Place 3D <strong>Routers</strong>, <strong>L2 / L3 Switches</strong>, <strong>Hubs</strong>, <strong>Access Points</strong>, <strong>Firewalls</strong>, <strong>Servers</strong>, <strong>PC Hosts</strong>, <strong>IP Phones</strong>, <strong>Printers</strong>, <strong>Fiber Modems</strong>, and <strong>WAN Clouds</strong>, or load the <strong>Office LAN</strong> template.</li>
+              <li><strong>Per-Device Configuration:</strong> Select any node to configure its interface (<code class="inline-code">Gi0/0</code>, <code class="inline-code">Eth0</code>), IPv4 address, subnet mask, default gateway, VLAN ID, and Link UP/Down state.</li>
+              <li><strong>Test Ping &amp; Trace:</strong> Once a network device is placed, <strong>Test Ping</strong> appears in the toolbar — click it to validate IPv4 syntax, detect duplicate IP conflicts, check link status, and log hop-by-hop ping results into the <strong>Serial</strong> monitor.</li>
+              <li><strong>Circuit &amp; Net Agent:</strong> Use the <strong>Agent</strong> bottom tab to ask how your circuit or network works in plain text, or give commands like <em>"Add ESP32 with DHT22 and blink red LED when temp &gt; 30C"</em>.</li>
             </ul>
           </article>
 
