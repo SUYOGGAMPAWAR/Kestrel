@@ -748,95 +748,136 @@
     </div>
   </div>
 
-  <!-- Account & 2FA Settings Modal -->
+  <!-- Account Modal (Clean Home + Sub-pages) -->
   <dialog id="accountModal" class="modal" aria-labelledby="accountModalTitle">
     <div class="modal-card">
       <div class="modal-head">
-        <h2 id="accountModalTitle">Account &amp; Two-Factor Auth</h2>
+        <div style="display:flex;align-items:center;gap:8px">
+          <button type="button" id="accountBackBtn" class="icon-btn" aria-label="Back to Account" hidden>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 18l-6-6 6-6"/></svg>
+          </button>
+          <h2 id="accountModalTitle">Account</h2>
+        </div>
         <button type="button" class="icon-btn" id="closeAccountModalBtn" aria-label="Close modal">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg>
         </button>
       </div>
-      <div class="key-row">
-        <div class="key-row-head">
-          <span id="accountUserEmail" class="mono">Not signed in</span>
-          <button type="button" id="logoutBtn" class="danger-btn" style="min-height:32px;padding:0 10px">Sign out</button>
+
+      <!-- Home View -->
+      <div id="accountViewHome" data-acct-view="home" class="form-stack">
+        <div class="key-row" style="gap:2px">
+          <strong id="accountUserName" style="font-size:14.5px">Account</strong>
+          <span id="accountUserEmail" class="mono" style="font-size:12px;color:var(--text-muted)">Not signed in</span>
+        </div>
+
+        <div class="form-stack" style="gap:6px">
+          <button type="button" class="popover-option" data-acct-nav="security" style="border:1px solid var(--border);border-radius:8px;padding:10px 12px">
+            <span>Account settings</span>
+            <span class="popover-option-meta mono"><span id="totpBadge" style="color:var(--text-muted)">2FA Off</span> ›</span>
+          </button>
+          <button type="button" class="popover-option" data-acct-nav="updates" style="border:1px solid var(--border);border-radius:8px;padding:10px 12px">
+            <span>Updates</span>
+            <span class="popover-option-meta mono">Channel ›</span>
+          </button>
+          <button type="button" id="adminNavBtn" class="popover-option" data-acct-nav="admin" hidden style="border:1px solid var(--border);border-radius:8px;padding:10px 12px">
+            <span>Admin &amp; Audit</span>
+            <span class="popover-option-meta mono">Team ›</span>
+          </button>
+          <button type="button" class="popover-option" data-acct-nav="developer" style="border:1px solid var(--border);border-radius:8px;padding:10px 12px">
+            <span>Developer setup</span>
+            <span class="popover-option-meta mono">OAuth ›</span>
+          </button>
+        </div>
+
+        <div style="display:flex;justify-content:flex-end;padding-top:4px">
+          <button type="button" id="logoutBtn" class="danger-btn" style="min-height:34px;padding:0 14px">Sign out</button>
         </div>
       </div>
 
-      <div class="key-row">
-        <div class="key-row-head">
-          <span>Google Authenticator (2FA)</span>
-          <span id="totpBadge" class="mono" style="color:var(--text-muted)">Disabled</span>
-        </div>
-        <p class="modal-desc">Require a 6-digit code from Google Authenticator every time you sign in.</p>
-        <div id="totpDisabledBox" class="form-stack">
-          <button type="button" id="setupTotpBtn" class="primary-btn" style="align-self:flex-start">Turn on 2FA</button>
-          <div id="totpSetupPanel" class="form-stack" hidden>
-            <div class="field-group">
-              <label>Setup key (enter manually in Google Authenticator)</label>
-              <div class="key-row-controls">
-                <input id="totpSecretOut" class="input-control mono" readonly />
-                <button type="button" id="copyTotpSecretBtn" class="subtle-btn">Copy</button>
+      <!-- Account Settings (2FA) -->
+      <div id="accountViewSecurity" data-acct-view="security" class="form-stack" hidden>
+        <div class="key-row">
+          <div class="key-row-head">
+            <span>Google Authenticator (2FA)</span>
+          </div>
+          <p class="modal-desc">Require a 6-digit code from Google Authenticator every time you sign in.</p>
+          <div id="totpDisabledBox" class="form-stack">
+            <button type="button" id="setupTotpBtn" class="primary-btn" style="align-self:flex-start">Turn on 2FA</button>
+            <div id="totpSetupPanel" class="form-stack" hidden>
+              <div class="field-group">
+                <label>Setup key (enter manually in Google Authenticator)</label>
+                <div class="key-row-controls">
+                  <input id="totpSecretOut" class="input-control mono" readonly />
+                  <button type="button" id="copyTotpSecretBtn" class="subtle-btn">Copy</button>
+                </div>
+              </div>
+              <div class="field-group">
+                <label for="totpEnableCodeInput">Confirm 6-digit code from Google Authenticator</label>
+                <div class="key-row-controls">
+                  <input id="totpEnableCodeInput" class="input-control mono" inputmode="numeric" maxlength="6" placeholder="123456" />
+                  <button type="button" id="enableTotpBtn" class="primary-btn">Verify &amp; Enable</button>
+                </div>
               </div>
             </div>
-            <div class="field-group">
-              <label for="totpEnableCodeInput">Confirm 6-digit code from Google Authenticator</label>
-              <div class="key-row-controls">
-                <input id="totpEnableCodeInput" class="input-control mono" inputmode="numeric" maxlength="6" placeholder="123456" />
-                <button type="button" id="enableTotpBtn" class="primary-btn">Verify &amp; Enable</button>
-              </div>
+          </div>
+          <div id="totpEnabledBox" class="form-stack" hidden>
+            <div class="key-row-controls">
+              <input id="totpDisableCodeInput" class="input-control mono" inputmode="numeric" maxlength="6" placeholder="6-digit code to disable" />
+              <button type="button" id="disableTotpBtn" class="danger-btn">Turn off 2FA</button>
             </div>
           </div>
         </div>
-        <div id="totpEnabledBox" class="form-stack" hidden>
-          <div class="key-row-controls">
-            <input id="totpDisableCodeInput" class="input-control mono" inputmode="numeric" maxlength="6" placeholder="6-digit code to disable" />
-            <button type="button" id="disableTotpBtn" class="danger-btn">Turn off 2FA</button>
+      </div>
+
+      <!-- Updates View -->
+      <div id="accountViewUpdates" data-acct-view="updates" class="form-stack" hidden>
+        <div class="key-row">
+          <div class="key-row-head">
+            <strong>Update Channel</strong>
+            <select id="releaseChannelSelect" class="input-control" style="width:auto;min-height:30px;padding:4px 8px;font-size:12px">
+              <option value="stable">Stable</option>
+              <option value="beta">Beta (early builds)</option>
+              <option value="alpha">Alpha (bleeding edge)</option>
+            </select>
+          </div>
+          <p class="modal-desc">Choose whether Kestryn checks for Stable releases or Beta/Alpha pre-release builds.</p>
+        </div>
+      </div>
+
+      <!-- Admin & Audit View -->
+      <div id="accountViewAdmin" data-acct-view="admin" class="form-stack" hidden>
+        <div id="adminControlsSection" class="key-row" hidden>
+          <div class="form-stack">
+            <div class="key-row-controls">
+              <button type="button" id="verifyAuditBtn" class="subtle-btn">Verify Audit Log</button>
+              <span id="auditVerifyStatus" class="mono" style="font-size:11.5px;color:var(--text-muted)"></span>
+            </div>
+            <div id="adminUsersList" class="form-stack"></div>
           </div>
         </div>
       </div>
 
-      <div class="key-row">
-        <div class="key-row-head">
-          <strong>Update Channel (Alpha / Beta Testing)</strong>
-          <select id="releaseChannelSelect" class="input-control" style="width:auto;min-height:30px;padding:4px 8px;font-size:12px">
-            <option value="stable">Stable</option>
-            <option value="beta">Beta (early builds)</option>
-            <option value="alpha">Alpha (bleeding edge)</option>
-          </select>
+      <!-- Developer Setup View -->
+      <div id="accountViewDeveloper" data-acct-view="developer" class="form-stack" hidden>
+        <div class="key-row">
+          <strong style="font-size:12.5px">Firebase Google Auth (Recommended)</strong>
+          <div class="form-stack" style="margin-top:8px">
+            <input id="firebaseApiKeyInput" class="input-control mono" placeholder="FIREBASE_API_KEY (AIza...)" autocomplete="off" />
+            <input id="firebaseAuthDomainInput" class="input-control mono" placeholder="FIREBASE_AUTH_DOMAIN (your-app.firebaseapp.com)" autocomplete="off" />
+            <input id="firebaseProjectIdInput" class="input-control mono" placeholder="FIREBASE_PROJECT_ID" autocomplete="off" />
+            <button type="button" id="saveFirebaseCfgBtn" class="subtle-btn" style="align-self:flex-start">Save Firebase Auth</button>
+          </div>
+        </div>
+
+        <div class="key-row">
+          <strong style="font-size:12.5px">Google OAuth Client Settings (Optional)</strong>
+          <div class="form-stack" style="margin-top:8px">
+            <input id="googleClientIdInput" class="input-control mono" placeholder="GOOGLE_CLIENT_ID" autocomplete="off" />
+            <input id="googleClientSecretInput" type="password" class="input-control mono" placeholder="GOOGLE_CLIENT_SECRET" autocomplete="off" />
+            <button type="button" id="saveGoogleCfgBtn" class="subtle-btn" style="align-self:flex-start">Save Google OAuth</button>
+          </div>
         </div>
       </div>
-
-      <details id="adminControlsSection" class="key-row" hidden>
-        <summary style="cursor:pointer;font-size:12.5px;font-weight:500">Admin: Team Roles &amp; Audit Integrity</summary>
-        <div class="form-stack" style="margin-top:8px">
-          <div class="key-row-controls">
-            <button type="button" id="verifyAuditBtn" class="subtle-btn">Verify Audit Log</button>
-            <span id="auditVerifyStatus" class="mono" style="font-size:11.5px;color:var(--text-muted)"></span>
-          </div>
-          <div id="adminUsersList" class="form-stack"></div>
-        </div>
-      </details>
-
-      <details class="key-row">
-        <summary style="cursor:pointer;font-size:12.5px;font-weight:500">Firebase Google Auth (Recommended)</summary>
-        <div class="form-stack" style="margin-top:8px">
-          <input id="firebaseApiKeyInput" class="input-control mono" placeholder="FIREBASE_API_KEY (AIza...)" autocomplete="off" />
-          <input id="firebaseAuthDomainInput" class="input-control mono" placeholder="FIREBASE_AUTH_DOMAIN (your-app.firebaseapp.com)" autocomplete="off" />
-          <input id="firebaseProjectIdInput" class="input-control mono" placeholder="FIREBASE_PROJECT_ID" autocomplete="off" />
-          <button type="button" id="saveFirebaseCfgBtn" class="subtle-btn" style="align-self:flex-start">Save Firebase Auth</button>
-        </div>
-      </details>
-
-      <details class="key-row">
-        <summary style="cursor:pointer;font-size:12.5px;font-weight:500">Google OAuth Client Settings (optional)</summary>
-        <div class="form-stack" style="margin-top:8px">
-          <input id="googleClientIdInput" class="input-control mono" placeholder="GOOGLE_CLIENT_ID" autocomplete="off" />
-          <input id="googleClientSecretInput" type="password" class="input-control mono" placeholder="GOOGLE_CLIENT_SECRET" autocomplete="off" />
-          <button type="button" id="saveGoogleCfgBtn" class="subtle-btn" style="align-self:flex-start">Save Google OAuth</button>
-        </div>
-      </details>
 
       <div id="accountError" class="inline-error" hidden></div>
     </div>

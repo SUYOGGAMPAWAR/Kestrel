@@ -4086,14 +4086,15 @@ function updateAccountUi() {
     dot?.classList.remove('ready');
     if (sub) sub.textContent = 'Not signed in';
   }
+  if (el('accountUserName')) {
+    el('accountUserName').textContent = user?.name || 'Account';
+  }
   if (el('accountUserEmail')) {
-    el('accountUserEmail').textContent = user
-      ? `${user.name}${user.age ? ` (${user.age})` : ''} · ${user.email}`
-      : 'Not signed in';
+    el('accountUserEmail').textContent = user?.email || 'Not signed in';
   }
   const enabled = Boolean(user?.totpEnabled);
   if (el('totpBadge')) {
-    el('totpBadge').textContent = enabled ? 'Enabled' : 'Disabled';
+    el('totpBadge').textContent = enabled ? '2FA On' : '2FA Off';
     el('totpBadge').style.color = enabled ? 'var(--ok)' : 'var(--text-muted)';
   }
   if (el('totpDisabledBox')) el('totpDisabledBox').hidden = enabled;
@@ -4332,11 +4333,32 @@ function wireAuthEvents() {
     window.location.href = '/api/auth/google/start';
   });
 
+  const ACCT_TITLES = {
+    home: 'Account',
+    security: 'Account settings',
+    updates: 'Updates',
+    admin: 'Admin & Audit',
+    developer: 'Developer setup',
+  };
+  function setAccountView(view = 'home') {
+    document.querySelectorAll('#accountModal [data-acct-view]').forEach((pane) => {
+      pane.hidden = pane.dataset.acctView !== view;
+    });
+    if (el('accountBackBtn')) el('accountBackBtn').hidden = view === 'home';
+    if (el('accountModalTitle')) el('accountModalTitle').textContent = ACCT_TITLES[view] || 'Account';
+  }
+  document.querySelectorAll('#accountModal [data-acct-nav]').forEach((btn) => {
+    btn.addEventListener('click', () => setAccountView(btn.dataset.acctNav));
+  });
+  el('accountBackBtn')?.addEventListener('click', () => setAccountView('home'));
+
   el('openAccountBtn')?.addEventListener('click', async () => {
     if (el('accountError')) el('accountError').hidden = true;
     if (el('totpSetupPanel')) el('totpSetupPanel').hidden = true;
+    setAccountView('home');
     updateAccountUi();
     const isAdmin = authState?.user?.role === 'owner' || authState?.user?.role === 'admin';
+    if (el('adminNavBtn')) el('adminNavBtn').hidden = !isAdmin;
     const adminSec = el('adminControlsSection');
     if (adminSec) {
       adminSec.hidden = !isAdmin;
