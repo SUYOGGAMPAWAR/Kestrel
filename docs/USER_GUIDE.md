@@ -171,6 +171,7 @@ Open **Account & 2FA** in the sidebar:
 
 ## Recent Updates & Bug Fixes
 <!-- RELEASE_UPDATES -->
+- **v1.0.31:** Add compatible Connect To network wiring, non-overlapping 3D grid, and in-place tick sync;Fix LED resistor regex, clean Circuit Lab templates, Explain & Fix modal, and 3D PNG export.
 - **v1.0.30:** Refactor Account dialog into clean sub-views, add Light/Dark mode, detailed 3D parts, and UI fixes;Polish Light/Dark mode, detailed 3D models, icon-rail sidebar, SVG/CSV export, and UI isolation.
 - **v1.0.29:** Redesign Circuit Lab IDE layout, 3D modeling, firmware simulator, and sidebar collapse;Add 3D Circuit Lab, real firmware simulator, wiring checker, and mobile-responsive site Add 3D Circuit Lab, real firmware simulator, wiring checker, and mobile-responsive site;Add 3D Circuit Lab, real firmware simulator, wiring checker, and mobile-responsive site Wire Circuit Lab commands to LLM agent and add Arduino/sensor support;Include domains, activeDivision, and releaseChannel in /api/state.
 - **v1.0.28:** Add draggable domain priority onboarding and auto-open primary workspace.
