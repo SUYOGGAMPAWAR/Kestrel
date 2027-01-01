@@ -6,7 +6,7 @@
   --border-strong: rgba(236, 232, 223, 0.16);
   --text-primary: #ece8df;
   --text-secondary: #aba498;
-  --text-muted: #938c82;
+  --text-muted: #a0988d;
   --accent: #d4a359;
   --accent-hover: #e2b46b;
   --ok: #7fb069;
@@ -537,35 +537,35 @@ code.inline-code {
 
 @media (prefers-reduced-motion: reduce) {
   .btn,
-  .corner-star-btn {
+  .preview-tab {
     transition: none;
   }
 }
 
-.corner-star-btn {
-  position: fixed;
-  right: 16px;
-  bottom: 16px;
-  z-index: 30;
+.preview-tabs {
   display: inline-flex;
+  gap: 4px;
   align-items: center;
-  gap: 6px;
-  padding: 8px 12px;
-  min-height: 36px;
-  border-radius: 999px;
-  border: 1px solid rgba(212, 163, 89, 0.35);
-  background: rgba(23, 22, 19, 0.92);
+}
+
+.preview-tab {
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  padding: 4px 9px;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: color 120ms ease, background 120ms ease, border-color 120ms ease;
+}
+
+.preview-tab:hover {
   color: var(--text-primary);
-  font-size: 0.8rem;
-  font-weight: 500;
-  text-decoration: none;
-  backdrop-filter: blur(8px);
-  transition: border-color 140ms ease, transform 140ms ease;
 }
-.corner-star-btn:hover {
-  border-color: var(--accent);
-  transform: translateY(-1px);
-}
-.corner-star-btn .star-glyph {
+
+.preview-tab.active {
   color: var(--accent);
+  background: rgba(212, 163, 89, 0.12);
+  border-color: rgba(212, 163, 89, 0.35);
 }

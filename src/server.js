@@ -23,6 +23,7 @@ import {
   getCircuitTemplate,
   runCircuitCommandWithAgent,
   saveCircuitToWorkspace,
+  simulateNetworkConnectivity,
 } from './core/circuit.js';
 import { applySimulation, runSimulation } from './core/simulate.js';
 import { Store } from './core/store.js';
@@ -1086,6 +1087,12 @@ export function createAppServer({ store, engine, webEdition = false } = {}) {
           wiring: checkCircuitWiring(circuit),
           guide: buildPartsAndWiringGuide(circuit),
         });
+      }
+
+      if (req.method === 'POST' && pathname === '/api/circuit/ping') {
+        const body = await readJsonBody(req);
+        const result = simulateNetworkConnectivity(body.circuit || createDefaultCircuit());
+        return sendJson(res, 200, result);
       }
 
       if (req.method === 'GET' && pathname === '/api/files/list') {

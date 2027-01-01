@@ -475,8 +475,25 @@ export function applyCircuitCommandLocal(circuit, command) {
 export async function runCircuitCommandWithAgent({ store, circuit, command }) {
   const baseCircuit = circuit || createDefaultCircuit();
   const route = store ? resolveRoute({ prompt: command, bot: { routingMode: 'auto', preferredTier: 'fast' }, store }) : { simulated: true };
+  const isQuestion =
+    /\b(how|explain|why|what|describe|teach|walk\s*through)\b|\?/i.test(command) &&
+    !/\b(add|remove|delete|blink|set|use|make|build|create|wire|connect)\b/i.test(command);
+
   if (!route.simulated && store) {
     try {
+      if (isQuestion) {
+        const qaRes = await invokeModel({
+          store,
+          bot: { id: 'circuit-lab', name: 'Circuit Lab' },
+          route,
+          systemPrompt: 'You are an expert electronics & networking instructor. Answer the user clearly and concisely based on their current circuit/network topology JSON. Reply in plain text (no JSON wrapper).',
+          summary: '',
+          messages: [{ role: 'user', content: `Current circuit/topology:\n${JSON.stringify(baseCircuit)}\n\nQuestion: ${command}` }],
+          tools: [],
+        });
+        const text = String(qaRes.content || '').trim();
+        if (text) return { circuit: baseCircuit, summary: text };
+      }
       const systemPrompt = [
         'You are an expert electronics & networking instructor and circuit designer.',
         'If the user asks how to wire or how the circuit works, keep the existing circuit unchanged and put a clear, detailed step-by-step wiring & working explanation in "summary".',
@@ -551,7 +568,11 @@ export async function runCircuitCommandWithAgent({ store, circuit, command }) {
       // fall back to local deterministic parser below
     }
   }
-  return applyCircuitCommandLocal(baseCircuit, command);
+  const localOut = applyCircuitCommandLocal(baseCircuit, command);
+  return {
+    ...localOut,
+    summary: `[Offline template] ${localOut.summary}`,
+  };
 }
 
 export function saveCircuitToWorkspace(workspaceRoot, circuit, { overwrite = false } = {}) {
@@ -644,7 +665,117 @@ export function checkCircuitWiring(circuit) {
     }
   }
 
-  return { ok: errors.length === 0, errors, warnings };
+  let estimatedMa = circuit?.board ? 45 : 0;
+  for (const p of hwParts) {
+    if (p.type === 'led') estimatedMa += 15;
+    else if (p.type === 'buzzer') estimatedMa += 25;
+    else if (p.type === 'servo') estimatedMa += 120;
+    else if (p.type === 'lcd') estimatedMa += 35;
+    else if (p.type === 'temp' || p.type === 'sensor') estimatedMa += 5;
+  }
+  if (estimatedMa > 200) {
+    warnings.push({
+      id: 'power-budget',
+      message: `Estimated circuit current is ~${estimatedMa} mA — consider an external 5V regulator for servos/displays.`,
+    });
+  }
+
+  return { ok: errors.length === 0, errors, warnings, estimatedMa };
+}
+
+const E24_RESISTORS = [100, 120, 150, 180, 220, 270, 330, 390, 470, 560, 680, 820, 1000, 1500, 2200];
+
+export function calculateLedResistor(supplyV = 5, vf = 2.0, targetMa = 15) {
+  const vs = Math.max(0.5, Number(supplyV) || 5);
+  const vled = Math.max(0, Math.min(vs - 0.1, Number(vf) || 2.0));
+  const ma = Math.max(1, Number(targetMa) || 15);
+  const exactOhms = (vs - vled) / (ma / 1000);
+  const standardOhms = E24_RESISTORS.find((r) => r >= exactOhms) || Math.ceil(exactOhms);
+  return {
+    exactOhms: Math.round(exactOhms),
+    standardOhms,
+    label: `${standardOhms} Ω`,
+  };
+}
+
+function parseIp4(ip) {
+  const m = String(ip || '').trim().match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (!m) return null;
+  const octets = m.slice(1).map(Number);
+  if (octets.some((n) => n < 0 || n > 255)) return null;
+  return octets;
+}
+
+export function simulateNetworkConnectivity(circuit) {
+  const parts = Array.isArray(circuit?.parts) ? circuit.parts : [];
+  const netParts = parts.filter((p) => NET_TYPES.has(p.type));
+  if (netParts.length === 0) {
+    return { ok: false, summary: 'No networking devices in topology.', logs: ['[NET] Add a Router, Switch, or Host to run ping/connectivity trace.'], hops: [] };
+  }
+
+  const logs = [];
+  const ipSeen = new Map();
+  let issues = 0;
+
+  const routers = netParts.filter((p) => ['router', 'firewall', 'l3switch'].includes(p.type));
+  const switches = netParts.filter((p) => ['switch', 'hub', 'ap', 'l3switch'].includes(p.type));
+  const endpoints = netParts.filter((p) => ['pc', 'server', 'printer', 'ipphone'].includes(p.type));
+
+  for (const p of netParts) {
+    if (/down/i.test(String(p.linkStatus || ''))) {
+      issues++;
+      logs.push(`[LINK DOWN] ${p.label} (${p.pin || 'eth0'}) interface is administratively down.`);
+    }
+    const ip = String(p.ip || '').trim();
+    if (ip && !/^dhcp$/i.test(ip)) {
+      if (!parseIp4(ip)) {
+        issues++;
+        logs.push(`[IP ERROR] ${p.label} has invalid IPv4 address "${ip}".`);
+      } else if (ipSeen.has(ip)) {
+        issues++;
+        logs.push(`[IP CONFLICT] Duplicate IP ${ip} on ${ipSeen.get(ip)} and ${p.label}.`);
+      } else {
+        ipSeen.set(ip, p.label);
+      }
+    }
+  }
+
+  if (routers.length === 0) {
+    issues++;
+    logs.push('[ROUTING] No Gateway Router / L3 Switch found — intra-LAN L2 switching only, WAN unreachable.');
+  }
+  if (switches.length === 0 && endpoints.length > 1) {
+    issues++;
+    logs.push('[TOPOLOGY] Multiple hosts present without a Switch/Hub — add an L2 Switch.');
+  }
+
+  const gw = routers[0];
+  const gwIp = gw?.ip && parseIp4(gw.ip) ? gw.ip : '192.168.1.1';
+  const hops = [];
+  for (const ep of endpoints) {
+    const epIp = ep.ip || 'DHCP';
+    if (/down/i.test(String(ep.linkStatus || ''))) {
+      logs.push(`PING ${ep.label} (${epIp}) -> ${gwIp}: Request timed out (link down).`);
+      continue;
+    }
+    if (switches.length > 0 && gw && !/down/i.test(String(gw.linkStatus || ''))) {
+      hops.push({ from: ep.label, via: switches[0].label, to: gw.label });
+      logs.push(`PING ${ep.label} (${epIp}) -> ${switches[0].label} (VLAN ${ep.vlan || 1}) -> ${gw.label} (${gwIp}): 2 hops, 1.2ms, 0% loss`);
+    } else if (gw) {
+      hops.push({ from: ep.label, to: gw.label });
+      logs.push(`PING ${ep.label} (${epIp}) -> ${gw.label} (${gwIp}): 1 hop, 0.8ms, 0% loss`);
+    }
+  }
+
+  const ok = issues === 0 && logs.length > 0;
+  return {
+    ok,
+    summary: ok
+      ? `Connectivity OK (${netParts.length} devices, ${hops.length} verified paths)`
+      : `Connectivity check found ${issues} issue(s)`,
+    logs,
+    hops,
+  };
 }
 
 export function buildPartsAndWiringGuide(circuit) {
@@ -809,6 +940,22 @@ export function getCircuitTemplate(name) {
       createDefaultCircuit(),
       'Use ESP32-DevKit with PIR motion sensor and bulb when motion triggers'
     ).circuit;
+  }
+  if (key === 'office-lan') {
+    return {
+      board: '',
+      boardPos: { x: 250, y: 95 },
+      parts: [
+        { id: 'net_gw', type: 'router', label: 'Gateway Router', pin: 'Gi0/0', x: 280, y: 55, ip: '192.168.10.1', subnet: '255.255.255.0', gateway: '10.0.0.1', linkStatus: 'Link UP' },
+        { id: 'net_fw', type: 'firewall', label: 'Edge Firewall', pin: 'eth0', x: 430, y: 55, ip: '10.0.0.1', subnet: '255.255.255.0', linkStatus: 'Link UP' },
+        { id: 'net_sw', type: 'switch', label: 'Core L2 Switch', pin: 'Gi0/1', x: 280, y: 155, vlan: '10', linkStatus: 'Link UP' },
+        { id: 'net_srv', type: 'server', label: 'App Server', pin: 'eth0', x: 130, y: 245, ip: '192.168.10.10', subnet: '255.255.255.0', gateway: '192.168.10.1', vlan: '10', linkStatus: 'Link UP' },
+        { id: 'net_pc', type: 'pc', label: 'Workstation PC', pin: 'eth0', x: 280, y: 245, ip: '192.168.10.21', subnet: '255.255.255.0', gateway: '192.168.10.1', vlan: '10', linkStatus: 'Link UP' },
+        { id: 'net_voip', type: 'ipphone', label: 'IP Phone', pin: 'SW/PC', x: 430, y: 245, ip: '192.168.20.15', subnet: '255.255.255.0', gateway: '192.168.20.1', vlan: '20', linkStatus: 'Link UP' },
+      ],
+      rules: [],
+      firmware: '// Office LAN + Voice VLAN 20 topology\n// Gateway: 192.168.10.1/24 | Trunk: Gi0/1\n',
+    };
   }
   return createDefaultCircuit();
 }

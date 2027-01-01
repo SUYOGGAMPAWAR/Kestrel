@@ -23,6 +23,41 @@
   --font-mono: 'JetBrains Mono', 'Fira Code', 'Cascadia Mono', ui-monospace, monospace;
 }
 
+[data-theme="light"] {
+  color-scheme: light;
+  --bg: #F6F4EF;
+  --surface-1: #FFFFFF;
+  --surface-2: #EEEAE1;
+  --surface-hover: #E5DFD3;
+  --border: #DDD7CA;
+  --border-strong: #C5BDB0;
+  --text-primary: #1A1815;
+  --text-secondary: #524D45;
+  --text-muted: #6E685F;
+  --accent: #B37E2A;
+  --accent-hover: #9C6C20;
+  --accent-tint: rgba(179, 126, 42, 0.12);
+  --on-accent: #FFFFFF;
+  --ok: #3B7A28;
+  --info: #2C6799;
+  --danger: #C23B3B;
+  --danger-tint: rgba(194, 59, 59, 0.12);
+}
+
+html.theme-transitioning *,
+html.theme-transitioning *::before,
+html.theme-transitioning *::after {
+  transition: background-color 240ms cubic-bezier(0.22, 1, 0.36, 1), color 240ms cubic-bezier(0.22, 1, 0.36, 1), border-color 240ms cubic-bezier(0.22, 1, 0.36, 1) !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html.theme-transitioning *,
+  html.theme-transitioning *::before,
+  html.theme-transitioning *::after {
+    transition: none !important;
+  }
+}
+
 *, *::before, *::after {
   box-sizing: border-box;
 }
@@ -3214,4 +3249,99 @@ body.desktop-mode #toggleTerminalBtn {
   .fe-grid {
     grid-template-columns: 1fr;
   }
+}
+
+/* Polished Sidebar (Expanded + Collapsed Icon Rail) */
+.sidebar-rail-icons {
+  display: none;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 0;
+  flex: 1;
+}
+.rail-icon-btn {
+  width: 38px;
+  height: 38px;
+  display: grid;
+  place-items: center;
+  border-radius: 9px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+.rail-icon-btn:hover {
+  background: var(--surface-2);
+  color: var(--text-primary);
+  border-color: var(--border);
+}
+.rail-icon-btn.active {
+  background: rgba(212, 163, 89, 0.14);
+  color: var(--accent);
+  border-color: rgba(212, 163, 89, 0.4);
+}
+.app-shell.sidebar-collapsed .sidebar-rail-icons {
+  display: flex;
+}
+.app-shell.sidebar-collapsed .sidebar-scroll,
+.app-shell.sidebar-collapsed .workspace-path,
+.app-shell.sidebar-collapsed .division-switcher,
+.app-shell.sidebar-collapsed .sidebar-legal-row {
+  display: none !important;
+}
+.app-shell.sidebar-collapsed .sidebar-footer {
+  padding: 8px 6px 12px;
+  align-items: center;
+}
+.app-shell.sidebar-collapsed .keys-btn {
+  justify-content: center;
+  padding: 8px;
+  width: 38px;
+  height: 38px;
+}
+.app-shell.sidebar-collapsed .keys-btn svg {
+  display: none;
+}
+.division-btn[aria-pressed="true"] {
+  background: rgba(212, 163, 89, 0.14);
+  color: var(--accent);
+  border: 1px solid rgba(212, 163, 89, 0.32);
+}
+.sidebar-scroll .nav-group {
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+.sidebar-scroll .nav-group:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+.topbar {
+  position: relative;
+  z-index: 40;
+}
+.topbar-more-menu {
+  z-index: 120;
+}
+[data-theme="light"] .topbar {
+  background: var(--surface-1);
+  color: var(--text-primary);
+}
+[data-theme="light"] code {
+  background: var(--surface-2);
+  color: var(--text-primary);
+  border: 1px solid var(--border);
+}
+[data-theme="light"] pre code {
+  background: transparent;
+  border: 0;
+  color: inherit;
+}
+[data-theme="light"] .popover-menu,
+[data-theme="light"] .modal-card {
+  box-shadow: 0 10px 28px rgba(26, 24, 21, 0.12), 0 1px 4px rgba(26, 24, 21, 0.08);
+  border-color: var(--border-strong);
+}
+[data-theme="light"] .lab-board-stage {
+  background: #eae6dc;
 }

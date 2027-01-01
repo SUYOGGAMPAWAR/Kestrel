@@ -105,6 +105,38 @@ function stepUiZoom(delta, showToast = true) {
 
 applyUiZoom(state.uiZoom);
 
+let themeTimer = null;
+function applyTheme(theme = 'dark', animate = false) {
+  const mode = theme === 'light' ? 'light' : 'dark';
+  if (animate) {
+    document.documentElement.classList.add('theme-transitioning');
+    if (themeTimer) clearTimeout(themeTimer);
+    themeTimer = setTimeout(() => document.documentElement.classList.remove('theme-transitioning'), 280);
+  }
+  document.documentElement.setAttribute('data-theme', mode);
+  try {
+    localStorage.setItem('kestrel.theme', mode);
+  } catch {
+    // ignore storage errors
+  }
+  const badge = el('themeModeBadge');
+  if (badge) badge.textContent = mode === 'light' ? 'Light' : 'Dark';
+  return mode;
+}
+
+function toggleTheme() {
+  const cur = document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark';
+  const next = applyTheme(cur === 'light' ? 'dark' : 'light', true);
+  if (el('circuitLabPane') && !el('circuitLabPane').hidden) renderCircuitBoard();
+  return next;
+}
+
+try {
+  applyTheme(localStorage.getItem('kestrel.theme') || 'dark', false);
+} catch {
+  applyTheme('dark', false);
+}
+
 function pulseConfirmBtn(btn) {
   if (!btn || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
   btn.classList.remove('pulse-confirm');
@@ -617,6 +649,17 @@ function renderSidebar() {
 
   const enabledDomains = Array.isArray(d.domains) && d.domains.length ? d.domains : ['coding'];
   const labOpen = Boolean(el('circuitLabPane') && !el('circuitLabPane').hidden);
+  ['openFilesBtn', 'runPreviewBtn', 'openGitDiffBtn', 'toggleTerminalBtn', 'openMindMapBtn', 'compactBtn', 'exportChatBtn'].forEach((id) => {
+    const b = el(id);
+    if (b) {
+      b.hidden = labOpen;
+      b.style.display = labOpen ? 'none' : '';
+    }
+  });
+  if (el('roomModeSeg')) {
+    el('roomModeSeg').hidden = labOpen;
+    el('roomModeSeg').style.display = labOpen ? 'none' : '';
+  }
   const activeDiv = labOpen
     ? 'electronics'
     : enabledDomains.includes('coding')
@@ -629,6 +672,10 @@ function renderSidebar() {
       btn.setAttribute('aria-pressed', String(btn.dataset.division === activeDiv));
     });
   }
+  document.querySelectorAll('.rail-icon-btn[data-rail-div]').forEach((btn) => {
+    btn.hidden = enabledDomains.length < 2;
+    btn.classList.toggle('active', btn.dataset.railDiv === activeDiv);
+  });
   const hasElectronics = enabledDomains.includes('electronics');
   if (el('toggleCircuitLabBtn')) el('toggleCircuitLabBtn').hidden = !hasElectronics;
   if (el('openCircuitLabMenuBtn')) el('openCircuitLabMenuBtn').hidden = !hasElectronics;
@@ -4687,34 +4734,35 @@ function wireAuthEvents() {
     list.scrollTop = list.scrollHeight;
   }
 
-  function renderCircuitBoard() {
-    const stage = el('labBoardStage');
+  function renderCircuitBoard(targetStage = null) {
+    const stage = targetStage || el('labBoardStage');
     const fwEl = el('labFirmwarePreview');
     if (!stage || !labCircuit) return;
-    if (fwEl && document.activeElement !== fwEl) fwEl.value = labCircuit.firmware || '';
+    if (!targetStage && fwEl && document.activeElement !== fwEl) fwEl.value = labCircuit.firmware || '';
 
     const parts = labCircuit.parts || [];
     if (!labCircuit.board && parts.length === 0) {
-      if (lab3d) {
+      if (!targetStage && lab3d) {
         lab3d.dispose();
         lab3d = null;
       }
+      const isLight = document.documentElement.getAttribute('data-theme') === 'light';
       stage.innerHTML = `
         <svg viewBox="0 0 640 330" role="img" aria-label="Empty circuit canvas">
-          <rect x="24" y="24" width="592" height="282" rx="14" fill="none" stroke="rgba(236,232,223,0.16)" stroke-dasharray="6 6" stroke-width="1.5"/>
-          <text x="320" y="156" text-anchor="middle" fill="#ece8df" font-size="14" font-weight="600">Clean slate</text>
-          <text x="320" y="178" text-anchor="middle" fill="#aba498" font-size="11.5">Drag a board &amp; devices from the tray below, or tell the agent what to wire</text>
+          <rect x="24" y="24" width="592" height="282" rx="14" fill="none" stroke="${isLight ? 'rgba(26,24,21,0.2)' : 'rgba(236,232,223,0.16)'}" stroke-dasharray="6 6" stroke-width="1.5"/>
+          <text x="320" y="156" text-anchor="middle" fill="${isLight ? '#1A1815' : '#ece8df'}" font-size="14" font-weight="600">Clean slate</text>
+          <text x="320" y="178" text-anchor="middle" fill="${isLight ? '#524D45' : '#aba498'}" font-size="11.5">Drag a board &amp; devices from the tray below, or tell the agent what to wire</text>
         </svg>
       `;
       return;
     }
-    if (labView3D) {
+    if (!targetStage && labView3D) {
       if (lab3d?.ready) {
         lab3d.updateCircuit(labCircuit, labRunning);
         return;
       }
       ensureLab3D();
-    } else if (lab3d) {
+    } else if (!targetStage && lab3d) {
       lab3d.dispose();
       lab3d = null;
     }
@@ -5370,6 +5418,10 @@ function wireAuthEvents() {
     }
     bar.hidden = controls.length === 0;
     bar.innerHTML = controls.join('');
+    const pingBtn = el('labPingTestBtn');
+    if (pingBtn) {
+      pingBtn.hidden = !(labCircuit.parts || []).some((p) => netTypes.has(p.type));
+    }
     bar.querySelectorAll('[data-lab-net]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const part = labCircuit.parts.find((x) => x.id === btn.dataset.labNet);
@@ -5432,28 +5484,82 @@ function wireAuthEvents() {
       const warns = wiring.warnings || [];
       if (errs.length === 0 && warns.length === 0) {
         banner.hidden = true;
+        banner.dataset.sig = '';
       } else {
         banner.hidden = false;
         banner.className = `lab-wiring-banner${errs.length ? ' has-errors' : ''}`;
         const items = [...errs.map((e) => `Error: ${e.message}`), ...warns.map((w) => `Warning: ${w.message}`)];
         const firstFix = errs.find((e) => e.fixCommand) || warns.find((w) => w.fixField);
-        banner.innerHTML = `
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
-            <strong>Wiring Checker (${errs.length} error, ${warns.length} warning)</strong>
-            <button type="button" class="quiet-chip" id="labExplainFixWiringBtn">Explain &amp; Fix</button>
-          </div>
-          ${items.map((txt) => `<div>• ${escapeHtml(txt)}</div>`).join('')}
-        `;
-        el('labExplainFixWiringBtn')?.addEventListener('click', () => {
-          const msg = items.join(' | ');
-          if (firstFix?.fixCommand) {
-            if (window.confirm(`Wiring issue: ${msg}\n\nProposed fix: "${firstFix.fixCommand}". Apply now?`)) {
-              runLabCommand(firstFix.fixCommand);
-            }
-          } else {
-            appendLabLog('Agent', `Wiring explanation: ${msg} — open the component inspector or tell me which pin/resistor to update.`);
+        const sig = JSON.stringify({ items, hasFix: Boolean(firstFix) });
+        if (banner.dataset.sig !== sig) {
+          banner.dataset.sig = sig;
+          banner.innerHTML = `
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+              <strong>Wiring Checker (${errs.length} error, ${warns.length} warning)</strong>
+              <button type="button" class="quiet-chip" id="labExplainFixWiringBtn">Explain &amp; Fix</button>
+            </div>
+            ${items.map((txt) => `<div>• ${escapeHtml(txt)}</div>`).join('')}
+          `;
+          el('labExplainFixWiringBtn')?.addEventListener('click', () => {
+          let dlg = el('labExplainFixModal');
+          if (!dlg) {
+            dlg = document.createElement('dialog');
+            dlg.id = 'labExplainFixModal';
+            dlg.className = 'modal';
+            dlg.style.maxWidth = '500px';
+            document.body.appendChild(dlg);
           }
+          const issueRows = [
+            ...errs.map((e) => `<div style="display:flex;gap:8px;align-items:flex-start;padding:8px 10px;border-radius:8px;background:rgba(229,83,75,0.1);border:1px solid rgba(229,83,75,0.3)"><span class="mono" style="color:#ff7b72;font-weight:700;font-size:11px;margin-top:2px">ERROR</span><span style="font-size:12.5px;line-height:1.45">${escapeHtml(e.message)}</span></div>`),
+            ...warns.map((w) => `<div style="display:flex;gap:8px;align-items:flex-start;padding:8px 10px;border-radius:8px;background:rgba(212,163,89,0.1);border:1px solid rgba(212,163,89,0.3)"><span class="mono" style="color:var(--accent);font-weight:700;font-size:11px;margin-top:2px">WARN</span><span style="font-size:12.5px;line-height:1.45">${escapeHtml(w.message)}</span></div>`),
+          ].join('');
+          const fixLabel = firstFix?.fixCommand
+            ? firstFix.fixCommand
+            : firstFix?.fixField
+              ? `Set ${firstFix.fixField.key} = ${firstFix.fixField.value}`
+              : '';
+          dlg.innerHTML = `
+            <div class="modal-card" style="gap:14px">
+              <div class="modal-head">
+                <h2 style="margin:0;font-size:15px">Wiring Diagnostics &amp; Fix</h2>
+                <button type="button" class="icon-btn" id="labFixCloseBtn" aria-label="Close">✕</button>
+              </div>
+              <div style="display:flex;flex-direction:column;gap:8px">${issueRows}</div>
+              ${fixLabel ? `
+                <div style="padding:10px 12px;border-radius:8px;background:var(--bg);border:1px solid var(--border);display:flex;flex-direction:column;gap:4px">
+                  <span style="font-size:11px;text-transform:uppercase;letter-spacing:0.04em;color:var(--text-muted)">Proposed Fix</span>
+                  <code class="mono" style="font-size:12.5px;color:var(--accent)">${escapeHtml(fixLabel)}</code>
+                </div>
+              ` : ''}
+              <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:2px">
+                <button type="button" class="subtle-btn" id="labFixCancelBtn">Cancel</button>
+                ${fixLabel ? `<button type="button" class="primary-btn" id="labFixApplyBtn">Apply Fix</button>` : `<button type="button" class="primary-btn" id="labFixAskBtn">Ask Agent</button>`}
+              </div>
+            </div>
+          `;
+          dlg.showModal();
+          el('labFixCloseBtn')?.addEventListener('click', () => dlg.close());
+          el('labFixCancelBtn')?.addEventListener('click', () => dlg.close());
+          el('labFixApplyBtn')?.addEventListener('click', () => {
+            dlg.close();
+            if (firstFix?.fixCommand) {
+              runLabCommand(firstFix.fixCommand);
+            } else if (firstFix?.fixField && firstFix.partId) {
+              const part = (labCircuit?.parts || []).find((p) => p.id === firstFix.partId);
+              if (part) {
+                part[firstFix.fixField.key] = firstFix.fixField.value;
+                evaluateCircuitTick();
+                renderLabInspector();
+              }
+            }
+          });
+          el('labFixAskBtn')?.addEventListener('click', () => {
+            dlg.close();
+            setLabTab('agent');
+            appendLabLog('Agent', `Wiring explanation: ${items.join(' | ')} — select the component on the right to update its pin or settings.`);
+          });
         });
+        }
       }
     }
 
@@ -5461,7 +5567,9 @@ function wireAuthEvents() {
     if (guidePanel && guide) {
       const bomHtml = (guide.bom || []).map((b) => `<li>${escapeHtml(b)}</li>`).join('') || '<li>No parts placed yet.</li>';
       const stepsHtml = (guide.steps || []).map((s) => `<li>${escapeHtml(s)}</li>`).join('') || '<li>Add parts to see wiring steps.</li>';
+      const maBadge = wiring?.estimatedMa ? `<div class="mono" style="font-size:11.5px;color:var(--text-muted);margin-bottom:6px">Estimated Load: ~${wiring.estimatedMa} mA</div>` : '';
       guidePanel.innerHTML = `
+        ${maBadge}
         <div><strong>Parts List (BOM)</strong><ul style="margin:4px 0 0 16px;padding:0">${bomHtml}</ul></div>
         <div><strong>Wiring Steps</strong><ol style="margin:4px 0 0 16px;padding:0">${stepsHtml}</ol></div>
       `;
@@ -5522,8 +5630,23 @@ function wireAuthEvents() {
     }
   }
 
+  function setCodingTopbarVisible(visible) {
+    ['openFilesBtn', 'runPreviewBtn', 'openGitDiffBtn', 'toggleTerminalBtn', 'openMindMapBtn', 'compactBtn', 'exportChatBtn'].forEach((id) => {
+      const b = el(id);
+      if (b) {
+        b.hidden = !visible;
+        b.style.display = visible ? '' : 'none';
+      }
+    });
+    if (el('roomModeSeg')) {
+      el('roomModeSeg').hidden = !visible;
+      el('roomModeSeg').style.display = visible ? '' : 'none';
+    }
+  }
+
   async function openCircuitLab() {
     applyLabLayout();
+    setCodingTopbarVisible(false);
     document.querySelector('.chat-pane').hidden = true;
     el('circuitLabPane').hidden = false;
     if (state.data) state.data.activeDivision = 'electronics';
@@ -5531,7 +5654,7 @@ function wireAuthEvents() {
     if (!labCircuit) {
       const res = await api('/api/circuit');
       labCircuit = res.circuit;
-      appendLabLog('Agent', 'Circuit Lab ready. Give a command (e.g. "Blink red LED when temp > 30C") and adjust the controls on the right.');
+      appendLabLog('Agent', 'Circuit & Net Lab ready. Give a command (e.g. "Blink red LED when temp > 30C") or drag parts onto the canvas.');
     }
     renderLabControls();
     evaluateCircuitTick();
@@ -5540,6 +5663,7 @@ function wireAuthEvents() {
   }
 
   function closeCircuitLab() {
+    setCodingTopbarVisible(true);
     el('circuitLabPane').hidden = true;
     document.querySelector('.chat-pane').hidden = false;
     if (state.data) state.data.activeDivision = 'coding';
@@ -5550,15 +5674,6 @@ function wireAuthEvents() {
     }
   }
 
-  el('toggleCircuitLabBtn')?.addEventListener('click', () => {
-    if (el('circuitLabPane')?.hidden) openCircuitLab();
-    else closeCircuitLab();
-  });
-  el('openCircuitLabMenuBtn')?.addEventListener('click', () => {
-    if (el('topbarMoreMenu')) el('topbarMoreMenu').hidden = true;
-    openCircuitLab();
-  });
-  el('closeCircuitLabBtn')?.addEventListener('click', closeCircuitLab);
   el('labSwapSidesBtn')?.addEventListener('click', () => {
     const cur = el('circuitLabPane')?.classList.contains('swap-sides');
     try {
@@ -5642,6 +5757,7 @@ function wireAuthEvents() {
       const willOpen = menu.hidden;
       if (el('labTemplatesMenu')) el('labTemplatesMenu').hidden = true;
       if (el('labMoreMenu')) el('labMoreMenu').hidden = true;
+      if (el('topbarMoreMenu')) el('topbarMoreMenu').hidden = true;
       menu.hidden = !willOpen;
       btn.setAttribute('aria-expanded', String(willOpen));
     });
@@ -5895,18 +6011,114 @@ function wireAuthEvents() {
     renderCircuitBoard();
   });
 
+  function downloadTextFile(filename, content, mimeType) {
+    const a = document.createElement('a');
+    a.href = `data:${mimeType};charset=utf-8,${encodeURIComponent(content)}`;
+    a.download = filename;
+    a.style.display = 'none';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  }
+
+  document.querySelectorAll('.rail-icon-btn[data-rail-div]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (btn.dataset.railDiv === 'electronics') openCircuitLab();
+      else closeCircuitLab();
+    });
+  });
+  el('railNewChatBtn')?.addEventListener('click', () => el('newChatBtn')?.click());
+  el('railSearchBtn')?.addEventListener('click', () => {
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true }));
+  });
+  el('railDomainsBtn')?.addEventListener('click', () => openDomainModal());
+  el('railThemeBtn')?.addEventListener('click', () => toggleTheme());
+  el('toggleThemeBtn')?.addEventListener('click', () => {
+    toggleTheme();
+    if (el('topbarMoreMenu')) el('topbarMoreMenu').hidden = true;
+  });
+
   el('labExportSvgBtn')?.addEventListener('click', () => {
-    const svgEl = el('labBoardStage')?.querySelector('svg');
+    if (el('labMoreMenu')) el('labMoreMenu').hidden = true;
+    let svgEl = el('labBoardStage')?.querySelector('svg');
+    if (!svgEl) {
+      const tmp = document.createElement('div');
+      renderCircuitBoard(tmp);
+      svgEl = tmp.querySelector('svg');
+    }
     if (!svgEl) return;
     const xml = new XMLSerializer().serializeToString(svgEl);
-    const blob = new Blob([xml], { type: 'image/svg+xml;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `kestryn-diagram-${Date.now()}.svg`;
-    a.click();
-    URL.revokeObjectURL(url);
-    showCompletionToast('Diagram exported', 'Saved SVG for research/documentation.');
+    const filename = `kestryn-diagram-${Date.now()}.svg`;
+    downloadTextFile(filename, xml, 'image/svg+xml');
+    showCompletionToast('Diagram exported', `Saved ${filename}`);
+  });
+
+  el('labExportBomBtn')?.addEventListener('click', () => {
+    if (el('labMoreMenu')) el('labMoreMenu').hidden = true;
+    const rows = ['Type,Label,Pin/Interface,Details'];
+    if (labCircuit?.board) rows.push(`Board,"${String(labCircuit.board).replace(/"/g, '""')}",USB/GPIO,MCU`);
+    for (const p of labCircuit?.parts || []) {
+      const detail = p.resistor || p.ip || p.model || '';
+      rows.push(`"${String(p.type || '').replace(/"/g, '""')}","${String(p.label || '').replace(/"/g, '""')}","${String(p.pin || '').replace(/"/g, '""')}","${String(detail).replace(/"/g, '""')}"`);
+    }
+    const filename = `kestryn-bom-${Date.now()}.csv`;
+    downloadTextFile(filename, rows.join('\n'), 'text/csv');
+    showCompletionToast('BOM exported', `Saved ${filename}`);
+  });
+
+  el('labOpenProjectBtn')?.addEventListener('click', () => {
+    if (el('labMoreMenu')) el('labMoreMenu').hidden = true;
+    el('labOpenJsonInput')?.click();
+  });
+  el('labOpenJsonInput')?.addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text);
+      if (!parsed || !Array.isArray(parsed.parts)) {
+        showCompletionToast('Invalid file', 'Selected JSON is not a valid circuit.json project.');
+        return;
+      }
+      pushLabHistory(`Before ${file.name}`);
+      labCircuit = parsed;
+      labHwVerified = false;
+      renderLabControls();
+      renderLabInspector();
+      evaluateCircuitTick();
+      showCompletionToast('Opened project', file.name);
+    } catch (err) {
+      showCompletionToast('Open failed', err.message);
+    } finally {
+      e.target.value = '';
+    }
+  });
+
+  el('labPingTestBtn')?.addEventListener('click', async () => {
+    if (!labCircuit) return;
+    const res = await api('/api/circuit/ping', {
+      method: 'POST',
+      body: JSON.stringify({ circuit: labCircuit }),
+    });
+    setLabTab('serial');
+    appendLabSerial(`--- ${res.summary || 'Network Ping'} ---`);
+    for (const line of res.logs || []) appendLabSerial(line);
+    if (res.ok) {
+      showCompletionToast('Network Ping', res.summary || 'Trace complete');
+    } else {
+      let warn = el('labWarnToast');
+      if (!warn) {
+        warn = document.createElement('div');
+        warn.id = 'labWarnToast';
+        warn.setAttribute('role', 'status');
+        warn.style.cssText = 'position:fixed;right:20px;bottom:24px;z-index:90;display:flex;align-items:flex-start;gap:10px;padding:10px 14px;border-radius:10px;background:#1e1c18;border:1px solid rgba(229,83,75,0.6);color:#ece8df;box-shadow:0 12px 32px rgba(0,0,0,0.5);max-width:360px;';
+        document.body.appendChild(warn);
+      }
+      warn.innerHTML = `<span class="mono" style="color:#ff7b72;font-weight:700;font-size:14px;line-height:1.2">!</span><div><div style="font-size:13px;font-weight:600">Network Ping Issue</div><div style="font-size:12px;color:#a0988d;margin-top:2px">${escapeHtml(res.summary || 'Connectivity check failed.')}</div></div>`;
+      warn.style.display = 'flex';
+      clearTimeout(warn._hideTimer);
+      warn._hideTimer = setTimeout(() => { warn.style.display = 'none'; }, 4000);
+    }
   });
 
   el('labClearBtn')?.addEventListener('click', () => {
@@ -5923,6 +6135,11 @@ function wireAuthEvents() {
     appendLabLog('System', 'Cleared canvas to clean slate.');
     renderLabControls();
     renderLabInspector();
+    renderLabWiringAndGuide(
+      { ok: true, errors: [], warnings: [], estimatedMa: 0 },
+      { bom: [], steps: [] },
+      ''
+    );
     renderCircuitBoard();
   });
 

@@ -24,6 +24,7 @@
         <a class="nav-link" href="#models">Models</a>
         <a class="nav-link" href="./guide.html">User Guide</a>
         <a class="nav-link" href="./changelog.html">Release Notes</a>
+        <a class="nav-link" href="https://github.com/SUYOGGAMPAWAR/Kestryn" target="_blank" rel="noreferrer">★ Star</a>
         <a class="btn btn-primary" href="#downloads" id="navDownloadBtn">Get Kestryn</a>
       </nav>
     </div>
@@ -34,9 +35,11 @@
       <div class="container hero-split">
         <div>
           <span class="hero-meta mono" id="releasePill">v1.0.12 (Beta) · MIT · Windows, macOS, Linux</span>
-          <h1>The multi-agent workstation for code, 3D circuits, and networking—on any model.</h1>
+          <h1>Code · Electronics · Networking — one AI workstation.</h1>
           <p class="hero-copy">
-            Not a passive chat assistant. Kestryn spawns specialized agents that edit repos, run sandboxed simulations, and design 3D Arduino/ESP32 circuits &amp; Packet Tracer networks with real firmware execution and wiring checks—routing across 20+ cloud and local models with automatic failover.
+            <strong>Coding:</strong> autonomous repo edits, terminal, and sandboxed <code class="inline-code">/simulate</code>.
+            <strong>Circuit Lab:</strong> 3D Arduino/ESP32 boards, real <code class="inline-code">.ino</code> firmware, and wiring checks.
+            <strong>Network Lab:</strong> Packet Tracer topologies, VLANs, and live ping routing.
           </p>
           <div class="hero-actions">
             <a class="btn btn-primary" id="primaryDownloadBtn" href="https://github.com/SUYOGGAMPAWAR/Kestryn/releases/download/v1.0.12/Kestryn-Setup-1.0.12.exe">
@@ -51,10 +54,14 @@
 
         <div class="app-window" aria-label="Kestryn workspace preview">
           <div class="app-window-bar mono">
-            <span>Kestryn · ~/api-service</span>
-            <span class="app-window-mode">Direct · Route: Auto</span>
+            <div class="preview-tabs" role="tablist" aria-label="Workspace modes">
+              <button class="preview-tab active" type="button" role="tab" aria-selected="true" data-preview="coding">Coding</button>
+              <button class="preview-tab" type="button" role="tab" aria-selected="false" data-preview="circuit">Circuit Lab</button>
+              <button class="preview-tab" type="button" role="tab" aria-selected="false" data-preview="network">Network Lab</button>
+            </div>
+            <span class="app-window-mode" id="previewModeBadge">Direct · Route: Auto</span>
           </div>
-          <div class="app-window-body">
+          <div class="app-window-body" id="previewCoding">
             <div class="app-window-rail mono">
               <div class="rail-heading">Agents</div>
               <div class="rail-item"><span class="dot dot-ok"></span>Coder</div>
@@ -69,7 +76,43 @@
               </div>
               <div class="chat-msg agent">
                 <div class="chat-sender mono">Coder · groq:openai/gpt-oss-120b · 3 steps</div>
-                Patched <code class="inline-code">src/server.js</code>, ran <code class="inline-code">npm test</code> (39/39 passed), and saved an Undo checkpoint.
+                Patched <code class="inline-code">src/server.js</code>, ran <code class="inline-code">npm test</code> (49/49 passed), and saved an Undo checkpoint.
+              </div>
+            </div>
+          </div>
+          <div class="app-window-body" id="previewCircuit" hidden>
+            <div class="app-window-rail mono">
+              <div class="rail-heading">3D Parts</div>
+              <div class="rail-item"><span class="dot dot-ok"></span>Arduino Uno</div>
+              <div class="rail-item"><span class="dot dot-blue"></span>DHT22 Sensor</div>
+              <div class="rail-item"><span class="dot dot-amber"></span>220Ω + LED</div>
+              <div class="rail-footer">Sim · Running</div>
+            </div>
+            <div class="app-window-chat">
+              <div class="chat-msg">
+                <div class="chat-sender mono">Circuit Agent</div>
+                Built Temperature Alarm on <code class="inline-code">D13</code> / <code class="inline-code">D2</code>. Wiring check: <span class="tag-ok">0 errors</span> (15 mA load).
+              </div>
+              <div class="chat-msg agent mono" style="font-size:11.5px;">
+                [00:01.2] Serial: Temp=31.4C -> LED HIGH (Alarm)
+              </div>
+            </div>
+          </div>
+          <div class="app-window-body" id="previewNetwork" hidden>
+            <div class="app-window-rail mono">
+              <div class="rail-heading">Topology</div>
+              <div class="rail-item"><span class="dot dot-ok"></span>Gateway Router</div>
+              <div class="rail-item"><span class="dot dot-blue"></span>L2 Switch</div>
+              <div class="rail-item"><span class="dot dot-amber"></span>VLAN 20 Phone</div>
+              <div class="rail-footer">Links · UP</div>
+            </div>
+            <div class="app-window-chat">
+              <div class="chat-msg">
+                <div class="chat-sender mono">Network Lab</div>
+                Assigned <code class="inline-code">192.168.10.0/24</code>, Voice VLAN 20, trunk Gi0/1.
+              </div>
+              <div class="chat-msg agent mono" style="font-size:11.5px;">
+                PING 192.168.10.10 -> 192.168.10.1: 3 hops, 1.4ms, 0% loss
               </div>
             </div>
           </div>
@@ -105,7 +148,7 @@
             <p>Builds for Apple Silicon and Intel Macs.</p>
             <div class="dl-links">
               <a class="btn" id="dlMacArm" href="https://github.com/SUYOGGAMPAWAR/Kestryn/releases/download/v1.0.12/Kestryn-1.0.12-arm64.dmg">Apple Silicon (arm64.dmg)</a>
-              <a class="btn" id="dlMacX64" href="https://github.com/SUYOGGAMPAWAR/Kestryn/releases/download/v1.0.12/Kestryn-1.0.12-x64.zip">Intel (x64.zip)</a>
+              <a class="btn" id="dlMacX64" href="https://github.com/SUYOGGAMPAWAR/Kestryn/releases/download/v1.0.12/Kestryn-1.0.12-x64.dmg">Intel (x64.dmg)</a>
             </div>
           </article>
 
@@ -298,7 +341,12 @@ ollama pull qwen2.5-coder:7b
           };
           for (const [id, url] of Object.entries(map)) {
             const el = document.getElementById(id);
-            if (el && url) el.href = url;
+            if (el && url) {
+              el.href = url;
+              if (id === 'dlMacX64') {
+                el.textContent = /\.zip$/i.test(url) ? 'Intel (x64.zip)' : 'Intel (x64.dmg)';
+              }
+            }
           }
           const linuxPreferred = /fedora|rhel|centos|rocky|alma/i.test(ua)
             ? { url: map.dlLinuxRpm, label: 'Download for Fedora (.rpm)' }
@@ -324,12 +372,29 @@ ollama pull qwen2.5-coder:7b
         .catch(() => {
           if (note) note.textContent += ' (Using latest release links)';
         });
+
+      const modeBadges = {
+        coding: 'Direct · Route: Auto',
+        circuit: '3D Circuit Lab · Sim Ready',
+        network: 'Network Lab · Packet Trace',
+      };
+      document.querySelectorAll('.preview-tab').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const mode = btn.getAttribute('data-preview');
+          document.querySelectorAll('.preview-tab').forEach((b) => {
+            const active = b === btn;
+            b.classList.toggle('active', active);
+            b.setAttribute('aria-selected', String(active));
+          });
+          document.getElementById('previewCoding').hidden = mode !== 'coding';
+          document.getElementById('previewCircuit').hidden = mode !== 'circuit';
+          document.getElementById('previewNetwork').hidden = mode !== 'network';
+          const badge = document.getElementById('previewModeBadge');
+          if (badge && modeBadges[mode]) badge.textContent = modeBadges[mode];
+        });
+      });
     })();
   </script>
-  <a class="corner-star-btn" href="https://github.com/SUYOGGAMPAWAR/Kestryn" target="_blank" rel="noreferrer">
-    <span class="star-glyph" aria-hidden="true">★</span>
-    <span>Give us a Star</span>
-  </a>
   <script defer src="/_vercel/insights/script.js"></script>
   <script defer src="/_vercel/speed-insights/script.js"></script>
 </body>

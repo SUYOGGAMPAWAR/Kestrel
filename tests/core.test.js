@@ -19,11 +19,13 @@ import { applySimulation, runSimulation } from '../src/core/simulate.js';
 import {
   applyCircuitCommandLocal,
   buildPartsAndWiringGuide,
+  calculateLedResistor,
   checkCircuitWiring,
   createDefaultCircuit,
   evaluateFirmwareTick,
   getCircuitTemplate,
   saveCircuitToWorkspace,
+  simulateNetworkConnectivity,
 } from '../src/core/circuit.js';
 
 function makeTempDirs() {
@@ -2206,4 +2208,25 @@ test('firmware interpreter runs sketch.ino, wiring checker detects conflicts, an
   assert.equal(check.ok, false);
   assert.ok(check.errors.some((e) => /Pin conflict/i.test(e.message)));
   assert.ok(check.warnings.some((w) => /resistor/i.test(w.message)));
+  assert.ok(check.estimatedMa >= 45);
+});
+
+test('LED resistor calculator and Network Lab connectivity simulator work accurately', () => {
+  const res5v = calculateLedResistor(5, 2.0, 15);
+  assert.equal(res5v.exactOhms, 200);
+  assert.equal(res5v.standardOhms, 220);
+
+  const lan = getCircuitTemplate('office-lan');
+  assert.ok(lan.parts.some((p) => p.type === 'router'));
+  assert.ok(lan.parts.some((p) => p.type === 'switch'));
+  const okPing = simulateNetworkConnectivity(lan);
+  assert.equal(okPing.ok, true);
+  assert.ok(okPing.hops.length >= 2);
+  assert.ok(okPing.logs.some((l) => /PING/i.test(l)));
+
+  // Duplicate IP conflict should fail connectivity check
+  lan.parts.find((p) => p.type === 'pc').ip = '192.168.10.10';
+  const badPing = simulateNetworkConnectivity(lan);
+  assert.equal(badPing.ok, false);
+  assert.ok(badPing.logs.some((l) => /IP CONFLICT/i.test(l)));
 });
