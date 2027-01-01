@@ -110,10 +110,13 @@
       if (osCard) osCard.classList.add('featured');
       const params = new URLSearchParams(window.location.search);
       const reqVer = (params.get('v') || '').replace(/^v/, '');
+      const detectChannel = (tag, isPrerelease) =>
+        /-alpha/i.test(tag) ? 'Alpha' : isPrerelease || /-beta/i.test(tag) ? 'Beta' : 'Stable';
       if (reqVer) {
-        document.getElementById('updateTitle').textContent = 'Update Kestryn to v' + reqVer + ' (Beta)';
-        document.getElementById('notesHeading').textContent = "What's new in v" + reqVer + ' (Beta)';
-        document.getElementById('notesTag').textContent = 'v' + reqVer + ' · Beta';
+        const reqCh = detectChannel(reqVer, false);
+        document.getElementById('updateTitle').textContent = 'Update Kestryn to v' + reqVer + ' (' + reqCh + ')';
+        document.getElementById('notesHeading').textContent = "What's new in v" + reqVer + ' (' + reqCh + ')';
+        document.getElementById('notesTag').textContent = 'v' + reqVer + ' · ' + reqCh;
       }
 
       fetch('https://api.github.com/repos/' + repo + '/releases?per_page=10')
@@ -126,10 +129,11 @@
           if (!rel) return;
 
           const ver = String(rel.tag_name || '').replace(/^v/, '');
-          document.getElementById('updatePill').textContent = 'v' + ver + ' (Beta) · Ready to download';
-          document.getElementById('updateTitle').textContent = 'Update Kestryn to v' + ver + ' (Beta)';
-          document.getElementById('notesHeading').textContent = "What's new in v" + ver + ' (Beta)';
-          document.getElementById('notesTag').textContent = 'v' + ver + ' · Beta';
+          const ch = detectChannel(ver, rel.prerelease);
+          document.getElementById('updatePill').textContent = 'v' + ver + ' (' + ch + ') · Ready to download';
+          document.getElementById('updateTitle').textContent = 'Update Kestryn to v' + ver + ' (' + ch + ')';
+          document.getElementById('notesHeading').textContent = "What's new in v" + ver + ' (' + ch + ')';
+          document.getElementById('notesTag').textContent = 'v' + ver + ' · ' + ch;
 
           const esc = (s) =>
             String(s || '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));

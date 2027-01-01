@@ -168,15 +168,20 @@
             .slice(0, 3)
             .map((rel, idx) => {
               const ver = String(rel.tag_name || '').replace(/^v/, '');
+              const ch = /-alpha/i.test(ver)
+                ? 'Alpha'
+                : rel.prerelease || /-beta/i.test(ver)
+                  ? 'Beta'
+                  : 'Stable';
               const date = rel.published_at ? new Date(rel.published_at).toLocaleDateString() : '';
               return `
                 <div class="card ${idx === 0 ? 'featured' : ''}" style="${idx > 0 ? 'margin-top:16px' : ''}">
                   <div class="card-head">
-                    <h3>v${esc(ver)} (Beta)${date ? ` · ${esc(date)}` : ''}</h3>
-                    <span class="mono ${idx === 0 ? 'tag-ok' : ''}">${idx === 0 ? 'Latest Beta' : 'Previous Beta'}</span>
+                    <h3>v${esc(ver)} (${ch})${date ? ` · ${esc(date)}` : ''}</h3>
+                    <span class="mono ${idx === 0 ? 'tag-ok' : ''}">${idx === 0 ? `Latest ${ch}` : `Previous ${ch}`}</span>
                   </div>
                   ${formatBody(rel.body, ver)}
-                  <p style="margin-top:10px"><a class="btn ${idx === 0 ? 'btn-primary' : ''}" href="./update.html?v=${encodeURIComponent(ver)}">Download v${esc(ver)} (Beta)</a></p>
+                  <p style="margin-top:10px"><a class="btn ${idx === 0 ? 'btn-primary' : ''}" href="./update.html?v=${encodeURIComponent(ver)}">Download v${esc(ver)} (${ch})</a></p>
                 </div>
               `;
             })
